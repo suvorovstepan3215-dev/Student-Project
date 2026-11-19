@@ -28,7 +28,23 @@ PROJECT_DIR = Path(__file__).resolve().parent
 SOURCE_IDS = ("stdio", "sse", "external")
 DEFAULT_EXTERNAL_MCP_URL = "https://pubmed.caseyjhand.com/mcp"
 DEFAULT_SSE_URL = "http://127.0.0.1:8000/sse"
-EXTERNAL_ALLOWED_TOOLS = frozenset({"pubmed_search_articles", "pubmed_lookup_mesh", "pubmed_spell_check"})
+EXTERNAL_ALLOWED_TOOLS = frozenset(
+    {
+        "pubmed_search_articles",
+        "pubmed_fetch_articles",
+        "pubmed_fetch_fulltext",
+        "pubmed_europepmc_search",
+        "pubmed_europepmc_fetch",
+        "pubmed_lookup_mesh",
+        "pubmed_spell_check",
+        "pubmed_lookup_citation",
+        "pubmed_convert_ids",
+        "pubmed_fetch_citation_metrics",
+        "pubmed_format_citations",
+        "pubmed_find_related",
+    }
+)
+EXTERNAL_CACHEABLE_TOOLS = EXTERNAL_ALLOWED_TOOLS - {"pubmed_fetch_fulltext"}
 EXTERNAL_CACHE_TTL_SECONDS = 300
 EXTERNAL_CACHE_MAX_ENTRIES = 128
 EXTERNAL_CACHE_MAX_VALUE_CHARS = 250_000
@@ -347,9 +363,9 @@ async def call_tool_async(
 ) -> dict[str, Any]:
     arguments = arguments or {}
     if source == "external" and tool_name not in EXTERNAL_ALLOWED_TOOLS:
-        raise MCPCallError("Внешний MCP в этом демо разрешён только для поиска PubMed и MeSH; другие инструменты отключены.")
+        raise MCPCallError("Этот инструмент не входит в разрешённый список PubMed MCP.")
     url = external_url or os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
-    cache_enabled = source == "external" and tool_name in {"pubmed_search_articles", "pubmed_lookup_mesh"}
+    cache_enabled = source == "external" and tool_name in EXTERNAL_CACHEABLE_TOOLS
     key = _cache_key(url, tool_name, arguments) if cache_enabled else ""
     if cache_enabled:
         cached = get_cached_external(key)
@@ -376,7 +392,7 @@ async def call_tool_async(
         result_size = len(json.dumps(result, ensure_ascii=False, default=str))
         if result_size > EXTERNAL_MAX_RESULT_CHARS:
             raise MCPCallError(
-                "Ответ PubMed превышает лимит отображения 2 МБ; уменьшите размер выдачи и повторите запрос.",
+                "Ответ PubMed слишком большой для показа (лимит 2 МБ). Уменьшите выдачу и повторите запрос.",
                 packets,
             )
     cache_stored = put_cached_external(key, result) if cache_enabled else False
@@ -401,6 +417,19 @@ def _schema_types(schema: dict[str, Any]) -> list[str]:
 def _coerce_value(name: str, value: Any, schema: dict[str, Any]) -> Any:
     if value is None or value == "":
         return None
+    variants = schema.get("anyOf") or schema.get("oneOf")
+    if isinstance(variants, list):
+        for variant in variants:
+            if not isinstance(variant, dict):
+                continue
+            variant_types = _schema_types(variant)
+            if isinstance(value, list) != ("array" in variant_types):
+                continue
+            try:
+                return _coerce_value(name, value, variant)
+            except ValueError:
+                continue
+        raise ValueError(f"Поле «{name}» не соответствует ни одному из допустимых вариантов.")
     enum = schema.get("enum")
     types = _schema_types(schema)
     target = types[0] if types else "string"

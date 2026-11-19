@@ -141,28 +141,78 @@ def test_external_streamable_http_mcp_tool_allowlist_and_trace(monkeypatch):
         url = f"http://127.0.0.1:{port}/mcp"
         clear_external_cache()
         state = discover_tools_sync("external", timeout_seconds=8, external_url=url)
-        assert {"pubmed_search_articles", "pubmed_lookup_mesh"} <= {tool["name"] for tool in state["tools"]}
+        names = {tool["name"] for tool in state["tools"]}
+        assert {
+            "pubmed_search_articles",
+            "pubmed_fetch_articles",
+            "pubmed_fetch_fulltext",
+            "pubmed_europepmc_search",
+            "pubmed_europepmc_fetch",
+            "pubmed_lookup_mesh",
+            "pubmed_spell_check",
+            "pubmed_lookup_citation",
+            "pubmed_convert_ids",
+            "pubmed_fetch_citation_metrics",
+            "pubmed_format_citations",
+            "pubmed_find_related",
+        } <= names
 
         result = call_tool_sync(
             "external",
             "pubmed_search_articles",
-            {"query": "qSOFA validation", "max_results": 3},
+            {"query": "qSOFA validation", "maxResults": 3},
             timeout_seconds=8,
             external_url=url,
         )
-        assert result["result"]["articles"][0]["pmid"] == "123"
+        assert result["result"]["summaries"][0]["pmid"] == "37806223"
         assert any(event["message"].get("method") == "tools/call" for event in result["trace"])
 
         cached = call_tool_sync(
             "external",
             "pubmed_search_articles",
-            {"query": "qSOFA validation", "max_results": 3},
+            {"query": "qSOFA validation", "maxResults": 3},
             timeout_seconds=8,
             external_url=url,
         )
         assert cached["cache_hit"] is True
         assert cached["trace"] == []
         assert get_cached_external("missing") is None
+
+        details = call_tool_sync(
+            "external",
+            "pubmed_fetch_articles",
+            {"pmids": ["123"]},
+            timeout_seconds=8,
+            external_url=url,
+        )
+        assert details["result"]["articles"][0]["abstractText"]
+        assert details["cache_stored"] is True
+        full_text = call_tool_sync(
+            "external",
+            "pubmed_fetch_fulltext",
+            {"pmids": ["123"]},
+            timeout_seconds=8,
+            external_url=url,
+        )
+        assert "Synthetic full text" in full_text["result"]["fullText"]
+        assert full_text["cache_stored"] is False
+
+        formatted = call_tool_sync(
+            "external",
+            "pubmed_format_citations",
+            {"pmids": ["123"], "format": ["apa", "vancouver"]},
+            timeout_seconds=8,
+            external_url=url,
+        )
+        assert "vancouver" in formatted["result"]["citations"][0]["citations"]
+        related = call_tool_sync(
+            "external",
+            "pubmed_find_related",
+            {"pmid": "123", "relationship": "cited_by", "maxResults": 5},
+            timeout_seconds=8,
+            external_url=url,
+        )
+        assert related["result"]["articles"][0]["pmid"] == "456"
 
         monkeypatch.setattr("mcp_client.EXTERNAL_MAX_RESULT_CHARS", 1)
         with pytest.raises(MCPCallError, match="Ответ PubMed") as error:

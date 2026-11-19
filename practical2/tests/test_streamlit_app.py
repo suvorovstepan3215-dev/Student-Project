@@ -130,27 +130,89 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
         app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
         app.selectbox[-1].set_value("external").run(timeout=30)
         assert not app.exception, [error.message for error in app.exception]
-        assert any("pubmed_search_articles" in str(option) for option in app.selectbox[0].options)
+        external_options = app.selectbox[0].options
+        assert any("pubmed_search_articles" in str(option) for option in external_options)
+        assert any("pubmed_fetch_articles" in str(option) for option in external_options)
+        assert any("pubmed_fetch_fulltext" in str(option) for option in external_options)
+        assert any("pubmed_format_citations" in str(option) for option in external_options)
+        assert any("pubmed_find_related" in str(option) for option in external_options)
 
         next(widget for widget in app.button if widget.label == "Подставить пример").click().run(timeout=30)
-        query = next(widget for widget in app.text_input if widget.label == "Query")
+        query = next(widget for widget in app.text_input if widget.label == "Поисковый запрос")
         assert query.value == "NEWS2 validation"
-        assert not next(widget for widget in app.checkbox if "без данных пациента" in widget.label).value
+        assert not next(widget for widget in app.checkbox if "нет данных пациента" in widget.label).value
         app.form_submit_button[0].click().run(timeout=30)
         assert any("подтвердите" in error.value.lower() for error in app.error)
         assert not app.success
 
-        confirmation = next(widget for widget in app.checkbox if "без данных пациента" in widget.label)
+        confirmation = next(widget for widget in app.checkbox if "нет данных пациента" in widget.label)
         confirmation.set_value(True)
         app.form_submit_button[0].click().run(timeout=30)
         assert not app.exception, [error.message for error in app.exception]
         assert any("Инструмент вызван по MCP-протоколу" in message.value for message in app.success)
+        result = app.session_state["mcp_last_call"]["result"]
+        assert result["totalCount"] == 124
+        assert len(result["pmids"]) == 20
+        assert len(result["summaries"]) == 5
+        assert any("Краткие карточки доступны для 5 из 20 PMID" in widget.value for widget in app.info)
+        assert app.metric[0].label == "Найдено в базе"
+        assert app.metric[0].value == "124"
+        assert any("Synthetic fixture: NEWS2 validation" in widget.value for widget in app.markdown)
+        assert any(
+            "Example A, Example B" in widget.value
+            and "Journal of Test Results" in widget.value
+            and "2025-01" in widget.value
+            for widget in app.caption
+        )
+        link_labels = {widget.label for widget in app.link_button}
+        assert {"Открыть эти результаты в PubMed", "PubMed", "DOI"} <= link_labels
         assert any(expander.label == "Инспектор JSON-RPC MCP" for expander in app.expander)
-        assert not next(widget for widget in app.checkbox if "без данных пациента" in widget.label).value
+        assert any(expander.label == "Технический JSON-ответ" for expander in app.expander)
+        assert not next(widget for widget in app.checkbox if "нет данных пациента" in widget.label).value
 
         app.form_submit_button[0].click().run(timeout=30)
         assert any("подтвердите" in error.value.lower() for error in app.error)
         assert not any(expander.label == "Последний результат" for expander in app.expander)
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+
+
+def test_pubmed_citation_tool_uses_multi_format_form_and_readable_result(monkeypatch):
+    port = _free_port()
+    process = subprocess.Popen(
+        [sys.executable, str(ROOT / "tests" / "fake_pubmed_server.py"), "--port", str(port)],
+        cwd=ROOT,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        _wait_for_port(port, process)
+        monkeypatch.setenv("PUBMED_MCP_URL", f"http://127.0.0.1:{port}/mcp")
+        clear_external_cache()
+        app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
+        app.selectbox[-1].set_value("external").run(timeout=30)
+        selector = next(widget for widget in app.selectbox if widget.label == "Выберите MCP-инструмент")
+        option = next(label for label in selector.options if "pubmed_format_citations" in label)
+        selector.set_value(option).run(timeout=30)
+        assert not app.exception, [error.message for error in app.exception]
+        assert any(widget.label == "Формат цитирования" for widget in app.multiselect)
+
+        next(widget for widget in app.button if widget.label == "Подставить пример").click().run(timeout=30)
+        confirmation = next(widget for widget in app.checkbox if "нет данных пациента" in widget.label)
+        confirmation.set_value(True)
+        app.form_submit_button[0].click().run(timeout=30)
+
+        assert not app.exception, [error.message for error in app.exception]
+        arguments = app.session_state["mcp_last_call"]["arguments"]
+        assert arguments == {"pmids": ["37806223"], "format": ["apa"]}
+        assert "Example citation in APA format." in "\n".join(widget.value for widget in app.markdown)
+        assert any(expander.label == "Технический JSON-ответ" for expander in app.expander)
     finally:
         process.terminate()
         try:

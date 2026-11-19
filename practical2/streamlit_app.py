@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import quote, urlsplit
 
 import streamlit as st
 
@@ -27,7 +28,7 @@ SOURCE_LABELS = {
 SOURCE_HINTS = {
     "stdio": "Клиент запускает локальный процесс; сообщения идут через stdin/stdout.",
     "sse": "Подключение к локальному серверу на порту 8000. Его запускает start_demo.py.",
-    "external": "Публичный поиск PubMed. Вводите только общую тему, без сведений о пациентах.",
+    "external": "Внешний PubMed MCP. Не вводите сведения о пациентах или персональные данные.",
 }
 TOOL_SEARCH_ALIASES = {
     "calculate_bmi": "имт индекс массы тела body mass index bmi",
@@ -81,6 +82,138 @@ SYNTHETIC_EXAMPLES = {
         "vascular_disease": False,
     },
 }
+EXTERNAL_TOOL_LABELS = {
+    "pubmed_search_articles": "Поиск статей PubMed",
+    "pubmed_fetch_articles": "Карточки статей и аннотации",
+    "pubmed_fetch_fulltext": "Полный текст статьи",
+    "pubmed_europepmc_search": "Поиск в Europe PMC",
+    "pubmed_europepmc_fetch": "Получить записи Europe PMC",
+    "pubmed_lookup_mesh": "Поиск термина MeSH",
+    "pubmed_spell_check": "Проверить написание запроса",
+    "pubmed_lookup_citation": "Найти статью по цитате",
+    "pubmed_convert_ids": "Преобразовать идентификаторы",
+    "pubmed_fetch_citation_metrics": "Метрики цитирования",
+    "pubmed_format_citations": "Сформировать библиографические ссылки",
+    "pubmed_find_related": "Найти связанные статьи",
+}
+EXTERNAL_TOOL_DESCRIPTIONS = {
+    "pubmed_search_articles": "Ищет статьи по теме и фильтрам. В ответе — число совпадений, PMID и краткие карточки.",
+    "pubmed_fetch_articles": "Получает сведения и аннотации статей по их PMID.",
+    "pubmed_fetch_fulltext": "Пытается получить полный текст статьи, если он открыт в PubMed Central или Europe PMC.",
+    "pubmed_europepmc_search": "Ищет статьи и препринты в Europe PMC.",
+    "pubmed_europepmc_fetch": "Получает записи Europe PMC по результатам поиска.",
+    "pubmed_lookup_mesh": "Находит предметные термины MeSH для уточнения научного запроса.",
+    "pubmed_spell_check": "Проверяет написание слов в поисковом запросе.",
+    "pubmed_lookup_citation": "Ищет статью по неполной библиографической ссылке.",
+    "pubmed_convert_ids": "Преобразует DOI, PMID и PMCID в другие идентификаторы статьи.",
+    "pubmed_fetch_citation_metrics": "Запрашивает показатели NIH iCite для PMID: цитируемость, RCR и связанные метрики.",
+    "pubmed_format_citations": "Оформляет ссылки на статьи в APA, MLA, BibTeX, RIS или Vancouver.",
+    "pubmed_find_related": "Ищет похожие статьи, статьи-цитаты или источники для PMID.",
+}
+EXTERNAL_FIELD_LABELS = {
+    "query": "Поисковый запрос",
+    "maxResults": "Результатов на странице",
+    "max_results": "Результатов на странице",
+    "pageSize": "Записей на странице",
+    "offset": "Смещение результатов",
+    "pmid": "PMID исходной статьи",
+    "relationship": "Тип связи",
+    "format": "Формат цитирования",
+    "citations": "Библиографические ссылки (JSON)",
+    "cursorMark": "Курсор следующей страницы",
+    "sources": "Источники Europe PMC",
+    "resultType": "Подробность записей",
+    "idType": "Тип исходных идентификаторов",
+    "includeClinicalCitations": "Добавить PMID клинических статей, которые цитируют публикацию",
+    "firstPage": "Первая страница",
+    "authorName": "Имя первого автора",
+    "volume": "Том",
+    "year": "Год",
+    "maxSections": "Максимум разделов текста",
+    "maxCharacters": "Максимум символов текста",
+    "overflowMode": "Как обрабатывать превышение лимита",
+    "sections": "Разделы полного текста",
+    "sort": "Сортировка",
+    "dateRange": "Диапазон дат (JSON)",
+    "minDate": "Дата от",
+    "maxDate": "Дата до",
+    "dateType": "Тип даты",
+    "publicationTypes": "Типы публикаций",
+    "author": "Автор",
+    "journal": "Журнал",
+    "meshTerms": "Термины MeSH",
+    "language": "Язык",
+    "hasAbstract": "Только записи с аннотацией",
+    "freeFullText": "Только записи с открытым текстом",
+    "species": "Вид",
+    "summaryCount": "Количество кратких карточек",
+    "pmids": "PMID статей",
+    "pmcid": "PMCID статьи",
+    "pmcids": "PMCID статей",
+    "ids": "Идентификаторы",
+    "dois": "DOI статей",
+    "identifiers": "Идентификаторы",
+    "citation": "Библиографическая ссылка",
+    "reference": "Библиографическая ссылка",
+    "doi": "DOI",
+    "term": "Термин MeSH",
+    "includeMesh": "Добавить MeSH",
+    "includeGrants": "Добавить гранты",
+    "includeInvestigators": "Добавить список исследователей",
+    "maxResponseCharacters": "Лимит ответа в символах",
+    "records": "Записи (JSON)",
+}
+EXTERNAL_FIELD_HELP = {
+    "query": "Введите общую тему или поисковую фразу. Не указывайте сведения о пациентах.",
+    "maxResults": "Сколько совпадений вернуть на странице. Для начала хватит 20–50.",
+    "max_results": "Сколько совпадений вернуть на странице. Для начала хватит 20–50.",
+    "pageSize": "Число записей в одной странице Europe PMC.",
+    "summaryCount": "Сколько первых статей показать с краткими сведениями.",
+    "offset": "С какого результата начать; 0 — первая страница.",
+    "pmid": "PMID статьи, например 37806223.",
+    "pmids": "PMID можно скопировать из результатов поиска. Несколько значений вводите через запятую.",
+    "pmcids": "PMCID можно скопировать из карточки статьи.",
+    "dois": "DOI статей; несколько значений вводите через запятую или JSON-массивом.",
+    "ids": "Введите идентификаторы одного типа; несколько значений — через запятую или JSON-массивом.",
+    "idType": "Выберите тип идентификаторов, введённых выше.",
+    "term": "Например, название заболевания или процедуры.",
+    "relationship": "Выберите похожие работы, статьи-цитаты или список источников исходной статьи.",
+    "format": "Выберите один или несколько форматов библиографической ссылки.",
+    "citations": 'JSON-массив объектов с полями journal, year, volume, firstPage, authorName, например [{"journal":"J Surg Res","year":"2024"}].',
+    "records": 'Вставьте JSON-массив результатов Europe PMC, например [{"source":"MED","epmcId":"37806223"}].',
+    "sources": "Источники Europe PMC: MED (PubMed), PMC, PPR (препринты), PAT (патенты), AGR (Agricola).",
+    "cursorMark": "Для первой страницы оставьте *; для следующей вставьте nextCursorMark из прошлого ответа.",
+    "dateRange": 'JSON с minDate и maxDate, например {"minDate": "2024", "maxDate": "2025"}.',
+}
+EXTERNAL_ENUM_LABELS = {
+    "relevance": "По релевантности",
+    "pub_date": "По дате публикации, сначала новые",
+    "author": "По автору",
+    "journal": "По журналу",
+    "pdat": "Дата публикации",
+    "mdat": "Дата изменения",
+    "edat": "Дата добавления в PubMed",
+    "similar": "Похожие статьи",
+    "cited_by": "Статьи, которые цитируют эту",
+    "references": "Источники, процитированные в этой статье",
+    "apa": "APA 7",
+    "mla": "MLA 9",
+    "bibtex": "BibTeX",
+    "ris": "RIS",
+    "vancouver": "Vancouver",
+    "pmid": "PMID",
+    "pmcid": "PMCID",
+    "doi": "DOI",
+    "core": "Подробная запись",
+    "lite": "Краткая запись",
+    "MED": "MED — записи PubMed",
+    "PMC": "PMC — PubMed Central",
+    "PPR": "PPR — препринты",
+    "PAT": "PAT — патенты",
+    "AGR": "AGR — Agricola",
+    "humans": "Люди",
+    "animals": "Животные",
+}
 RISK_LABELS = {
     "low": ("Низкая категория по шкале", "success"),
     "attention": ("Требуется клиническая оценка", "warning"),
@@ -102,14 +235,48 @@ def _schema_kind(prop: dict[str, Any]) -> str:
     return kind
 
 
+def _enum_values(prop: dict[str, Any]) -> list[Any]:
+    values = prop.get("enum")
+    if isinstance(values, list):
+        return values
+    for branch in prop.get("anyOf") or prop.get("oneOf") or []:
+        if not isinstance(branch, dict):
+            continue
+        values = branch.get("enum")
+        if isinstance(values, list):
+            return values
+        items = branch.get("items")
+        if isinstance(items, dict) and isinstance(items.get("enum"), list):
+            return items["enum"]
+    return []
+
+
+def _enum_label(value: Any, source: str) -> str:
+    if value is None:
+        return "— выберите —"
+    if source == "external":
+        return EXTERNAL_ENUM_LABELS.get(value, str(value))
+    return str(value)
+
+
 def _field_key(source: str, tool_name: str, name: str) -> str:
     return f"{source}_{tool_name}_{name}"
 
 
 def _empty_field_value(prop: dict[str, Any]) -> Any:
     default = prop.get("default")
-    enum = prop.get("enum")
-    if isinstance(enum, list) and enum:
+    enum = _enum_values(prop)
+    if enum:
+        if any(
+            isinstance(branch, dict)
+            and branch.get("type") == "array"
+            and isinstance(branch.get("items"), dict)
+            and branch["items"].get("enum")
+            for branch in prop.get("anyOf") or prop.get("oneOf") or []
+        ):
+            if isinstance(default, list):
+                return default
+            return [default] if default in enum else []
         return default if default in enum else None
     kind = _schema_kind(prop)
     if kind == "boolean":
@@ -140,10 +307,53 @@ def _synthetic_example(tool_name: str, properties: dict[str, Any]) -> dict[str, 
         if kind == "string" and is_query_field:
             example[name] = "NEWS2" if "term" in field_name else "NEWS2 validation"
             query_field_found = True
+        elif kind == "string" and field_name == "pmid":
+            example[name] = "37806223"
+            query_field_found = True
+        elif kind == "string" and field_name in {"citation", "reference", "partialreference"}:
+            example[name] = "Gysling S, et al. J Surg Res. 2024; DOI: 10.1016/j.jss.2023.08.044"
+            query_field_found = True
+        elif kind == "array" and field_name in {"citations", "citation"}:
+            example[name] = [
+                {
+                    "journal": "J Surg Res",
+                    "year": "2024",
+                    "volume": "198",
+                    "firstPage": "1",
+                    "authorName": "Gysling S",
+                }
+            ]
+            query_field_found = True
+        elif kind == "array" and field_name == "records":
+            example[name] = [{"source": "MED", "epmcId": "37806223"}]
+            query_field_found = True
+        elif kind == "array" and ("pmid" in field_name or "pmcid" in field_name):
+            if tool_name != "pubmed_fetch_fulltext" or field_name == "pmids":
+                example[name] = ["37806223"] if "pmid" in field_name else ["PMC12947470"]
+                query_field_found = True
+        elif kind == "array" and "doi" in field_name:
+            if tool_name != "pubmed_fetch_fulltext":
+                example[name] = ["10.1016/j.jss.2023.08.044"]
+                query_field_found = True
+        elif kind == "array" and field_name in {"ids", "identifiers"} and "convert" in tool_name:
+            example[name] = ["37806223"]
+            query_field_found = True
+        elif field_name == "format" and tool_name == "pubmed_format_citations":
+            variants = prop.get("anyOf") or prop.get("oneOf") or []
+            accepts_multiple = any(
+                isinstance(branch, dict) and branch.get("type") == "array" for branch in variants
+            )
+            example[name] = ["apa"] if accepts_multiple else "apa"
+        elif field_name == "idtype" and tool_name == "pubmed_convert_ids":
+            example[name] = "pmid"
+        elif field_name == "relationship" and tool_name == "pubmed_find_related":
+            example[name] = "similar"
+        elif field_name == "resulttype" and tool_name == "pubmed_europepmc_search":
+            example[name] = "core"
         elif kind in {"integer", "number"} and any(
-            part in field_name for part in ("max_results", "limit", "count")
+            part in field_name for part in ("max_results", "maxresults", "pagesize", "limit", "count")
         ):
-            value = 5
+            value = 20 if field_name in {"max_results", "maxresults", "pagesize"} else 5
             if prop.get("minimum") is not None:
                 value = max(value, prop["minimum"])
             if prop.get("maximum") is not None:
@@ -166,16 +376,54 @@ def _set_form_values(
         st.session_state[raw_key] = json.dumps(values or {}, ensure_ascii=False, indent=2)
     else:
         for name, value in (values or {}).items():
-            if name in properties:
-                st.session_state[_field_key(source, tool_name, name)] = value
+            prop = properties.get(name)
+            if not isinstance(prop, dict):
+                continue
+            if _schema_kind(prop) in {"array", "object"} and not isinstance(value, str):
+                value = json.dumps(value, ensure_ascii=False)
+            st.session_state[_field_key(source, tool_name, name)] = value
     st.session_state.pop("mcp_last_call", None)
     if source == "external":
         st.session_state[f"external_safety_confirm_{tool_name}"] = False
 
 
 def _widget_value(name: str, prop: dict[str, Any], required: bool, source: str, tool_name: str) -> Any:
-    label = prop.get("title") or name.replace("_", " ").capitalize()
-    help_text = prop.get("description")
+    label = (
+        EXTERNAL_FIELD_LABELS.get(name, prop.get("title") or name.replace("_", " ").capitalize())
+        if source == "external"
+        else prop.get("title") or name.replace("_", " ").capitalize()
+    )
+    help_text = (
+        EXTERNAL_FIELD_HELP.get(name, prop.get("description"))
+        if source == "external"
+        else prop.get("description")
+    )
+    if source == "external" and tool_name == "pubmed_format_citations" and name == "format":
+        choices = _enum_values(prop) or ["apa", "mla", "bibtex", "ris", "vancouver"]
+        variants = prop.get("anyOf") or prop.get("oneOf") or []
+        accepts_multiple = any(
+            isinstance(branch, dict) and branch.get("type") == "array" for branch in variants
+        )
+        default = prop.get("default", "apa")
+        if accepts_multiple:
+            defaults = default if isinstance(default, list) else [default] if default in choices else []
+            return st.multiselect(
+                label,
+                options=choices,
+                default=defaults,
+                format_func=lambda value: _enum_label(value, source),
+                help=help_text,
+                key=_field_key(source, tool_name, name),
+            )
+        default_index = choices.index(default) if default in choices else None
+        return st.selectbox(
+            label,
+            options=choices,
+            index=default_index,
+            format_func=lambda value: _enum_label(value, source),
+            help=help_text,
+            key=_field_key(source, tool_name, name),
+        )
     if isinstance(prop.get("enum"), list) and prop["enum"]:
         choices = prop["enum"]
         default = prop.get("default")
@@ -184,7 +432,7 @@ def _widget_value(name: str, prop: dict[str, Any], required: bool, source: str, 
             label,
             options=choices,
             index=default_index,
-            format_func=lambda value: "— выберите —" if value is None else str(value),
+            format_func=lambda value: _enum_label(value, source),
             help=help_text,
             key=_field_key(source, tool_name, name),
         )
@@ -356,8 +604,321 @@ def _render_download(payload: Any) -> None:
     )
 
 
-def _render_result(payload: Any) -> None:
+TRUSTED_ARTICLE_LINK_HOSTS = frozenset(
+    {
+        "pubmed.ncbi.nlm.nih.gov",
+        "pmc.ncbi.nlm.nih.gov",
+        "europepmc.org",
+        "www.europepmc.org",
+        "doi.org",
+    }
+)
+
+
+def _https_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in TRUSTED_ARTICLE_LINK_HOSTS
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        return None
+    return value.strip()
+
+
+def _authors_text(authors: Any) -> str:
+    if isinstance(authors, str):
+        return authors
+    if isinstance(authors, list):
+        names = []
+        for author in authors[:6]:
+            if isinstance(author, str):
+                names.append(author)
+            elif isinstance(author, dict):
+                name = author.get("collectiveName") or " ".join(
+                    str(author.get(key, "")) for key in ("lastName", "initials") if author.get(key)
+                )
+                if name:
+                    names.append(name)
+        if len(authors) > 6:
+            names.append("и др.")
+        return ", ".join(names)
+    return ""
+
+
+def _article_links(article: dict[str, Any]) -> list[tuple[str, str]]:
+    links = []
+    pmid = str(article.get("pmid", ""))
+    pubmed_url = _https_url(article.get("pubmedUrl"))
+    if not pubmed_url and pmid.isdigit():
+        pubmed_url = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+    if pubmed_url:
+        links.append(("PubMed", pubmed_url))
+
+    pmc_url = _https_url(article.get("pmcUrl"))
+    pmc_id = str(article.get("pmcId", ""))
+    if not pmc_url and pmc_id.startswith("PMC") and pmc_id[3:].isdigit():
+        pmc_url = f"https://pmc.ncbi.nlm.nih.gov/articles/{pmc_id}/"
+    if pmc_url:
+        links.append(("Полный текст PMC", pmc_url))
+
+    epmc_url = _https_url(article.get("epmcUrl"))
+    if epmc_url:
+        links.append(("Europe PMC", epmc_url))
+
+    doi = str(article.get("doi", "")).strip()
+    doi_url = _https_url(article.get("doiUrl"))
+    bare_doi = doi.removeprefix("https://doi.org/").removeprefix("doi:").strip()
+    if not doi_url and bare_doi.startswith("10.") and "/" in bare_doi and not any(c.isspace() for c in bare_doi):
+        doi_url = "https://doi.org/" + quote(bare_doi, safe="/")
+    if doi_url:
+        links.append(("DOI", doi_url))
+    return links
+
+
+def _result_value_text(value: Any, limit: int = 500) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, bool):
+        return "Да" if value else "Нет"
+    if isinstance(value, str | int | float):
+        text = str(value)
+    elif isinstance(value, list) and all(item is None or isinstance(item, str | int | float | bool) for item in value):
+        text = ", ".join(str(item) for item in value)
+    else:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    return text[:limit] + ("…" if len(text) > limit else "")
+
+
+def _render_article_card(article: dict[str, Any], ordinal: int = 1) -> None:
+    title = article.get("title") or article.get("articleTitle") or article.get("vernacularTitle")
+    journal_info = article.get("journalInfo") or {}
+    if not isinstance(journal_info, dict):
+        journal_info = {}
+    journal = article.get("journal") or journal_info.get("title") or article.get("source")
+    pub_date = (
+        article.get("pubDate")
+        or article.get("publicationDate")
+        or article.get("firstPublicationDate")
+        or article.get("pubYear")
+        or article.get("year")
+    )
+    authors = _authors_text(article.get("authors"))
+    metadata = [str(value) for value in (authors, journal, pub_date) if value]
+    hidden_fields = {
+        "title",
+        "articleTitle",
+        "vernacularTitle",
+        "authors",
+        "source",
+        "journal",
+        "journalInfo",
+        "pubDate",
+        "publicationDate",
+        "firstPublicationDate",
+        "pubYear",
+        "year",
+        "pubmedUrl",
+        "pmcUrl",
+        "epmcUrl",
+        "doiUrl",
+        "abstractText",
+        "abstract",
+        "citations",
+        "notices",
+        "sections",
+        "fullText",
+        "fulltext",
+    }
+    field_labels = {
+        "pmid": "PMID",
+        "pmcId": "PMCID",
+        "doi": "DOI",
+        "citationCount": "Цитирований",
+        "relativeCitationRatio": "RCR",
+        "status": "Статус",
+        "matched": "Совпадение найдено",
+        "requestedId": "Исходный ID",
+        "recordType": "Тип записи",
+    }
+    details = [
+        {
+            "Поле": field_labels.get(key, EXTERNAL_FIELD_LABELS.get(key, key)),
+            "Значение": _result_value_text(value),
+        }
+        for key, value in article.items()
+        if key not in hidden_fields and value not in (None, "", [], {})
+    ]
+
+    with st.container(border=True):
+        st.markdown(f"**{title or f'Запись {ordinal}'}**")
+        if metadata:
+            st.caption(" · ".join(metadata))
+        links = _article_links(article)
+        if links:
+            columns = st.columns(len(links))
+            for column, (label, url) in zip(columns, links, strict=True):
+                column.link_button(label, url, use_container_width=True)
+        if details:
+            st.table(details)
+        abstract = article.get("abstractText") or article.get("abstract")
+        if isinstance(abstract, str) and abstract.strip():
+            st.markdown("**Аннотация**")
+            limit = 1800
+            st.write(abstract[:limit] + ("…" if len(abstract) > limit else ""))
+
+        citations = article.get("citations")
+        if isinstance(citations, dict):
+            st.markdown("**Оформленные ссылки**")
+            for style, citation in citations.items():
+                st.markdown(f"**{_enum_label(style, 'external')}**")
+                st.markdown(str(citation))
+        notices = article.get("notices")
+        if isinstance(notices, list):
+            for notice in notices[:10]:
+                text = notice.get("message") or notice.get("citation") or notice.get("note") if isinstance(notice, dict) else notice
+                if text:
+                    st.warning(str(text))
+
+        sections = article.get("sections")
+        if isinstance(sections, list):
+            for section in sections[:10]:
+                if not isinstance(section, dict):
+                    continue
+                heading = section.get("title") or section.get("label")
+                text = section.get("text") or section.get("body")
+                if heading:
+                    st.markdown(f"**{heading}**")
+                if isinstance(text, str) and text.strip():
+                    limit = 5000
+                    st.write(text[:limit] + ("…" if len(text) > limit else ""))
+
+
+def _render_pubmed_result(payload: Any, tool_name: str | None) -> None:
+    if not isinstance(payload, dict):
+        st.write(payload)
+        with st.expander("Технический JSON-ответ", expanded=False):
+            st.json(payload)
+        return
+
+    tool_title = EXTERNAL_TOOL_LABELS.get(tool_name or "", "Результат PubMed")
+    st.subheader(tool_title)
+    error = payload.get("error")
+    if error:
+        message = error.get("message", "Внешний сервис вернул ошибку.") if isinstance(error, dict) else error
+        st.error(str(message))
+        recovery = error.get("recovery") if isinstance(error, dict) else None
+        if isinstance(recovery, dict) and recovery.get("hint"):
+            st.info(recovery["hint"])
+    if payload.get("notice"):
+        st.info(str(payload["notice"]))
+
+    query = payload.get("effectiveQuery") or payload.get("query")
+    pmids = payload.get("pmids")
+    if query:
+        st.caption("Запрос: " + str(query))
+    count_metrics = (
+        ("totalCount", "Найдено в базе"),
+        ("hitCount", "Найдено в базе"),
+        ("totalMatched", "Совпало ссылок"),
+        ("totalFormatted", "Оформлено ссылок"),
+        ("totalConverted", "Преобразовано ID"),
+        ("totalSubmitted", "Обработано запросов"),
+    )
+    rendered_count_keys = set()
+    for count_key, label in count_metrics:
+        if count_key in payload and count_key not in rendered_count_keys:
+            st.metric(label, str(payload[count_key]))
+            rendered_count_keys.add(count_key)
+            if count_key in {"totalCount", "hitCount"}:
+                break
+    search_url = _https_url(payload.get("searchUrl"))
+    if search_url:
+        search_label = "Открыть эти результаты в Europe PMC" if tool_name == "pubmed_europepmc_search" else "Открыть эти результаты в PubMed"
+        st.link_button(search_label, search_url)
+
+    filters = payload.get("appliedFilters")
+    if isinstance(filters, dict) and filters:
+        active_filters = [f"{name}: {value}" for name, value in filters.items() if value not in (None, "", [], False)]
+        if active_filters:
+            st.caption("Фильтры: " + " · ".join(active_filters))
+
+    records_key = next(
+        (
+            key
+            for key in ("summaries", "articles", "records", "results", "items", "citations", "hits")
+            if isinstance(payload.get(key), list) and payload[key]
+        ),
+        None,
+    )
+    records = payload.get(records_key, []) if records_key else []
+    if records:
+        section_title = "Статьи и записи" if records_key != "citations" else "Оформленные ссылки"
+        st.markdown(f"#### {section_title} ({len(records)})")
+        for index, record in enumerate(records[:20], start=1):
+            if isinstance(record, dict):
+                _render_article_card(record, ordinal=index)
+            else:
+                st.write(str(record))
+        if len(records) > 20:
+            st.caption(f"Показаны первые 20 из {len(records)} записей.")
+
+    summaries = payload.get("summaries")
+    if isinstance(pmids, list):
+        summary_count = len(summaries) if isinstance(summaries, list) else len(records)
+        if summary_count < len(pmids):
+            st.info(
+                f"Краткие карточки доступны для {summary_count} из {len(pmids)} PMID на странице. "
+                "Полные аннотации можно запросить отдельным инструментом по PMID."
+            )
+        st.caption(f"PMID на этой странице: {len(pmids)} · смещение: {payload.get('offset', 0)}")
+        with st.expander(f"Показать PMID ({len(pmids)})", expanded=False):
+            st.code(", ".join(str(pmid) for pmid in pmids), language=None)
+
+    for key, label in (("suggestions", "Варианты написания"), ("terms", "Найденные термины")):
+        values = payload.get(key)
+        if isinstance(values, list) and values:
+            st.markdown(f"#### {label}")
+            for value in values[:30]:
+                if isinstance(value, dict):
+                    st.write(value.get("term") or value.get("label") or value)
+                else:
+                    st.write(str(value))
+
+    for key in ("fullText", "fulltext", "text"):
+        text = payload.get(key)
+        if isinstance(text, str) and text.strip():
+            limit = 10_000
+            st.markdown("#### Текст")
+            st.text(text[:limit])
+            if len(text) > limit:
+                st.caption(f"Показан фрагмент из {len(text):,} символов.")
+            break
+
+    if not records and not pmids and not payload.get("suggestions") and not payload.get("terms"):
+        simple_values = [
+            {"Поле": key, "Значение": value}
+            for key, value in payload.items()
+            if isinstance(value, str | int | float | bool) and key not in {"effectiveQuery"}
+        ]
+        if simple_values:
+            st.table(simple_values)
+
+    with st.expander("Технический JSON-ответ", expanded=False):
+        st.json(payload)
+
+
+def _render_result(payload: Any, source: str = "stdio", tool_name: str | None = None) -> None:
     _render_download(payload)
+    if source == "external":
+        _render_pubmed_result(payload, tool_name)
+        return
     if not isinstance(payload, dict):
         st.json(payload)
         return
@@ -403,18 +964,55 @@ def _capture_external_confirmation(widget_key: str) -> None:
     st.session_state[widget_key] = False
 
 
-def _render_trace(events: list[dict[str, Any]], cache_hit: bool = False) -> None:
-    with st.expander("Инспектор JSON-RPC MCP", expanded=True):
+def _trace_label(index: int, event: dict[str, Any]) -> str:
+    message = event.get("message", {})
+    method = message.get("method") if isinstance(message, dict) else None
+    direction = event.get("direction", "MCP")
+    if method:
+        description = str(method)
+    elif isinstance(message, dict) and message.get("truncated"):
+        description = "Большое сообщение (показан фрагмент)"
+    elif isinstance(message, dict) and "result" in message:
+        description = "Ответ сервера"
+    elif isinstance(message, dict) and "error" in message:
+        description = "Ошибка сервера"
+    else:
+        description = "Пакет MCP"
+    return f"{index + 1}. {direction}: {description}"
+
+
+def _render_trace(
+    events: list[dict[str, Any]],
+    cache_hit: bool = False,
+    trace_key: str = "mcp",
+) -> None:
+    with st.expander("Инспектор JSON-RPC MCP", expanded=False):
         if cache_hit:
-            st.info("Результат из кэша: для этого повторного действия JSON-RPC запрос не отправлялся.")
+            st.info("Результат из кэша: этот повторный вызов не отправлял JSON-RPC запрос.")
         elif not events:
             st.info("Для этой операции нет сохранённых пакетов.")
         else:
-            st.caption("JSON-RPC запросы и ответы для этой операции.")
-            for index, event in enumerate(events, start=1):
-                direction = event.get("direction", "MCP")
-                st.markdown(f"**{index}. {direction}**")
-                st.json(event.get("message", {}))
+            st.caption("Выберите пакет, чтобы посмотреть его JSON-RPC сообщение.")
+            labels = [_trace_label(index, event) for index, event in enumerate(events)]
+            default_index = next(
+                (index for index, event in enumerate(events) if event.get("message", {}).get("method") == "tools/call"),
+                0,
+            )
+            selected = st.selectbox(
+                "Пакет обмена",
+                options=range(len(events)),
+                index=default_index,
+                format_func=lambda index: labels[index],
+                key=f"trace_packet_{trace_key}_{len(events)}",
+            )
+            message = events[selected].get("message", {})
+            if isinstance(message, dict) and message.get("truncated"):
+                size = message.get("original_characters", "неизвестного размера")
+                preview = message.get("preview", "")
+                st.info(f"Сообщение длиннее лимита инспектора; показан фрагмент. Размер: {size} символов.")
+                st.code(preview, language="json")
+            else:
+                st.json(message)
 
 
 def _tool_options(source: str, discovered: dict[str, Any]) -> list[dict[str, Any]]:
@@ -486,7 +1084,10 @@ if discovery_error:
 discovery = cache_by_source[source]
 tools = _tool_options(source, discovery)
 if source == "external":
-    st.info("PubMed получает только ваш поисковый запрос. Не вводите имена и сведения о пациентах.")
+    st.info(
+        "Внешнему серверу передаются только значения этой формы, не поля локальных калькуляторов. "
+        "Не вводите данные пациентов."
+    )
 
 if source != "external" and discovery.get("catalog"):
     catalog = discovery["catalog"]
@@ -515,18 +1116,31 @@ if not filtered_tools:
     st.stop()
 
 def _tool_label(tool: dict[str, Any]) -> str:
-    title = tool.get("title") or tool.get("name", "tool")
-    return f"{title} · {tool.get('name', '')}"
+    name = tool.get("name", "tool")
+    title = EXTERNAL_TOOL_LABELS.get(name, tool.get("title") or name) if source == "external" else tool.get("title") or name
+    return f"{title} · {name}"
 
 selected_tool = st.selectbox("Выберите MCP-инструмент", filtered_tools, format_func=_tool_label)
 schema = _schema_of(selected_tool)
 properties = schema.get("properties") or {}
 required_fields = set(schema.get("required") or [])
-st.markdown(f"### {selected_tool.get('title') or selected_tool.get('name')}")
-if selected_tool.get("description"):
-    st.write(selected_tool["description"])
-
 selected_name = selected_tool.get("name", "tool")
+selected_title = (
+    EXTERNAL_TOOL_LABELS.get(selected_name, selected_tool.get("title", selected_name))
+    if source == "external"
+    else selected_tool.get("title") or selected_name
+)
+st.markdown(f"### {selected_title}")
+description = (
+    EXTERNAL_TOOL_DESCRIPTIONS.get(selected_name, selected_tool.get("description"))
+    if source == "external"
+    else selected_tool.get("description")
+)
+if description:
+    st.write(description)
+if source == "external" and selected_name == "pubmed_search_articles":
+    st.caption("Дальше можно получить аннотации по PMID, а затем — открытый полный текст.")
+
 example_values = _synthetic_example(selected_name, properties)
 if example_values is not None:
     st.caption("Для проверки можно подставить синтетический пример. Это не данные пациента.")
@@ -554,7 +1168,7 @@ with st.form(f"call_{source}_{selected_tool.get('name')}"):
     external_safety_confirmed = False
     if source == "external":
         external_safety_confirmed = st.checkbox(
-            "Подтверждаю: это общий научный запрос без данных пациента или персональных сведений",
+            "Подтверждаю: во внешнем запросе нет данных пациента или персональных сведений",
             key=external_confirmation_key,
         )
     if not properties:
@@ -590,8 +1204,16 @@ if (
     and last_call.get("tool") == selected_tool.get("name")
 ):
     with st.expander("Последний результат", expanded=False):
-        _render_result(last_call.get("result"))
-        _render_trace(last_call.get("trace", []), last_call.get("cache_hit", False))
+        _render_result(
+            last_call.get("result"),
+            source=last_call.get("source", "stdio"),
+            tool_name=last_call.get("tool"),
+        )
+        _render_trace(
+            last_call.get("trace", []),
+            last_call.get("cache_hit", False),
+            trace_key=f"{source}_{selected_name}",
+        )
 
 if submitted:
     try:
@@ -603,9 +1225,7 @@ if submitted:
         else:
             arguments, defaults_applied = sanitize_arguments(schema, raw_values)
         if source == "external" and not arguments:
-            raise ValueError(
-                "Для поиска задайте общую тему, например название шкалы; не вводите данные пациента."
-            )
+            raise ValueError("Укажите параметры внешнего инструмента; не вводите данные пациента.")
         if source == "external" and not external_safety_confirmed:
             raise ValueError(
                 "Перед внешним запросом подтвердите, что в нём нет данных пациента."
@@ -620,8 +1240,12 @@ if submitted:
         if defaults_applied:
             st.info("Применены defaults из схемы MCP: " + ", ".join(defaults_applied))
         st.success("Инструмент вызван по MCP-протоколу.")
-        _render_result(call.get("result"))
-        _render_trace(call.get("trace", []), call.get("cache_hit", False))
+        _render_result(call.get("result"), source=source, tool_name=selected_name)
+        _render_trace(
+            call.get("trace", []),
+            call.get("cache_hit", False),
+            trace_key=f"{source}_{selected_name}",
+        )
     except (ValueError, json.JSONDecodeError, MCPCallError) as exc:
         st.error(str(exc))
         error_trace = getattr(exc, "trace", [])
@@ -639,8 +1263,9 @@ with st.expander("Как это работает"):
 - Доступны три маршрута: локальный **stdio**, локальный **SSE** и внешний **PubMed MCP**.
 - Формы строятся по JSON Schema, которую сервер присылает через MCP.
 - Для проверки есть синтетические примеры и сброс полей; результат можно скачать в JSON.
-- Инспектор показывает JSON-RPC запросы и ответы.
-- Расчёты остаются локальными. В PubMed отправляется только отдельный поисковый запрос.
+- Инспектор показывает JSON-RPC запросы и ответы; исходный JSON результата остаётся доступен отдельно.
+- Для PubMed интерфейс показывает русские названия и подсказки, а статьи — карточками со ссылками.
+- Клинические калькуляторы остаются локальными. Внешнему MCP передаются только значения отдельной PubMed-формы.
 
 Цвет результата помогает прочитать шкалу, но не заменяет оценку специалиста.
         """

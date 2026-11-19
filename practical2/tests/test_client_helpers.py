@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from mcp_client import (
+    EXTERNAL_ALLOWED_TOOLS,
     EXTERNAL_CACHE_MAX_VALUE_CHARS,
     EXTERNAL_CACHE_TTL_SECONDS,
     MCPCallError,
@@ -82,8 +83,8 @@ def test_packet_trace_captures_jsonrpc_shape_and_bounds_large_messages():
 
 
 def test_external_tool_allowlist_blocks_unrelated_remote_tools_before_network_access():
-    with pytest.raises(MCPCallError, match="разрешён только"):
-        call_tool_sync("external", "pubmed_fetch_fulltext", {"pmids": ["12345678"]})
+    with pytest.raises(MCPCallError, match="разрешённый список"):
+        call_tool_sync("external", "pubmed_delete_article", {"pmid": "12345678"})
 
 
 def test_external_public_result_cache_is_ttl_and_key_scoped(monkeypatch):
@@ -104,3 +105,41 @@ def test_external_public_result_cache_is_ttl_and_key_scoped(monkeypatch):
     assert put_cached_external(oversized_key, oversized) is False
     assert get_cached_external(oversized_key) is None
     clear_external_cache()
+
+
+def test_external_tool_allowlist_matches_all_documented_read_only_tools():
+    assert EXTERNAL_ALLOWED_TOOLS == {
+        "pubmed_search_articles",
+        "pubmed_fetch_articles",
+        "pubmed_fetch_fulltext",
+        "pubmed_europepmc_search",
+        "pubmed_europepmc_fetch",
+        "pubmed_fetch_citation_metrics",
+        "pubmed_format_citations",
+        "pubmed_find_related",
+        "pubmed_spell_check",
+        "pubmed_lookup_mesh",
+        "pubmed_lookup_citation",
+        "pubmed_convert_ids",
+    }
+
+
+def test_schema_sanitizer_accepts_either_single_or_multiple_citation_formats():
+    allowed = ["apa", "mla", "bibtex", "ris", "vancouver"]
+    schema = {
+        "type": "object",
+        "properties": {
+            "format": {
+                "anyOf": [
+                    {"type": "string", "enum": allowed},
+                    {"type": "array", "items": {"type": "string", "enum": allowed}, "minItems": 1},
+                ],
+                "default": "apa",
+            }
+        },
+        "required": ["format"],
+    }
+    assert sanitize_arguments(schema, {"format": ["apa", "vancouver"]})[0] == {
+        "format": ["apa", "vancouver"]
+    }
+    assert sanitize_arguments(schema, {"format": "mla"})[0] == {"format": "mla"}
