@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -17,6 +18,7 @@ from mcp_client import (
     discover_tools_sync,
     sanitize_arguments,
 )
+from pubmed_summarizer import summarize_abstract
 
 st.set_page_config(page_title="Клинические калькуляторы по MCP", layout="wide")
 
@@ -696,7 +698,71 @@ def _result_value_text(value: Any, limit: int = 500) -> str:
     return text[:limit] + ("…" if len(text) > limit else "")
 
 
-def _render_article_card(article: dict[str, Any], ordinal: int = 1) -> None:
+def _fetch_pubmed_search_abstracts(call: dict[str, Any], source: str, tool_name: str) -> None:
+    """Fetch abstracts for the visible PubMed search cards without changing its raw result."""
+    if source != "external" or tool_name != "pubmed_search_articles":
+        return
+    payload = call.get("result")
+    summaries = payload.get("summaries") if isinstance(payload, dict) else None
+    if not isinstance(summaries, list):
+        return
+
+    requested_pmids = []
+    for record in summaries[:20]:
+        if not isinstance(record, dict):
+            continue
+        existing_abstract = record.get("abstractText") or record.get("abstract")
+        pmid = str(record.get("pmid", "")).strip()
+        if not (isinstance(existing_abstract, str) and existing_abstract.strip()) and pmid.isdigit():
+            if pmid not in requested_pmids:
+                requested_pmids.append(pmid)
+    if not requested_pmids:
+        return
+
+    try:
+        detail_call = call_tool_sync(
+            source,
+            "pubmed_fetch_articles",
+            {
+                "pmids": requested_pmids,
+                "includeMesh": False,
+                "includeGrants": False,
+                "includeInvestigators": False,
+            },
+            timeout_seconds=12.0,
+        )
+        detail_result = detail_call.get("result")
+        records = next(
+            (
+                detail_result.get(key)
+                for key in ("articles", "records", "summaries", "results")
+                if isinstance(detail_result, dict) and isinstance(detail_result.get(key), list)
+            ),
+            [],
+        )
+        abstracts = {
+            str(record.get("pmid", "")).strip(): abstract.strip()
+            for record in records
+            if isinstance(record, dict)
+            and str(record.get("pmid", "")).strip()
+            and isinstance((abstract := record.get("abstractText") or record.get("abstract")), str)
+            and abstract.strip()
+        }
+        call["article_abstracts"] = abstracts
+        call["abstract_fetch_requested"] = len(requested_pmids)
+        call["abstract_fetch_count"] = len(abstracts)
+        call["abstract_fetch_cache_hit"] = bool(detail_call.get("cache_hit"))
+        call["trace"] = list(call.get("trace") or []) + list(detail_call.get("trace") or [])
+        call["cache_hit"] = bool(call.get("cache_hit") and detail_call.get("cache_hit"))
+    except Exception as exc:  # Search results remain useful if a secondary abstract request fails.
+        call["abstract_fetch_error"] = f"{type(exc).__name__}: {exc}"[:500]
+        call["trace"] = list(call.get("trace") or []) + list(getattr(exc, "trace", []) or [])
+        call["cache_hit"] = False
+
+
+def _render_article_card(
+    article: dict[str, Any], ordinal: int = 1, abstract_override: str | None = None
+) -> None:
     title = article.get("title") or article.get("articleTitle") or article.get("vernacularTitle")
     journal_info = article.get("journalInfo") or {}
     if not isinstance(journal_info, dict):
@@ -768,10 +834,29 @@ def _render_article_card(article: dict[str, Any], ordinal: int = 1) -> None:
         if details:
             st.table(details)
         abstract = article.get("abstractText") or article.get("abstract")
+        if not (isinstance(abstract, str) and abstract.strip()):
+            abstract = abstract_override
         if isinstance(abstract, str) and abstract.strip():
-            st.markdown("**Аннотация**")
-            limit = 1800
-            st.write(abstract[:limit] + ("…" if len(abstract) > limit else ""))
+            summary = summarize_abstract(abstract, max_sentences=2)
+            if summary.text:
+                st.markdown("**Краткое описание из аннотации**")
+                st.text(summary.text)
+                method_labels = {
+                    "sumy_lsa": "Предложения выбраны локальным алгоритмом Sumy LSA.",
+                    "sumy_lsa_regex": "Предложения выбраны локальным Sumy LSA с автономным токенизатором.",
+                    "abstract_excerpt": "Аннотация короткая и показана почти целиком.",
+                    "first_sentences": "LSA недоступен; показаны первые предложения аннотации.",
+                }
+                provenance = method_labels.get(summary.method, "Показана выдержка из аннотации.")
+                st.caption(
+                    provenance
+                    + " Это исходные предложения, а не сгенерированный медицинский вывод."
+                )
+            with st.expander("Показать исходную аннотацию", expanded=False):
+                limit = 6000
+                st.text(abstract[:limit] + ("…" if len(abstract) > limit else ""))
+                if len(abstract) > limit:
+                    st.caption(f"Показан фрагмент из {len(abstract):,} символов.")
 
         citations = article.get("citations")
         if isinstance(citations, dict):
@@ -800,7 +885,12 @@ def _render_article_card(article: dict[str, Any], ordinal: int = 1) -> None:
                     st.write(text[:limit] + ("…" if len(text) > limit else ""))
 
 
-def _render_pubmed_result(payload: Any, tool_name: str | None) -> None:
+def _render_pubmed_result(
+    payload: Any,
+    tool_name: str | None,
+    article_abstracts: dict[str, str] | None = None,
+    abstract_fetch_error: str | None = None,
+) -> None:
     if not isinstance(payload, dict):
         st.write(payload)
         with st.expander("Технический JSON-ответ", expanded=False):
@@ -818,6 +908,16 @@ def _render_pubmed_result(payload: Any, tool_name: str | None) -> None:
             st.info(recovery["hint"])
     if payload.get("notice"):
         st.info(str(payload["notice"]))
+    if article_abstracts:
+        st.caption(
+            "Аннотации для карточек дополнительно получены через pubmed_fetch_articles; "
+            "исходный ответ MCP не изменён."
+        )
+    if abstract_fetch_error:
+        st.info(
+            "Не удалось автоматически получить аннотации. Карточки и результаты поиска сохранены; "
+            "попробуйте запросить записи по PMID отдельно."
+        )
 
     query = payload.get("effectiveQuery") or payload.get("query")
     pmids = payload.get("pmids")
@@ -861,9 +961,11 @@ def _render_pubmed_result(payload: Any, tool_name: str | None) -> None:
     if records:
         section_title = "Статьи и записи" if records_key != "citations" else "Оформленные ссылки"
         st.markdown(f"#### {section_title} ({len(records)})")
+        article_abstracts = article_abstracts or {}
         for index, record in enumerate(records[:20], start=1):
             if isinstance(record, dict):
-                _render_article_card(record, ordinal=index)
+                abstract_override = article_abstracts.get(str(record.get("pmid", "")))
+                _render_article_card(record, ordinal=index, abstract_override=abstract_override)
             else:
                 st.write(str(record))
         if len(records) > 20:
@@ -914,10 +1016,16 @@ def _render_pubmed_result(payload: Any, tool_name: str | None) -> None:
         st.json(payload)
 
 
-def _render_result(payload: Any, source: str = "stdio", tool_name: str | None = None) -> None:
+def _render_result(
+    payload: Any,
+    source: str = "stdio",
+    tool_name: str | None = None,
+    article_abstracts: dict[str, str] | None = None,
+    abstract_fetch_error: str | None = None,
+) -> None:
     _render_download(payload)
     if source == "external":
-        _render_pubmed_result(payload, tool_name)
+        _render_pubmed_result(payload, tool_name, article_abstracts, abstract_fetch_error)
         return
     if not isinstance(payload, dict):
         st.json(payload)
@@ -1038,27 +1146,53 @@ def _filter_tools(tools: list[dict[str, Any]], search_text: str) -> list[dict[st
     return matches
 
 
+with st.sidebar:
+    st.header("Навигация")
+    app_section = st.radio(
+        "Раздел",
+        options=["Калькуляторы", "Прочее"],
+        key="app_section",
+    )
+    if app_section == "Калькуляторы":
+        st.divider()
+        st.header("Источник MCP")
+        source = st.selectbox(
+            "Источник инструментов",
+            options=list(SOURCE_LABELS),
+            format_func=lambda key: SOURCE_LABELS[key],
+            key="mcp_source",
+        )
+        st.caption(SOURCE_HINTS[source])
+        if source == "sse":
+            st.code("python -m clinictools_mcp.server --transport sse", language="bash")
+        elif source == "external":
+            external_url = os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
+            st.caption("Endpoint задаётся только на сервере:")
+            st.code(external_url, language="text")
+            st.link_button("Карточка сервера в Glama", "https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server")
+        refresh = st.button("Обновить список MCP-инструментов", use_container_width=True)
+
+if app_section == "Прочее":
+    st.title("Прочее")
+    st.subheader("Тетрис")
+    st.caption("Небольшая игра без сетевых запросов: прогресс и рекорд хранятся в браузере.")
+    st.iframe(
+        Path(__file__).with_name("tetris.html"),
+        height="content",
+        tab_index=0,
+        alt="Интерактивная игра Тетрис",
+    )
+    with st.expander("Правила и управление"):
+        st.markdown(
+            "Собирайте полные горизонтальные линии, чтобы очистить их и получить очки. "
+            "Стрелки перемещают фигуры, **↑** поворачивает, **↓** ускоряет падение, "
+            "**Пробел** опускает фигуру, **P** ставит игру на паузу. На телефоне используйте кнопки под полем."
+        )
+    st.stop()
+
 st.title("Клинические калькуляторы")
 st.caption("Практическая работа 2. Инструменты вызываются через MCP.")
 st.warning("Учебный расчёт не заменяет клиническую оценку и не является диагнозом или назначением лечения.")
-
-with st.sidebar:
-    st.header("Источник MCP")
-    source = st.selectbox(
-        "Источник инструментов",
-        options=list(SOURCE_LABELS),
-        format_func=lambda key: SOURCE_LABELS[key],
-        key="mcp_source",
-    )
-    st.caption(SOURCE_HINTS[source])
-    if source == "sse":
-        st.code("python -m clinictools_mcp.server --transport sse", language="bash")
-    elif source == "external":
-        external_url = os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
-        st.caption("Endpoint задаётся только на сервере:")
-        st.code(external_url, language="text")
-        st.link_button("Карточка сервера в Glama", "https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server")
-    refresh = st.button("Обновить список MCP-инструментов", use_container_width=True)
 
 cache_by_source = st.session_state.setdefault("mcp_discovery", {})
 last_source = st.session_state.get("mcp_discovery_source")
@@ -1139,7 +1273,10 @@ description = (
 if description:
     st.write(description)
 if source == "external" and selected_name == "pubmed_search_articles":
-    st.caption("Дальше можно получить аннотации по PMID, а затем — открытый полный текст.")
+    st.caption(
+        "Если в кратких карточках нет аннотаций, приложение отдельно запросит их по PMID для "
+        "первых 20 записей. Полный текст при этом не загружается."
+    )
 
 example_values = _synthetic_example(selected_name, properties)
 if example_values is not None:
@@ -1208,6 +1345,8 @@ if (
             last_call.get("result"),
             source=last_call.get("source", "stdio"),
             tool_name=last_call.get("tool"),
+            article_abstracts=last_call.get("article_abstracts"),
+            abstract_fetch_error=last_call.get("abstract_fetch_error"),
         )
         _render_trace(
             last_call.get("trace", []),
@@ -1232,6 +1371,7 @@ if submitted:
             )
         with st.spinner("MCP выполняет tools/call…"):
             call = call_tool_sync(source, selected_tool["name"], arguments, timeout_seconds=12.0)
+        _fetch_pubmed_search_abstracts(call, source, selected_tool["name"])
         call["source"] = source
         call["tool"] = selected_tool["name"]
         call["arguments"] = arguments
@@ -1240,7 +1380,13 @@ if submitted:
         if defaults_applied:
             st.info("Применены defaults из схемы MCP: " + ", ".join(defaults_applied))
         st.success("Инструмент вызван по MCP-протоколу.")
-        _render_result(call.get("result"), source=source, tool_name=selected_name)
+        _render_result(
+            call.get("result"),
+            source=source,
+            tool_name=selected_name,
+            article_abstracts=call.get("article_abstracts"),
+            abstract_fetch_error=call.get("abstract_fetch_error"),
+        )
         _render_trace(
             call.get("trace", []),
             call.get("cache_hit", False),

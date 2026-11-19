@@ -56,7 +56,11 @@ def pubmed_fetch_articles(
                 "authors": [{"lastName": "Example", "initials": "A"}],
                 "journalInfo": {"title": "Journal of Test Results"},
                 "pubDate": "2025-01",
-                "abstractText": "This is a synthetic abstract for testing the result card.",
+                "abstractText": (
+                    "The synthetic study evaluates an early warning score in a fictional cohort. "
+                    "This fixture demonstrates how an abstract can be shortened for an article card. "
+                    "It contains no real patient data or clinical findings."
+                ),
                 "meshTerms": ["Early Warning Score"],
                 "pmcId": "PMC12947470",
                 "doi": "10.1000/example.123",

@@ -12,7 +12,7 @@
 2. **SSE:** подключается к локальному серверу на порту 8000 (`/sse`, сообщения — `/messages/`). Повторяет ошибки подключения, но не повторяет вызов инструмента.
 3. **PubMed:** использует внешний Streamable HTTP сервер, найденный через Glama. Доступны поиск статей, поиск MeSH и проверка запроса; результаты поиска кэшируются на 5 минут.
 
-Формы строятся по списку инструментов и их JSON Schema. Схема задаёт подписи, единицы, типы и допустимые диапазоны; логические поля отображаются флажками. Для проверки есть синтетический пример и сброс полей, а результат можно скачать в JSON. Шкалы NEWS2, qSOFA, GCS и CHA₂DS₂-VA показывают разбор баллов таблицей. JSON-RPC инспектор отображает запросы и ответы; трассы остаются в памяти текущего сеанса Streamlit.
+Формы строятся по списку инструментов и их JSON Schema. Схема задаёт подписи, единицы, типы и допустимые диапазоны; логические поля отображаются флажками. Для проверки есть синтетический пример и сброс полей, а результат можно скачать в JSON. Шкалы NEWS2, qSOFA, GCS и CHA₂DS₂-VA показывают разбор баллов таблицей. В карточках PubMed показывается локальная краткая выдержка из аннотации на основе Sumy LSA; это выбор исходных предложений, а не генерация новых медицинских утверждений. Если поиск вернул только метаданные, приложение отдельным MCP-вызовом получает аннотации для видимых карточек. JSON-RPC инспектор показывает оба обмена, при этом исходный ответ поиска остаётся неизменным. В боковой панели есть раздел «Прочее» с автономной игрой Тетрис.
 
 ## Локальные инструменты
 
@@ -39,13 +39,13 @@
 
 ## Внешний MCP из Glama
 
-Для поиска источников выбран [PubMed MCP Server из Glama](https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server). По умолчанию используется `https://pubmed.caseyjhand.com/mcp`; запросы идут через MCP SDK, не напрямую в PubMed API. UI разрешает 12 инструментов, если endpoint объявляет их через `tools/list`: `pubmed_search_articles`, `pubmed_fetch_articles`, `pubmed_fetch_fulltext`, `pubmed_europepmc_search`, `pubmed_europepmc_fetch`, `pubmed_fetch_citation_metrics`, `pubmed_format_citations`, `pubmed_find_related`, `pubmed_spell_check`, `pubmed_lookup_mesh`, `pubmed_lookup_citation` и `pubmed_convert_ids`. Список и JSON Schema загружаются с сервера при подключении; у инструментов есть русские подписи и подсказки. Результаты поиска показаны карточками с журналом, авторами, датой, PMID и ссылками; доступен также свернутый исходный JSON. Таймаут — 12 секунд, кэш — 5 минут для разрешённых операций, кроме полного текста; ответы больше 250 КБ не кэшируются, а ответы больше 2 МБ не показываются. Адрес сервера задаётся переменной `PUBMED_MCP_URL`. Описание инструментария и схем опубликовано в [исходном репозитории сервера](https://github.com/cyanheads/pubmed-mcp-server).
+Для поиска источников выбран [PubMed MCP Server из Glama](https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server). По умолчанию используется `https://pubmed.caseyjhand.com/mcp`; запросы идут через MCP SDK, не напрямую в PubMed API. UI разрешает 12 инструментов, если endpoint объявляет их через `tools/list`: `pubmed_search_articles`, `pubmed_fetch_articles`, `pubmed_fetch_fulltext`, `pubmed_europepmc_search`, `pubmed_europepmc_fetch`, `pubmed_fetch_citation_metrics`, `pubmed_format_citations`, `pubmed_find_related`, `pubmed_spell_check`, `pubmed_lookup_mesh`, `pubmed_lookup_citation` и `pubmed_convert_ids`. Список и JSON Schema загружаются с сервера при подключении; у инструментов есть русские подписи и подсказки. Карточки поиска показывают журнал, авторов, дату, PMID, ссылки и короткое описание. Если в кратких результатах нет аннотации, приложение запрашивает `pubmed_fetch_articles` для максимум 20 отображаемых PMID. На основе полученного текста Sumy LSA выбирает до двух предложений; исходную аннотацию можно раскрыть отдельно. Операция экстрактивная, выполняется локально, не обращается к LLM и помечает резервный режим, если LSA недоступен. Дополнительные аннотации не подмешиваются в сохранённый JSON первого ответа; оба MCP-вызова доступны в инспекторе. Таймаут каждого запроса — 12 секунд, кэш — 5 минут для разрешённых операций, кроме полного текста; ответы больше 250 КБ не кэшируются, а ответы больше 2 МБ не показываются. Адрес сервера задаётся переменной `PUBMED_MCP_URL`. Описание инструментария и схем опубликовано в [исходном репозитории сервера](https://github.com/cyanheads/pubmed-mcp-server).
 
 Данные из локальных калькуляторов не отправляются наружу: внешний MCP получает только значения отдельной PubMed-формы. Перед вызовом интерфейс просит подтвердить, что запрос не содержит данных пациента. Это напоминание, а не автоматическая проверка текста: не вводите имена, даты рождения, номера карт и истории болезни. В тестах внешний сервис заменён локальным стендом; доступность публичного сервера не проверялась.
 
 ## Установка и запуск
 
-Требуется Python 3.11 или новее.
+Для запуска используйте Python 3.12 или новее.
 
 ```sh
 cd practical2
@@ -55,19 +55,20 @@ python3 -m venv .venv
 .venv/bin/python start_demo.py
 ```
 
-Windows PowerShell:
+Windows `cmd.exe` (используйте отдельную новую папку; существующую `C:\Users\Stepan\Student-Project` не удаляйте и не перезаписывайте). Если копии проекта в этой папке ещё нет, создайте её командой:
 
-```powershell
-cd practical2
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip setuptools
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe start_demo.py
+```bat
+git clone --branch arena/29054553-student-project https://github.com/suvorovstepan3215-dev/Student-Project.git C:\Users\Stepan\Student-Project-arena
+cd /d C:\Users\Stepan\Student-Project-arena\practical2
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip setuptools
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe start_demo.py
 ```
 
 Откройте `http://localhost:8501`. `start_demo.py` сначала проверяет доступность локального SSE MCP на `127.0.0.1:8000`, затем поднимает Streamlit host на `0.0.0.0:8501`; остановите оба через `Ctrl+C`. SSE-сервер по умолчанию привязан к loopback, а не открыт в локальную сеть.
 
-Чтобы использовать альтернативный endpoint, задайте `PUBMED_MCP_URL` до старта приложения — переменная считывается серверной частью, браузер не может выбрать произвольный URL. Например, в Linux/macOS: `export PUBMED_MCP_URL=https://pubmed.caseyjhand.com/mcp`; в PowerShell: `$env:PUBMED_MCP_URL = "https://pubmed.caseyjhand.com/mcp"`. `.env.example` — только шпаргалка: проект намеренно не загружает файлы `.env` автоматически.
+Чтобы использовать альтернативный endpoint, задайте `PUBMED_MCP_URL` до старта приложения — переменная считывается серверной частью, браузер не может выбрать произвольный URL. Например, в Linux/macOS: `export PUBMED_MCP_URL=https://pubmed.caseyjhand.com/mcp`; в Windows `cmd.exe`: `set PUBMED_MCP_URL=https://pubmed.caseyjhand.com/mcp`. `.env.example` — только шпаргалка: проект намеренно не загружает файлы `.env` автоматически.
 
 Запуск отдельных путей:
 
@@ -127,4 +128,4 @@ PY
 .venv/bin/python -m pytest -q
 ```
 
-Тесты покрывают формулы и пороги, JSON Schema, реальные вызовы по stdio/SSE, UI, JSON-RPC трассы, кэш и запуск процессов. NEWS2 дополнительно проверен на 1,8 млн комбинаций. Внешний MCP заменён локальным тестовым сервером: это проверяет протокол, но не доступность публичного PubMed.
+Тесты покрывают формулы и пороги, JSON Schema, реальные вызовы по stdio/SSE, UI, JSON-RPC трассы, кэш, локальные выдержки Sumy LSA, навигацию к Тетрису и запуск процессов. NEWS2 дополнительно проверен на 1,8 млн комбинаций. Внешний MCP заменён локальным тестовым сервером: это проверяет протокол, но не доступность публичного PubMed.

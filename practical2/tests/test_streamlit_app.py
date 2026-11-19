@@ -32,6 +32,24 @@ def _wait_for_port(port: int, process: subprocess.Popen, timeout: float = 10.0) 
     raise TimeoutError("The local Streamable HTTP fixture did not start")
 
 
+def test_sidebar_other_section_opens_standalone_tetris():
+    app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
+    assert not app.exception, [error.message for error in app.exception]
+    section = next(widget for widget in app.radio if widget.label == "Раздел")
+    assert "Прочее" in section.options
+
+    section.set_value("Прочее").run(timeout=30)
+
+    assert not app.exception, [error.message for error in app.exception]
+    assert app.session_state["app_section"] == "Прочее"
+    assert any("Тетрис" in element.value for element in app.subheader)
+    game = (ROOT / "tetris.html").read_text(encoding="utf-8")
+    assert "id=\"board\"" in game
+    assert "data-action=\"restart\"" in game
+    assert "requestAnimationFrame" in game
+    assert "pubmed" not in game.casefold()
+
+
 def test_streamlit_schema_form_calls_real_stdio_mcp_and_shows_trace():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
     assert not app.exception, [error.message for error in app.exception]
@@ -150,7 +168,8 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
         app.form_submit_button[0].click().run(timeout=30)
         assert not app.exception, [error.message for error in app.exception]
         assert any("Инструмент вызван по MCP-протоколу" in message.value for message in app.success)
-        result = app.session_state["mcp_last_call"]["result"]
+        call = app.session_state["mcp_last_call"]
+        result = call["result"]
         assert result["totalCount"] == 124
         assert len(result["pmids"]) == 20
         assert len(result["summaries"]) == 5
@@ -164,6 +183,16 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
             and "2025-01" in widget.value
             for widget in app.caption
         )
+        assert call["article_abstracts"]["37806223"].startswith("The synthetic study evaluates")
+        assert "abstractText" not in result["summaries"][0]
+        assert call["abstract_fetch_requested"] == 5
+        assert call["abstract_fetch_count"] == 5
+        assert sum(
+            event.get("message", {}).get("method") == "tools/call" for event in call["trace"]
+        ) == 2
+        assert any("Краткое описание из аннотации" in widget.value for widget in app.markdown)
+        assert any("Sumy LSA" in widget.value for widget in app.caption)
+        assert any("Аннотации для карточек дополнительно получены" in widget.value for widget in app.caption)
         link_labels = {widget.label for widget in app.link_button}
         assert {"Открыть эти результаты в PubMed", "PubMed", "DOI"} <= link_labels
         assert any(expander.label == "Инспектор JSON-RPC MCP" for expander in app.expander)
