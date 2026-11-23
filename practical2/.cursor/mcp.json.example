@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "clinictools": {
+      "command": "/absolute/path/to/practical2/.venv/bin/python",
+      "args": ["-m", "clinictools_mcp.server"],
+      "env": {
+        "PYTHONUTF8": "1",
+        "PYTHONIOENCODING": "utf-8",
+        "PYTHONPATH": "/absolute/path/to/practical2"
+      }
+    }
+  }
+}
