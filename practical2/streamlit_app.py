@@ -30,6 +30,11 @@ from mcp_client import (  # noqa: E402
 )
 from pubmed_summarizer import summarize_abstract  # noqa: E402
 
+TRACKER_DIR = APP_DIR.parent / "Лекция_3"
+if str(TRACKER_DIR) not in sys.path:
+    sys.path.append(str(TRACKER_DIR))
+from translator import TranslatorUnavailable, translate_text  # noqa: E402
+
 st.set_page_config(page_title="Клинические калькуляторы по MCP", layout="wide")
 
 SOURCE_LABELS = {
@@ -401,12 +406,12 @@ def _set_form_values(
 
 def _widget_value(name: str, prop: dict[str, Any], required: bool, source: str, tool_name: str) -> Any:
     label = (
-        EXTERNAL_FIELD_LABELS.get(name, prop.get("title") or name.replace("_", " ").capitalize())
+        EXTERNAL_FIELD_LABELS.get(name, name.replace("_", " ").capitalize())
         if source == "external"
         else prop.get("title") or name.replace("_", " ").capitalize()
     )
     help_text = (
-        EXTERNAL_FIELD_HELP.get(name, prop.get("description"))
+        EXTERNAL_FIELD_HELP.get(name, "Дополнительный параметр инструмента PubMed.")
         if source == "external"
         else prop.get("description")
     )
@@ -847,6 +852,23 @@ def _render_article_card(
         if not (isinstance(abstract, str) and abstract.strip()):
             abstract = abstract_override
         if isinstance(abstract, str) and abstract.strip():
+            translation_key = str(article.get("pmid") or article.get("pmcId") or f"article-{ordinal}")
+            translations = st.session_state.setdefault("pubmed_translations", {})
+            translated = translations.get(translation_key)
+            if translated:
+                st.markdown("**Перевод аннотации на русский**")
+                st.text(translated)
+                if st.button("Скрыть перевод", key=f"pubmed_hide_{translation_key}"):
+                    translations.pop(translation_key, None)
+                    st.rerun()
+            else:
+                if st.button("Перевести аннотацию на русский", key=f"pubmed_translate_{translation_key}"):
+                    try:
+                        translations[translation_key] = translate_text(abstract, "ru")
+                        st.rerun()
+                    except (TranslatorUnavailable, ValueError) as exc:
+                        st.warning(f"Не удалось перевести аннотацию: {exc}")
+            st.caption("Перевод выполняется сторонним онлайн-сервисом только после нажатия; переводится только аннотация, не клинические данные.")
             summary = summarize_abstract(abstract, max_sentences=2)
             if summary.text:
                 st.markdown("**Краткое описание из аннотации**")
@@ -1262,7 +1284,7 @@ if not filtered_tools:
 
 def _tool_label(tool: dict[str, Any]) -> str:
     name = tool.get("name", "tool")
-    title = EXTERNAL_TOOL_LABELS.get(name, tool.get("title") or name) if source == "external" else tool.get("title") or name
+    title = EXTERNAL_TOOL_LABELS.get(name, name.replace("_", " ").capitalize()) if source == "external" else tool.get("title") or name
     return f"{title} · {name}"
 
 selected_tool = st.selectbox("Выберите MCP-инструмент", filtered_tools, format_func=_tool_label)
@@ -1271,13 +1293,13 @@ properties = schema.get("properties") or {}
 required_fields = set(schema.get("required") or [])
 selected_name = selected_tool.get("name", "tool")
 selected_title = (
-    EXTERNAL_TOOL_LABELS.get(selected_name, selected_tool.get("title", selected_name))
+    EXTERNAL_TOOL_LABELS.get(selected_name, selected_name.replace("_", " ").capitalize())
     if source == "external"
     else selected_tool.get("title") or selected_name
 )
 st.markdown(f"### {selected_title}")
 description = (
-    EXTERNAL_TOOL_DESCRIPTIONS.get(selected_name, selected_tool.get("description"))
+    EXTERNAL_TOOL_DESCRIPTIONS.get(selected_name, "Инструмент внешнего PubMed MCP.")
     if source == "external"
     else selected_tool.get("description")
 )
