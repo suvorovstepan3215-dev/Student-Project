@@ -860,12 +860,10 @@ def _render_article_card(
                 st.text(translated)
                 if st.button("Скрыть перевод", key=f"pubmed_hide_{translation_key}"):
                     translations.pop(translation_key, None)
-                    st.rerun()
             else:
                 if st.button("Перевести аннотацию на русский", key=f"pubmed_translate_{translation_key}"):
                     try:
                         translations[translation_key] = translate_text(abstract, "ru")
-                        st.rerun()
                     except (TranslatorUnavailable, ValueError) as exc:
                         st.warning(f"Не удалось перевести аннотацию: {exc}")
             st.caption("Перевод выполняется сторонним онлайн-сервисом только после нажатия; переводится только аннотация, не клинические данные.")
@@ -1373,7 +1371,7 @@ if (
     and last_call.get("source") == source
     and last_call.get("tool") == selected_tool.get("name")
 ):
-    with st.expander("Последний результат", expanded=False):
+    with st.expander("Последний результат", expanded=True):
         _render_result(
             last_call.get("result"),
             source=last_call.get("source", "stdio"),
