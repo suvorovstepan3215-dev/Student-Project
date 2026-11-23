@@ -1165,21 +1165,6 @@ with st.sidebar:
     )
     if app_section == "Калькуляторы":
         st.divider()
-        st.header("Источник MCP")
-        source = st.selectbox(
-            "Источник инструментов",
-            options=list(SOURCE_LABELS),
-            format_func=lambda key: SOURCE_LABELS[key],
-            key="mcp_source",
-        )
-        st.caption(SOURCE_HINTS[source])
-        if source == "sse":
-            st.code("python -m clinictools_mcp.server --transport sse", language="bash")
-        elif source == "external":
-            external_url = os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
-            st.caption("Endpoint задаётся только на сервере:")
-            st.code(external_url, language="text")
-            st.link_button("Карточка сервера в Glama", "https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server")
         refresh = st.button("Обновить список MCP-инструментов", use_container_width=True)
 
 if app_section == "Прочее":
@@ -1200,9 +1185,25 @@ if app_section == "Прочее":
         )
     st.stop()
 
-st.title("Клинические калькуляторы")
-st.caption("Практическая работа 2. Инструменты вызываются через MCP.")
+st.title("Клинические калькуляторы и поиск PubMed")
+st.caption("Выберите режим ниже: локальные клинические инструменты или внешний поиск научной литературы.")
 st.warning("Учебный расчёт не заменяет клиническую оценку и не является диагнозом или назначением лечения.")
+source = st.radio(
+    "Источник инструментов",
+    options=list(SOURCE_LABELS),
+    format_func=lambda key: SOURCE_LABELS[key],
+    key="mcp_source",
+    horizontal=True,
+)
+st.caption(SOURCE_HINTS[source])
+if source == "sse":
+    st.code("python -m clinictools_mcp.server --transport sse", language="bash")
+elif source == "external":
+    external_url = os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
+    st.info("Режим PubMed: поисковый запрос отправится внешнему MCP-серверу. Не вводите данные пациента.")
+    st.caption("Endpoint, заданный на сервере:")
+    st.code(external_url, language="text")
+    st.link_button("Карточка сервера в Glama", "https://glama.ai/mcp/servers/debra8888/pubmed-mcp-server")
 
 cache_by_source = st.session_state.setdefault("mcp_discovery", {})
 last_source = st.session_state.get("mcp_discovery_source")

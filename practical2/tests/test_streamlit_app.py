@@ -53,7 +53,9 @@ def test_sidebar_other_section_opens_standalone_tetris():
 def test_streamlit_schema_form_calls_real_stdio_mcp_and_shows_trace():
     app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
     assert not app.exception, [error.message for error in app.exception]
-    assert app.selectbox[-1].value == "stdio"
+    source_picker = next(widget for widget in app.radio if widget.label == "Источник инструментов")
+    assert source_picker.value == "stdio"
+    assert any("PubMed" in option for option in source_picker.options)
     assert [widget.label for widget in app.number_input] == ["Масса тела, кг", "Рост, см", "Возраст, лет"]
 
     next(widget for widget in app.button if widget.label == "Подставить пример").click().run(timeout=30)
@@ -146,7 +148,7 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
         monkeypatch.setenv("PUBMED_MCP_URL", f"http://127.0.0.1:{port}/mcp")
         clear_external_cache()
         app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
-        app.selectbox[-1].set_value("external").run(timeout=30)
+        next(widget for widget in app.radio if widget.label == "Источник инструментов").set_value("external").run(timeout=30)
         assert not app.exception, [error.message for error in app.exception]
         external_options = app.selectbox[0].options
         assert any("pubmed_search_articles" in str(option) for option in external_options)
@@ -225,7 +227,7 @@ def test_pubmed_citation_tool_uses_multi_format_form_and_readable_result(monkeyp
         monkeypatch.setenv("PUBMED_MCP_URL", f"http://127.0.0.1:{port}/mcp")
         clear_external_cache()
         app = AppTest.from_file(str(ROOT / "streamlit_app.py")).run(timeout=30)
-        app.selectbox[-1].set_value("external").run(timeout=30)
+        next(widget for widget in app.radio if widget.label == "Источник инструментов").set_value("external").run(timeout=30)
         selector = next(widget for widget in app.selectbox if widget.label == "Выберите MCP-инструмент")
         option = next(label for label in selector.options if "pubmed_format_citations" in label)
         selector.set_value(option).run(timeout=30)
