@@ -5,8 +5,18 @@ from __future__ import annotations
 import argparse
 
 from mcp.server.mcpserver import MCPServer
+from mcp_types import ToolAnnotations
 
 server = MCPServer(name="pubmed-fixture", version="0.0.1", log_level="WARNING")
+
+
+@server.tool(
+    title="Database info",
+    description="Read-only fixture for testing dynamically discovered PubMed tools.",
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=True, destructive_hint=False),
+)
+def pubmed_database_info() -> dict:
+    return {"database": "PubMed", "recordCount": 1}
 
 
 @server.tool(title="PubMed search", description="Test fixture; no outbound HTTP.")

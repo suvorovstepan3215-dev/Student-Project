@@ -156,6 +156,9 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
         assert any("pubmed_fetch_fulltext" in str(option) for option in external_options)
         assert any("pubmed_format_citations" in str(option) for option in external_options)
         assert any("pubmed_find_related" in str(option) for option in external_options)
+        assert any("pubmed_database_info" in str(option) for option in external_options)
+        search_tool = next(option for option in external_options if "pubmed_search_articles" in str(option))
+        app.selectbox[0].set_value(search_tool).run(timeout=30)
 
         next(widget for widget in app.button if widget.label == "Подставить пример").click().run(timeout=30)
         query = next(widget for widget in app.text_input if widget.label == "Поисковый запрос")
@@ -195,6 +198,15 @@ def test_pubmed_ui_requires_explicit_no_patient_data_confirmation(monkeypatch):
         assert any("Краткое описание из аннотации" in widget.value for widget in app.markdown)
         assert any("Sumy LSA" in widget.value for widget in app.caption)
         assert any("Аннотации для карточек дополнительно получены" in widget.value for widget in app.caption)
+        import translator
+
+        monkeypatch.setattr(translator, "translate_text", lambda text, target: "Перевод готов сразу")
+        translate_button = next(
+            button for button in app.button if button.label == "Перевести аннотацию на русский"
+        )
+        translate_button.click().run(timeout=30)
+        assert not app.exception, [error.message for error in app.exception]
+        assert any(widget.value == "Перевод готов сразу" for widget in app.text)
         link_labels = {widget.label for widget in app.link_button}
         assert {"Открыть эти результаты в PubMed", "PubMed", "DOI"} <= link_labels
         assert any(expander.label == "Инспектор JSON-RPC MCP" for expander in app.expander)

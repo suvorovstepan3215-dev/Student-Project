@@ -23,7 +23,7 @@ PYTHON = sys.executable
 def test_real_stdio_handshake_tool_listing_and_call_trace():
     state = discover_tools_sync("stdio", timeout_seconds=10)
     names = {tool["name"] for tool in state["tools"]}
-    assert {"list_calculators", "calculate_bmi", "calculate_news2", "calculate_qsofa"} <= names
+    assert {"list_calculators", "calculate_bmi", "calculate_news2", "calculate_qsofa", "calculate_curb65", "calculate_wells_dvt", "calculate_has_bled"} <= names
     assert len(state["catalog"]["calculators"]) >= 5
     assert any(event["message"].get("method") == "tools/list" for event in state["trace"])
 

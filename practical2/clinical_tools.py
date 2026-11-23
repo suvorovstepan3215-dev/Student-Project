@@ -39,6 +39,18 @@ SOURCES: dict[str, dict[str, str]] = {
         "title": "2024 ESC Guidelines for the management of atrial fibrillation",
         "url": "https://doi.org/10.1093/eurheartj/ehae176",
     },
+    "curb65": {
+        "title": "NICE NG250: Pneumonia — diagnosis and management",
+        "url": "https://www.nice.org.uk/guidance/ng250",
+    },
+    "wells_dvt": {
+        "title": "NICE NG158: Venous thromboembolic diseases",
+        "url": "https://www.nice.org.uk/guidance/ng158",
+    },
+    "has_bled": {
+        "title": "Pisters et al. HAS-BLED score, Chest 2010",
+        "url": "https://doi.org/10.1378/chest.10-0134",
+    },
 }
 
 CALCULATORS: list[dict[str, Any]] = [
@@ -138,6 +150,64 @@ CALCULATORS: list[dict[str, Any]] = [
             {"name": "diabetes", "label": "Сахарный диабет", "unit": "да/нет"},
             {"name": "prior_stroke_tia_thromboembolism", "label": "Инсульт / ТИА / тромбоэмболия в анамнезе", "unit": "да/нет"},
             {"name": "vascular_disease", "label": "Сосудистое заболевание", "unit": "да/нет"},
+        ],
+    },
+    {
+        "name": "calculate_curb65",
+        "title": "CURB-65 при внебольничной пневмонии",
+        "category": "Неотложная помощь / пульмонология",
+        "description": "Суммирует пять критериев CURB-65; возвращает только балл и компоненты.",
+        "population": "Взрослые с диагностированной внебольничной пневмонией.",
+        "limitations": "Не заменяет клиническую оценку и не является самостоятельным решением о месте лечения; показатель мочевины вводится в ммоль/л.",
+        "reference": SOURCES["curb65"],
+        "parameters": [
+            {"name": "confusion", "label": "Новое спутанное сознание", "unit": "да/нет"},
+            {"name": "urea_mmol_l", "label": "Мочевина", "unit": "ммоль/л", "minimum": 0, "maximum": 100},
+            {"name": "respiratory_rate", "label": "Частота дыхания", "unit": "вдохов/мин", "minimum": 1, "maximum": 100},
+            {"name": "systolic_bp_mm_hg", "label": "Систолическое давление", "unit": "мм рт. ст.", "minimum": 30, "maximum": 300},
+            {"name": "diastolic_bp_mm_hg", "label": "Диастолическое давление", "unit": "мм рт. ст.", "minimum": 20, "maximum": 200},
+            {"name": "age_years", "label": "Возраст", "unit": "лет", "minimum": 18, "maximum": 120},
+        ],
+    },
+    {
+        "name": "calculate_wells_dvt",
+        "title": "Шкала Wells для тромбоза глубоких вен",
+        "category": "Неотложная помощь / сосудистая медицина",
+        "description": "Рассчитывает двухуровневый балл Wells по клиническим критериям; диагноз не устанавливает.",
+        "population": "Взрослые при клиническом подозрении на тромбоз глубоких вен нижней конечности.",
+        "limitations": "Критерии требуют клинической оценки; пороги не заменяют диагностический алгоритм, визуализацию или локальный протокол.",
+        "reference": SOURCES["wells_dvt"],
+        "parameters": [
+            {"name": "active_cancer", "label": "Активное онкологическое заболевание", "unit": "да/нет"},
+            {"name": "paralysis_or_immobilization", "label": "Парез/паралич или иммобилизация конечности", "unit": "да/нет"},
+            {"name": "bedridden_or_recent_surgery", "label": "Постельный режим ≥3 дней или недавняя операция", "unit": "да/нет"},
+            {"name": "localized_deep_vein_tenderness", "label": "Локальная болезненность по ходу глубоких вен", "unit": "да/нет"},
+            {"name": "entire_leg_swollen", "label": "Отёк всей ноги", "unit": "да/нет"},
+            {"name": "calf_difference_cm", "label": "Разница окружности голеней (см)", "unit": "см", "minimum": 0, "maximum": 50},
+            {"name": "pitting_edema", "label": "Ямочный отёк только симптомной ноги", "unit": "да/нет"},
+            {"name": "collateral_superficial_veins", "label": "Коллатеральные поверхностные вены", "unit": "да/нет"},
+            {"name": "previous_dvt", "label": "Тромбоз глубоких вен в анамнезе", "unit": "да/нет"},
+            {"name": "alternative_diagnosis_at_least_as_likely", "label": "Альтернативный диагноз не менее вероятен", "unit": "да/нет"},
+        ],
+    },
+    {
+        "name": "calculate_has_bled",
+        "title": "Шкала HAS-BLED",
+        "category": "Кардиология / фибрилляция предсердий",
+        "description": "Суммирует факторы шкалы HAS-BLED для обсуждения риска кровотечения; не является основанием самостоятельно отменять лечение.",
+        "population": "Взрослые с фибрилляцией предсердий, у которых клиницист оценивает риск кровотечения.",
+        "limitations": "Требует клинической оценки; шкала не предназначена для отказа от антикоагуляции без врачебного решения и не заменяет коррекцию модифицируемых факторов риска.",
+        "reference": SOURCES["has_bled"],
+        "parameters": [
+            {"name": "systolic_bp_mm_hg", "label": "Систолическое давление", "unit": "мм рт. ст.", "minimum": 30, "maximum": 300},
+            {"name": "abnormal_renal_function", "label": "Нарушение функции почек по критериям шкалы", "unit": "да/нет"},
+            {"name": "abnormal_liver_function", "label": "Нарушение функции печени по критериям шкалы", "unit": "да/нет"},
+            {"name": "prior_stroke", "label": "Инсульт в анамнезе", "unit": "да/нет"},
+            {"name": "prior_bleeding_or_predisposition", "label": "Кровотечение в анамнезе или предрасположенность", "unit": "да/нет"},
+            {"name": "labile_inr", "label": "Лабильное МНО (если применимо)", "unit": "да/нет"},
+            {"name": "age_years", "label": "Возраст", "unit": "лет", "minimum": 18, "maximum": 120},
+            {"name": "antiplatelet_or_nsaid_use", "label": "Антиагреганты или НПВП", "unit": "да/нет"},
+            {"name": "alcohol_excess", "label": "Избыточное употребление алкоголя по критериям шкалы", "unit": "да/нет"},
         ],
     },
 ]
@@ -591,4 +661,132 @@ def calculate_cha2ds2_vasc_va(
             "Расчёт баллов не является индивидуальным риском в процентах и не является рекомендацией или решением об антикоагуляции.",
         ],
         method="Суммируются опубликованные факторы риска; CHA₂DS₂-VA не включает sex category, CHA₂DS₂-VASc добавляет 1 балл за женскую категорию пола.",
+    )
+
+
+def calculate_curb65(
+    confusion: bool,
+    urea_mmol_l: float,
+    respiratory_rate: int,
+    systolic_bp_mm_hg: int,
+    diastolic_bp_mm_hg: int,
+    age_years: int,
+) -> dict[str, Any]:
+    confusion = _boolean("confusion", confusion)
+    urea = _numeric("urea_mmol_l", urea_mmol_l, 0, 100)
+    rr = _integer("respiratory_rate", respiratory_rate, 1, 100)
+    systolic = _integer("systolic_bp_mm_hg", systolic_bp_mm_hg, 30, 300)
+    diastolic = _integer("diastolic_bp_mm_hg", diastolic_bp_mm_hg, 20, 200)
+    age = _integer("age_years", age_years, 18, 120)
+    points = {
+        "confusion": int(confusion),
+        "urea_greater_than_7_mmol_l": int(urea > 7),
+        "respiratory_rate_at_least_30": int(rr >= 30),
+        "low_blood_pressure_systolic_lt_90_or_diastolic_le_60": int(systolic < 90 or diastolic <= 60),
+        "age_at_least_65": int(age >= 65),
+    }
+    score = sum(points.values())
+    return _base_result(
+        "calculate_curb65", score, "баллов из 5",
+        "Рассчитана сумма критериев CURB-65; интерпретируйте только в контексте клинической оценки.",
+        SOURCES["curb65"], risk_level="neutral",
+        components={"points_by_criterion": points, "inputs": {
+            "urea_mmol_l": urea, "respiratory_rate": rr,
+            "systolic_bp_mm_hg": systolic, "diastolic_bp_mm_hg": diastolic, "age_years": age,
+        }},
+        warnings=["CURB-65 не определяет автоматически место лечения и не заменяет клиническую оценку."],
+        method="1 балл за каждый критерий: спутанность сознания, мочевина >7 ммоль/л, ЧДД ≥30, низкое АД (САД <90 или ДАД ≤60), возраст ≥65 лет.",
+    )
+
+
+def calculate_wells_dvt(
+    active_cancer: bool,
+    paralysis_or_immobilization: bool,
+    bedridden_or_recent_surgery: bool,
+    localized_deep_vein_tenderness: bool,
+    entire_leg_swollen: bool,
+    calf_difference_cm: float,
+    pitting_edema: bool,
+    collateral_superficial_veins: bool,
+    previous_dvt: bool,
+    alternative_diagnosis_at_least_as_likely: bool,
+) -> dict[str, Any]:
+    boolean_inputs = {
+        "active_cancer": active_cancer,
+        "paralysis_or_immobilization": paralysis_or_immobilization,
+        "bedridden_or_recent_surgery": bedridden_or_recent_surgery,
+        "localized_deep_vein_tenderness": localized_deep_vein_tenderness,
+        "entire_leg_swollen": entire_leg_swollen,
+        "pitting_edema": pitting_edema,
+        "collateral_superficial_veins": collateral_superficial_veins,
+        "previous_dvt": previous_dvt,
+        "alternative_diagnosis_at_least_as_likely": alternative_diagnosis_at_least_as_likely,
+    }
+    checked = {name: _boolean(name, value) for name, value in boolean_inputs.items()}
+    calf_difference = _numeric("calf_difference_cm", calf_difference_cm, 0, 50)
+    points = {
+        "active_cancer": int(checked["active_cancer"]),
+        "paralysis_or_immobilization": int(checked["paralysis_or_immobilization"]),
+        "bedridden_or_recent_surgery": int(checked["bedridden_or_recent_surgery"]),
+        "localized_deep_vein_tenderness": int(checked["localized_deep_vein_tenderness"]),
+        "entire_leg_swollen": int(checked["entire_leg_swollen"]),
+        "calf_difference_at_least_3_cm": int(calf_difference >= 3),
+        "pitting_edema": int(checked["pitting_edema"]),
+        "collateral_superficial_veins": int(checked["collateral_superficial_veins"]),
+        "previous_dvt": int(checked["previous_dvt"]),
+        "alternative_diagnosis_at_least_as_likely": -2 * int(checked["alternative_diagnosis_at_least_as_likely"]),
+    }
+    score = sum(points.values())
+    category = "ТГВ вероятен" if score >= 2 else "ТГВ маловероятен"
+    return _base_result(
+        "calculate_wells_dvt", score, "баллов", category, SOURCES["wells_dvt"], risk_level="neutral",
+        components={"points_by_criterion": points, "calf_difference_cm": calf_difference,
+                    "two_level_category": category},
+        warnings=["Шкала не подтверждает и не исключает ТГВ; требуется соответствующий диагностический алгоритм и клиническая оценка."],
+        method="Двухуровневая шкала Wells: +1 за каждый из девяти клинических критериев; −2, если альтернативный диагноз не менее вероятен; ≥2 — вероятен, ≤1 — маловероятен.",
+    )
+
+
+def calculate_has_bled(
+    systolic_bp_mm_hg: int,
+    abnormal_renal_function: bool,
+    abnormal_liver_function: bool,
+    prior_stroke: bool,
+    prior_bleeding_or_predisposition: bool,
+    labile_inr: bool,
+    age_years: int,
+    antiplatelet_or_nsaid_use: bool,
+    alcohol_excess: bool,
+) -> dict[str, Any]:
+    systolic = _integer("systolic_bp_mm_hg", systolic_bp_mm_hg, 30, 300)
+    age = _integer("age_years", age_years, 18, 120)
+    booleans = {
+        "abnormal_renal_function": abnormal_renal_function,
+        "abnormal_liver_function": abnormal_liver_function,
+        "prior_stroke": prior_stroke,
+        "prior_bleeding_or_predisposition": prior_bleeding_or_predisposition,
+        "labile_inr": labile_inr,
+        "antiplatelet_or_nsaid_use": antiplatelet_or_nsaid_use,
+        "alcohol_excess": alcohol_excess,
+    }
+    checked = {name: _boolean(name, value) for name, value in booleans.items()}
+    points = {
+        "uncontrolled_hypertension_systolic_gt_160": int(systolic > 160),
+        "abnormal_renal_function": int(checked["abnormal_renal_function"]),
+        "abnormal_liver_function": int(checked["abnormal_liver_function"]),
+        "prior_stroke": int(checked["prior_stroke"]),
+        "bleeding_history_or_predisposition": int(checked["prior_bleeding_or_predisposition"]),
+        "labile_inr": int(checked["labile_inr"]),
+        "age_over_65": int(age > 65),
+        "antiplatelet_or_nsaid_use": int(checked["antiplatelet_or_nsaid_use"]),
+        "alcohol_excess": int(checked["alcohol_excess"]),
+    }
+    score = sum(points.values())
+    return _base_result(
+        "calculate_has_bled", score, "баллов из 9",
+        "Рассчитана сумма факторов HAS-BLED; используйте её для структурированной клинической оценки.",
+        SOURCES["has_bled"], risk_level="neutral",
+        components={"points_by_factor": points, "inputs": {"systolic_bp_mm_hg": systolic, "age_years": age}},
+        warnings=["Баллы не являются абсолютной вероятностью кровотечения и не должны использоваться самостоятельно для отказа от антикоагуляции или её отмены."],
+        method="По 1 баллу за каждый отмеченный фактор HAS-BLED; возраст учитывается при >65 лет, неконтролируемая гипертензия — при САД >160 мм рт. ст.",
     )

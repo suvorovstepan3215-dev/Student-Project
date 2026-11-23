@@ -156,6 +156,67 @@ def calculate_cha2ds2_vasc_va(
     )
 
 
+@server.tool(
+    title="Шкала CURB-65",
+    description="Суммирует пять критериев CURB-65 при внебольничной пневмонии; не определяет место лечения.",
+    annotations=_READ_ONLY,
+)
+def calculate_curb65(
+    confusion: Annotated[bool, Field(title="Новое спутанное сознание", strict=True)],
+    urea_mmol_l: Annotated[float, Field(title="Мочевина, ммоль/л", strict=True, ge=0, le=100)],
+    respiratory_rate: Annotated[int, Field(title="Частота дыхания, /мин", strict=True, ge=1, le=100)],
+    systolic_bp_mm_hg: Annotated[int, Field(title="Систолическое АД, мм рт. ст.", strict=True, ge=30, le=300)],
+    diastolic_bp_mm_hg: Annotated[int, Field(title="Диастолическое АД, мм рт. ст.", strict=True, ge=20, le=200)],
+    age_years: Annotated[int, Field(title="Возраст, лет", strict=True, ge=18, le=120)],
+) -> dict:
+    return _run(_clinical_tools.calculate_curb65, confusion, urea_mmol_l, respiratory_rate,
+                systolic_bp_mm_hg, diastolic_bp_mm_hg, age_years)
+
+
+@server.tool(
+    title="Шкала Wells для ТГВ",
+    description="Рассчитывает двухуровневую клиническую шкалу Wells для тромбоза глубоких вен; диагноз не устанавливает.",
+    annotations=_READ_ONLY,
+)
+def calculate_wells_dvt(
+    active_cancer: Annotated[bool, Field(title="Активное онкологическое заболевание", strict=True)],
+    paralysis_or_immobilization: Annotated[bool, Field(title="Парез или иммобилизация", strict=True)],
+    bedridden_or_recent_surgery: Annotated[bool, Field(title="Постельный режим или недавняя операция", strict=True)],
+    localized_deep_vein_tenderness: Annotated[bool, Field(title="Болезненность по ходу глубоких вен", strict=True)],
+    entire_leg_swollen: Annotated[bool, Field(title="Отёк всей ноги", strict=True)],
+    calf_difference_cm: Annotated[float, Field(title="Разница окружности голеней, см", strict=True, ge=0, le=50)],
+    pitting_edema: Annotated[bool, Field(title="Ямочный отёк симптомной ноги", strict=True)],
+    collateral_superficial_veins: Annotated[bool, Field(title="Коллатеральные поверхностные вены", strict=True)],
+    previous_dvt: Annotated[bool, Field(title="ТГВ в анамнезе", strict=True)],
+    alternative_diagnosis_at_least_as_likely: Annotated[bool, Field(title="Альтернативный диагноз не менее вероятен", strict=True)],
+) -> dict:
+    return _run(_clinical_tools.calculate_wells_dvt, active_cancer, paralysis_or_immobilization,
+                bedridden_or_recent_surgery, localized_deep_vein_tenderness, entire_leg_swollen,
+                calf_difference_cm, pitting_edema, collateral_superficial_veins, previous_dvt,
+                alternative_diagnosis_at_least_as_likely)
+
+
+@server.tool(
+    title="Шкала HAS-BLED",
+    description="Суммирует модифицируемые и немодифицируемые факторы HAS-BLED; балл не является решением об отмене антикоагуляции.",
+    annotations=_READ_ONLY,
+)
+def calculate_has_bled(
+    systolic_bp_mm_hg: Annotated[int, Field(title="Систолическое АД, мм рт. ст.", strict=True, ge=30, le=300)],
+    abnormal_renal_function: Annotated[bool, Field(title="Нарушение функции почек", strict=True)],
+    abnormal_liver_function: Annotated[bool, Field(title="Нарушение функции печени", strict=True)],
+    prior_stroke: Annotated[bool, Field(title="Инсульт в анамнезе", strict=True)],
+    prior_bleeding_or_predisposition: Annotated[bool, Field(title="Кровотечение в анамнезе или предрасположенность", strict=True)],
+    labile_inr: Annotated[bool, Field(title="Лабильное МНО", strict=True)],
+    age_years: Annotated[int, Field(title="Возраст, лет", strict=True, ge=18, le=120)],
+    antiplatelet_or_nsaid_use: Annotated[bool, Field(title="Антиагреганты или НПВП", strict=True)],
+    alcohol_excess: Annotated[bool, Field(title="Избыточное употребление алкоголя", strict=True)],
+) -> dict:
+    return _run(_clinical_tools.calculate_has_bled, systolic_bp_mm_hg, abnormal_renal_function,
+                abnormal_liver_function, prior_stroke, prior_bleeding_or_predisposition,
+                labile_inr, age_years, antiplatelet_or_nsaid_use, alcohol_excess)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="ClinicTools MCP server")
     parser.add_argument("--transport", choices=("stdio", "sse"), default="stdio")

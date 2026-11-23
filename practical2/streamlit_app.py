@@ -56,6 +56,9 @@ TOOL_SEARCH_ALIASES = {
     "calculate_qsofa": "сепсис qsofa quick sofa",
     "calculate_news2": "раннее предупреждение national early warning score news2",
     "calculate_cha2ds2_vasc_va": "фибрилляция предсердий инсульт chads2 vasc va cha2ds2",
+    "calculate_curb65": "пневмония curb 65 внебольничная пневмония",
+    "calculate_wells_dvt": "тромбоз глубоких вен wells dvt тгв венозный тромбоз",
+    "calculate_has_bled": "has bled кровотечение антикоагуляция фибрилляция предсердий",
 }
 SYNTHETIC_EXAMPLES = {
     "calculate_bmi": {"weight_kg": 70, "height_cm": 175, "age_years": 32},
@@ -97,6 +100,37 @@ SYNTHETIC_EXAMPLES = {
         "diabetes": True,
         "prior_stroke_tia_thromboembolism": False,
         "vascular_disease": False,
+    },
+    "calculate_curb65": {
+        "confusion": False,
+        "urea_mmol_l": 5.0,
+        "respiratory_rate": 20,
+        "systolic_bp_mm_hg": 120,
+        "diastolic_bp_mm_hg": 75,
+        "age_years": 45,
+    },
+    "calculate_wells_dvt": {
+        "active_cancer": False,
+        "paralysis_or_immobilization": False,
+        "bedridden_or_recent_surgery": False,
+        "localized_deep_vein_tenderness": False,
+        "entire_leg_swollen": False,
+        "calf_difference_cm": 1.0,
+        "pitting_edema": False,
+        "collateral_superficial_veins": False,
+        "previous_dvt": False,
+        "alternative_diagnosis_at_least_as_likely": False,
+    },
+    "calculate_has_bled": {
+        "systolic_bp_mm_hg": 120,
+        "abnormal_renal_function": False,
+        "abnormal_liver_function": False,
+        "prior_stroke": False,
+        "prior_bleeding_or_predisposition": False,
+        "labile_inr": False,
+        "age_years": 55,
+        "antiplatelet_or_nsaid_use": False,
+        "alcohol_excess": False,
     },
 }
 EXTERNAL_TOOL_LABELS = {
@@ -855,17 +889,20 @@ def _render_article_card(
             translation_key = str(article.get("pmid") or article.get("pmcId") or f"article-{ordinal}")
             translations = st.session_state.setdefault("pubmed_translations", {})
             translated = translations.get(translation_key)
+            if not translated and st.button(
+                "Перевести аннотацию на русский", key=f"pubmed_translate_{translation_key}"
+            ):
+                try:
+                    translated = translate_text(abstract, "ru")
+                    translations[translation_key] = translated
+                except (TranslatorUnavailable, ValueError) as exc:
+                    st.warning(f"Не удалось перевести аннотацию: {exc}")
             if translated:
                 st.markdown("**Перевод аннотации на русский**")
                 st.text(translated)
                 if st.button("Скрыть перевод", key=f"pubmed_hide_{translation_key}"):
                     translations.pop(translation_key, None)
-            else:
-                if st.button("Перевести аннотацию на русский", key=f"pubmed_translate_{translation_key}"):
-                    try:
-                        translations[translation_key] = translate_text(abstract, "ru")
-                    except (TranslatorUnavailable, ValueError) as exc:
-                        st.warning(f"Не удалось перевести аннотацию: {exc}")
+                    translated = None
             st.caption("Перевод выполняется сторонним онлайн-сервисом только после нажатия; переводится только аннотация, не клинические данные.")
             summary = summarize_abstract(abstract, max_sentences=2)
             if summary.text:
@@ -1156,7 +1193,15 @@ def _render_trace(
 def _tool_options(source: str, discovered: dict[str, Any]) -> list[dict[str, Any]]:
     tools = discovered.get("tools", [])
     if source == "external":
-        tools = [tool for tool in tools if tool.get("name") in EXTERNAL_ALLOWED_TOOLS]
+        tools = [
+            tool
+            for tool in tools
+            if tool.get("name") in EXTERNAL_ALLOWED_TOOLS
+            or (
+                str(tool.get("name", "")).startswith("pubmed_")
+                and (tool.get("annotations") or {}).get("readOnlyHint") is True
+            )
+        ]
     else:
         tools = [tool for tool in tools if tool.get("name") != "list_calculators"]
     return tools

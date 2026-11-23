@@ -7,10 +7,13 @@ import pytest
 from clinical_tools import (
     calculate_bmi,
     calculate_cha2ds2_vasc_va,
+    calculate_curb65,
     calculate_egfr_ckd_epi_2021,
     calculate_gcs,
+    calculate_has_bled,
     calculate_news2,
     calculate_qsofa,
+    calculate_wells_dvt,
     list_calculators,
 )
 
@@ -228,11 +231,36 @@ def test_cha2ds2_returns_va_and_vasc_without_prescribing():
     assert "не является рекомендацией" in result["warnings"][1]
 
 
-def test_catalog_contains_six_tools_and_primary_references():
+def test_catalog_contains_nine_tools_and_primary_references():
     catalog = list_calculators()
-    assert len(catalog["calculators"]) == 6
+    assert len(catalog["calculators"]) == 9
     assert all(item["reference"]["url"].startswith("https://") for item in catalog["calculators"])
     assert "Не ставит диагноз" in catalog["policy"]["clinical_use"]
+
+
+def test_curb65_scores_five_independent_criteria_and_validates_inputs():
+    result = calculate_curb65(True, 7.1, 30, 89, 60, 65)
+    assert result["value"] == 5
+    assert sum(result["components"]["points_by_criterion"].values()) == 5
+    assert "не определяет автоматически место лечения" in result["warnings"][0]
+    with pytest.raises(ValueError):
+        calculate_curb65(False, -1, 20, 120, 80, 30)
+
+
+def test_wells_dvt_uses_two_level_threshold_and_alternative_diagnosis_minus_two():
+    result = calculate_wells_dvt(True, True, False, False, False, 3.0, False, False, False, False)
+    assert result["value"] == 3
+    assert result["components"]["two_level_category"] == "ТГВ вероятен"
+    reduced = calculate_wells_dvt(False, False, False, False, False, 0, False, False, False, True)
+    assert reduced["value"] == -2
+    assert reduced["components"]["two_level_category"] == "ТГВ маловероятен"
+
+
+def test_has_bled_counts_factors_and_warns_against_using_score_to_stop_treatment():
+    result = calculate_has_bled(161, True, False, True, False, False, 66, True, True)
+    assert result["value"] == 6
+    assert result["components"]["points_by_factor"]["age_over_65"] == 1
+    assert "не должны использоваться самостоятельно" in result["warnings"][0]
 
 
 def test_all_news2_scores_are_finite_and_within_expected_range():

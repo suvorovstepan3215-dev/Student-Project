@@ -51,6 +51,8 @@ EXTERNAL_CACHE_MAX_VALUE_CHARS = 250_000
 EXTERNAL_MAX_RESULT_CHARS = 2_000_000
 _EXTERNAL_CACHE: OrderedDict[str, tuple[float, Any]] = OrderedDict()
 _EXTERNAL_CACHE_LOCK = threading.RLock()
+_DYNAMIC_EXTERNAL_TOOLS: set[str] = set()
+_DYNAMIC_EXTERNAL_TOOLS_LOCK = threading.RLock()
 
 
 class MCPCallError(RuntimeError):
@@ -190,7 +192,7 @@ def _tool_to_dict(tool: Any) -> dict[str, Any]:
     elif isinstance(tool, dict):
         data = dict(tool)
     else:
-        data = {key: getattr(tool, key) for key in ("name", "title", "description") if hasattr(tool, key)}
+        data = {key: getattr(tool, key) for key in ("name", "title", "description", "annotations") if hasattr(tool, key)}
         schema = getattr(tool, "inputSchema", None) or getattr(tool, "input_schema", None)
         if schema is not None:
             data["inputSchema"] = schema
@@ -334,6 +336,16 @@ async def discover_tools_async(
     async def operation(session: ClientSession, _trace: PacketTrace) -> dict[str, Any]:
         listed = await session.list_tools()
         tools = [_tool_to_dict(tool) for tool in listed.tools]
+        if source == "external":
+            read_only_pubmed = {
+                tool.get("name")
+                for tool in tools
+                if isinstance(tool.get("name"), str)
+                and tool["name"].startswith("pubmed_")
+                and (tool.get("annotations") or {}).get("readOnlyHint") is True
+            }
+            with _DYNAMIC_EXTERNAL_TOOLS_LOCK:
+                _DYNAMIC_EXTERNAL_TOOLS.update(read_only_pubmed - EXTERNAL_ALLOWED_TOOLS)
         catalog = None
         if source in {"stdio", "sse"} and any(tool.get("name") == "list_calculators" for tool in tools):
             catalog = payload_from_result(await session.call_tool("list_calculators", {}))
@@ -362,7 +374,9 @@ async def call_tool_async(
     retries: int = 2,
 ) -> dict[str, Any]:
     arguments = arguments or {}
-    if source == "external" and tool_name not in EXTERNAL_ALLOWED_TOOLS:
+    with _DYNAMIC_EXTERNAL_TOOLS_LOCK:
+        dynamically_allowed = tool_name in _DYNAMIC_EXTERNAL_TOOLS
+    if source == "external" and tool_name not in EXTERNAL_ALLOWED_TOOLS and not dynamically_allowed:
         raise MCPCallError("Этот инструмент не входит в разрешённый список PubMed MCP.")
     url = external_url or os.environ.get("PUBMED_MCP_URL", DEFAULT_EXTERNAL_MCP_URL)
     cache_enabled = source == "external" and tool_name in EXTERNAL_CACHEABLE_TOOLS
@@ -374,9 +388,14 @@ async def call_tool_async(
 
     async def operation(session: ClientSession, _trace: PacketTrace) -> Any:
         listed = await session.list_tools()
-        known = {tool.name for tool in listed.tools}
-        if tool_name not in known:
+        known_tools = {tool.name: tool for tool in listed.tools}
+        if tool_name not in known_tools:
             raise MCPCallError(f"Инструмент «{tool_name}» не найден на источнике «{source}».")
+        if source == "external" and tool_name not in EXTERNAL_ALLOWED_TOOLS:
+            discovered = _tool_to_dict(known_tools[tool_name])
+            annotations = discovered.get("annotations") or {}
+            if not tool_name.startswith("pubmed_") or annotations.get("readOnlyHint") is not True:
+                raise MCPCallError("Дополнительный инструмент PubMed не помечен сервером как безопасный, только для чтения.")
         result = await session.call_tool(tool_name, arguments)
         return payload_from_result(result)
 
