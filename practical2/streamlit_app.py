@@ -4,13 +4,23 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
 
 import streamlit as st
 
-from mcp_client import (
+APP_DIR = Path(__file__).resolve().parent
+
+# The literature tracker has its own module named mcp_client; discard it when
+# Streamlit switches pages so this page loads the calculator MCP client instead.
+_previous_mcp_client = sys.modules.get("mcp_client")
+_previous_file = getattr(_previous_mcp_client, "__file__", "")
+if _previous_file and Path(_previous_file).resolve().parent == APP_DIR.parent / "Лекция_3":
+    sys.modules.pop("mcp_client", None)
+
+from mcp_client import (  # noqa: E402
     DEFAULT_EXTERNAL_MCP_URL,
     EXTERNAL_ALLOWED_TOOLS,
     MCPCallError,
@@ -18,7 +28,7 @@ from mcp_client import (
     discover_tools_sync,
     sanitize_arguments,
 )
-from pubmed_summarizer import summarize_abstract
+from pubmed_summarizer import summarize_abstract  # noqa: E402
 
 st.set_page_config(page_title="Клинические калькуляторы по MCP", layout="wide")
 
