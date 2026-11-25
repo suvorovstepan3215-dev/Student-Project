@@ -31,6 +31,15 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
         "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
         "url": "https://clinicaltrials.gov/study/NCT01234567",
         "has_results": True,
+        "enrollment_count": 120,
+        "outcome_measures": [{
+            "type": "PRIMARY",
+            "title": "Change in glycated hemoglobin",
+            "time_frame": "Week 24",
+            "description": "Change from baseline.",
+            "analyses": ["Difference: -0.4; 95% CI: -0.6 to -0.2"],
+            "measurements": ["Treatment: -0.5; Control: -0.1"],
+        }],
     }
     trial_two = {
         "trial_id": "NCT07654321",
@@ -69,10 +78,38 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
     assert sum(edge["type"] == "trial_publication" for edge in links) == 2
     assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
     assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
-    assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
-    assert all(edge["color"] == "#1565C0" for edge in links)
+    assert all(edge["relation_basis"] for edge in links)
+    assert all("strength" not in edge for edge in links)
+    assert {edge["type"] for edge in links} >= {"trial_publication", "registered_condition", "registered_intervention"}
+    assert graph["meta"]["matched_trial_count"] == 2
+    assert graph["meta"]["outcome_count"] == 1
     assert nodes["trial:NCT01234567"]["query_terms"] == ["asthma"]
+    outcome_node = next(node for node in nodes.values() if node["type"] == "outcome")
+    outcome_details = {item["label"]: item["value"] for item in outcome_node["details"]}
+    assert outcome_details["Срок измерения"] == "Week 24"
+    assert "95% CI" in outcome_details["Анализы и статистики, как сообщены в реестре"]
     assert all(node.get("query_terms") == ["asthma"] for node in nodes.values())
+
+
+def test_common_condition_aliases_share_one_node_and_preserve_source_spellings():
+    trials = [
+        SimpleNamespace(
+            trial={"trial_id": "NCT00000011", "title": "One", "conditions_list": ["Type 2 diabetes"]},
+            publications=[],
+        ),
+        SimpleNamespace(
+            trial={"trial_id": "NCT00000012", "title": "Two", "conditions_list": ["Diabetes Mellitus, Type 2"]},
+            publications=[],
+        ),
+    ]
+
+    graph = build_evidence_graph(SimpleNamespace(query_terms=[], trials=trials))
+    condition_nodes = [node for node in graph["nodes"] if node["type"] == "condition"]
+
+    assert len(condition_nodes) == 1
+    assert condition_nodes[0]["label"] == "Type 2 diabetes mellitus"
+    aliases = next(item["value"] for item in condition_nodes[0]["details"] if item["label"] == "Объединённые исходные обозначения")
+    assert "Type 2 diabetes" in aliases and "Diabetes Mellitus, Type 2" in aliases
 
 
 def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
@@ -134,14 +171,15 @@ def test_graph_can_render_hundreds_of_nodes_and_enforces_explicit_node_limit():
 
 def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():
     graph = build_demo_evidence_graph()
-    assert len(graph["nodes"]) == 5
-    assert len(graph["links"]) == 4
+    assert len(graph["nodes"]) == 6
+    assert len(graph["links"]) == 5
     assert {node["type"] for node in graph["nodes"]} == {
         "trial",
         "paper",
         "author",
         "intervention",
         "condition",
+        "outcome",
     }
     assert all("Демонстрационные данные" in str(node) for node in graph["nodes"])
     assert not any(node.get("url") for node in graph["nodes"])
@@ -165,6 +203,9 @@ def test_graph_is_embedded_with_data_and_script_without_component_registry(monke
     assert "evidence-graph-node-selected" in html
     assert 'id="term-filters"' in html and 'id="type-filters"' in html
     assert 'id="export-graph"' in html and 'id="filter-reset"' in html
+    assert 'id="include-unmatched"' in html and 'id="relation-legend"' in html
+    assert "aria-keyshortcuts" in html and 'w:[0,1]' in html
+    assert "reported_outcome" in html
     assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")
     assert "ForceGraph3D" not in html and "THREE" not in html
     assert calls["height"] == 760

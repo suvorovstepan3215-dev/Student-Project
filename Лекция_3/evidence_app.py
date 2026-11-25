@@ -1,5 +1,6 @@
 """Интерфейс Streamlit для навигатора по медицинским доказательствам."""
 
+from dataclasses import replace
 from datetime import date
 
 import streamlit as st
@@ -16,6 +17,7 @@ from evidence_labels import (
 )
 from evidence_navigator import DEFAULT_SOURCES, parse_medicines, parse_terms, search_evidence
 from evidence_radar import search_trial_publications
+from evidence_relevance import match_query_terms
 from scraper import SOURCE_NAMES
 
 SOURCE_NOTES = {
@@ -172,7 +174,14 @@ with radar_tab:
     )
     st.info(
         "Если PubMed не содержит ссылки на номер NCT, публикация может не попасть в эту карту. "
-        "Сообщение «связанных записей не найдено» не означает, что публикаций не существует."
+        "Сообщение «связанных записей не найдено» не означает, что публикаций не существует. "
+        "Совпадение запроса показывается с указанием поля; оно означает текстовую релевантность, не клиническое доказательство."
+    )
+    st.checkbox(
+        "Включать записи без явного совпадения поискового термина",
+        value=False,
+        key="radar_include_unmatched",
+        help="По умолчанию граф и список сосредоточены на записях с найденным текстовым совпадением. Это объяснимый лексический фильтр, а не экспертная оценка релевантности.",
     )
     if st.button("Подставить пример темы", key="fill_radar_example"):
         st.session_state["radar_terms"] = "сахарный диабет 2 типа\nType 2 diabetes\nметформин\nmetformin"
@@ -333,18 +342,33 @@ if brief is not None:
         else:
             st.write("Источники не сообщили статус.")
 
-radar = st.session_state.get("evidence_radar")
-if radar is not None:
+full_radar = st.session_state.get("evidence_radar")
+if full_radar is not None:
+    total_trial_count = len(full_radar.trials)
+    for link in full_radar.trials:
+        if "relevance_status" not in link.trial:
+            matched_terms, match_fields = match_query_terms(link.trial, full_radar.query_terms)
+            link.trial["matched_query_terms"] = matched_terms
+            link.trial["query_match_fields"] = match_fields
+            link.trial["relevance_status"] = "explicit_match" if matched_terms else "unmatched_text"
+    matched_links = [link for link in full_radar.trials if link.trial.get("relevance_status") == "explicit_match"]
+    unmatched_links = [link for link in full_radar.trials if link.trial.get("relevance_status") != "explicit_match"]
+    include_unmatched = bool(st.session_state.get("radar_include_unmatched", False))
+    radar = full_radar
+    display_radar = replace(full_radar, trials=[*matched_links, *unmatched_links] if include_unmatched else matched_links)
     st.divider()
     st.subheader("Карта исследований")
-    trial_count = len(radar.trials)
-    linked_count = sum(bool(link.publications) for link in radar.trials)
-    publication_count = radar.publication_count
-    metric_columns = st.columns(3)
-    metric_columns[0].metric("Записей исследований", trial_count)
-    metric_columns[1].metric("Исследований со связанной публикацией", linked_count)
-    metric_columns[2].metric("Связанных публикаций", publication_count)
-    st.caption("Это счётчик найденных связей, не количество независимых доказательств и не оценка качества исследований.")
+    trial_count = len(display_radar.trials)
+    linked_count = sum(bool(link.publications) for link in display_radar.trials)
+    results_count = sum(bool(link.trial.get("has_results")) for link in display_radar.trials)
+    metric_columns = st.columns(4)
+    metric_columns[0].metric("Получено записей", total_trial_count)
+    metric_columns[1].metric("С явным совпадением", len(matched_links))
+    metric_columns[2].metric("С результатами в реестре", results_count)
+    metric_columns[3].metric("Со связанной публикацией", linked_count)
+    st.caption("Числа описывают найденные записи и связи, не количество независимых доказательств и не оценку качества исследований.")
+    if unmatched_links:
+        st.warning(f"{len(unmatched_links)} записей не содержат буквального или заданного словарём совпадения в проверенных полях. По умолчанию они исключены из графа; включить их можно переключателем выше.")
     for error in radar.errors:
         source_id = error.get("source", "")
         source_name = SOURCE_NAMES.get(source_id.split(":", 1)[0], source_id or "Источник")
@@ -358,10 +382,33 @@ if radar is not None:
             st.info("Не удалось получить карту полностью; проверьте статусы источников.")
         else:
             st.info("Исследования по этому запросу и диапазону дат не найдены.")
-    else:
+    if radar.trials:
+        summary_data = build_evidence_graph(display_radar)
         graph_data = build_evidence_graph(radar)
-        st.markdown("#### Интерактивный 3D-граф")
-        st.caption("Перетаскивайте поле, чтобы вращать расположенные по типам слои; колесо меняет масштаб, правая кнопка или Shift + перетаскивание — сдвигают вид. Названия появляются при приближении или наведении, клик открывает сведения. Цвет ребра показывает совпавший поисковый термин, толщина — силу связи; нераспознанные ребра серые.")
+        graph_data["meta"]["show_unmatched_default"] = include_unmatched
+        summary_meta = summary_data["meta"]
+        if not display_radar.trials and unmatched_links:
+            st.info("Для сводки и списка сейчас включён строгий режим: явные совпадения не найдены. Полный граф ниже начнёт с неподтверждённых записей скрытыми; включите их внутри графа или переключателем выше.")
+        st.markdown("#### Сводка перед графом")
+        summary_columns = st.columns(3)
+        summary_columns[0].metric("Завершено (статус реестра)", sum(count for status, count in summary_meta["trial_status_counts"].items() if status == "COMPLETED"))
+        summary_columns[1].metric("Исходы из результатов реестра", summary_meta["outcome_count"])
+        summary_columns[2].metric("Проверено ссылок NCT → PubMed", summary_meta["trials_with_linked_publications"])
+        st.caption("Завершённый статус не означает, что результаты опубликованы. Исходы ниже — дословно извлечённые поля реестра, без синтеза эффективности.")
+        top_columns = st.columns(2)
+        for column, title, entries in (
+            (top_columns[0], "Частые состояния в записях", summary_meta["top_conditions"]),
+            (top_columns[1], "Частые вмешательства", summary_meta["top_interventions"]),
+        ):
+            with column:
+                st.markdown(f"**{title}**")
+                if entries:
+                    for entry in entries[:6]:
+                        st.write(f"{entry['label']} · {entry['count']} записей")
+                else:
+                    st.caption("Нет данных")
+        st.markdown("#### Интерактивный граф")
+        st.caption("Щёлкните поле графа: WASD или стрелки перемещают вид, перетаскивание вращает граф, колесо меняет масштаб, правая кнопка или Shift + перетаскивание — сдвигают вид. Названия появляются при приближении или наведении, клик открывает сведения. Цвет ребра показывает тип связи; его основание дано в легенде и выгрузке, числовой оценки уверенности нет.")
         evidence_graph(graph_data, height=920, key="evidence_graph_component")
         st.caption(
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
@@ -373,7 +420,7 @@ if radar is not None:
             st.caption(
                 f"Граф ограничивает число публикаций значением {graph_data['meta']['max_papers']}; подробный список ниже содержит все найденные исследования."
             )
-    displayed_trials = radar.trials[:100]
+    displayed_trials = display_radar.trials[:100]
     for index, link in enumerate(displayed_trials, start=1):
         trial = link.trial
         with st.container(border=True):
@@ -392,6 +439,11 @@ if radar is not None:
                     )
                 )
             )
+            if trial.get("matched_query_terms"):
+                for term, fields in trial.get("query_match_fields", {}).items():
+                    st.caption(f"Совпадение «{term}» в полях: {', '.join(fields)}")
+            else:
+                st.warning("В доступных текстовых полях явное совпадение не найдено; проверьте запись вручную.")
             if trial.get("url"):
                 st.link_button("Открыть запись ClinicalTrials.gov", trial["url"])
             trial_facts = []
@@ -401,14 +453,28 @@ if radar is not None:
                 trial_facts.append(f"Окончание основного этапа: {trial['primary_completion_date']}")
             if trial.get("interventions"):
                 trial_facts.append(f"Вмешательства: {trial['interventions']}")
+            if trial.get("enrollment_count") is not None:
+                trial_facts.append(f"Размер выборки при регистрации: {trial['enrollment_count']} ({trial.get('enrollment_type') or 'тип не указан'})")
             if trial.get("has_results"):
-                trial_facts.append("В реестре размещены результаты")
+                trial_facts.append("В реестре есть раздел результатов; наличие не означает подтверждение пользы")
             if trial_facts:
                 st.write(" · ".join(trial_facts))
             if trial.get("summary"):
                 st.markdown("**Краткое описание записи**")
                 st.write(trial["summary"])
                 st.caption("Экстрактивная выдержка из реестрового описания, не интерпретация результатов.")
+            outcomes = trial.get("outcome_measures") or []
+            if outcomes:
+                with st.expander(f"Исходы и результаты реестра · {len(outcomes)}"):
+                    for outcome in outcomes:
+                        st.markdown(f"**{outcome.get('type') or 'Исход'}: {outcome.get('title') or 'Без названия'}**")
+                        if outcome.get("time_frame"):
+                            st.caption(f"Срок измерения: {outcome['time_frame']}")
+                        if outcome.get("description"):
+                            st.write(outcome["description"])
+                        for item in outcome.get("analyses", []) + outcome.get("measurements", []):
+                            st.write(f"• {item}")
+                    st.caption("Значения приведены как сообщено в реестре; сервис не переинтерпретирует статистику и не оценивает риск систематической ошибки.")
             if link.publication_error:
                 st.warning(link.publication_error)
             elif not link.publications:

@@ -8,6 +8,7 @@ from datetime import date
 
 import pubmed_agent
 from evidence_navigator import search_evidence
+from evidence_relevance import match_query_terms
 
 
 @dataclass
@@ -77,7 +78,12 @@ def search_trial_publications(
                 {"source": "clinicaltrials", "code": "invalid_trial_id", "message": "Запись без корректного номера NCT пропущена."}
             )
             continue
-        link = TrialLink(trial=dict(trial))
+        trial_record = dict(trial)
+        matched_terms, match_fields = match_query_terms(trial_record, list(brief.query_terms))
+        trial_record["matched_query_terms"] = matched_terms
+        trial_record["query_match_fields"] = match_fields
+        trial_record["relevance_status"] = "explicit_match" if matched_terms else "unmatched_text"
+        link = TrialLink(trial=trial_record)
         if len(radar.trials) >= pubmed_check_limit:
             radar.trials.append(link)
             skipped_pubmed_checks += 1
