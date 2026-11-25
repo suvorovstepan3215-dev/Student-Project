@@ -10,11 +10,11 @@ import {
 } from "d3-force-3d";
 
 const NODE_COLORS = {
-  trial: "#2F6D63",
-  paper: "#BA7544",
-  author: "#6674A8",
-  intervention: "#9C6C9A",
-  condition: "#72935C",
+  trial: "#007F8B",
+  paper: "#E56B12",
+  author: "#5B4BB7",
+  intervention: "#C33472",
+  condition: "#4E8700",
 };
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const TYPE_LABELS = {
@@ -43,7 +43,7 @@ function colorForLink(link) {
 
 function strengthWidth(link) {
   const strength = Number(link.strength) || 0.5;
-  return strength >= 0.9 ? 3.6 : strength >= 0.75 ? 2.5 : 1.2;
+  return strength >= 0.9 ? 5 : strength >= 0.75 ? 3.2 : 1.8;
 }
 
 function escapeHtml(value) {
@@ -236,7 +236,7 @@ function renderTermLegend(termColors) {
 }
 
 function nodeRadius(node) {
-  if (node.type === "paper") return 10 + Math.min(5, Math.log1p(Number(node.citation_count) || 0) * 1.1);
+  if (node.type === "paper") return 13 + Math.min(6, Math.log1p(Number(node.citation_count) || 0) * 1.25);
   if (node.type === "trial") return 8.5;
   if (node.type === "author") return 5.5;
   return 7;
@@ -244,11 +244,11 @@ function nodeRadius(node) {
 
 function typeLabelColor(type) {
   return {
-    trial: "#183C35",
-    paper: "#56321C",
-    author: "#27335B",
-    intervention: "#4C2F4A",
-    condition: "#314122",
+    trial: "#00484F",
+    paper: "#703100",
+    author: "#2F2670",
+    intervention: "#6A1B40",
+    condition: "#315300",
   }[type] || "#111827";
 }
 
@@ -299,8 +299,17 @@ function createGraph(initialData) {
 
   let nodes = [];
   let links = [];
+  let visibleNodes = [];
+  let visibleLinks = [];
   let nodeById = new Map();
+  let allTypes = [];
+  let allTerms = [];
+  let termColorMap = {};
+  let activeTypes = new Set();
+  let activeTerms = new Set();
   let simulation = null;
+  let linkForce = null;
+  let refitTimer = null;
   let selectedNode = null;
   let hoverNode = null;
   let screenNodes = [];
@@ -346,9 +355,9 @@ function createGraph(initialData) {
   }
 
   function fitGraph() {
-    if (!nodes.length) return;
+    if (!visibleNodes.length) return;
     let extent = 1;
-    for (const node of nodes) {
+    for (const node of visibleNodes) {
       extent = Math.max(extent, Math.hypot(node.x || 0, node.y || 0, node.z || 0));
     }
     const { width, height } = size();
@@ -357,6 +366,139 @@ function createGraph(initialData) {
     panX = 0;
     panY = 0;
     scheduleDraw();
+  }
+
+  function updateVisibleCount() {
+    const counter = document.getElementById("visible-count");
+    counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей`;
+  }
+
+  function renderFilterControls(termColors) {
+    const termGroup = document.getElementById("term-filter-group");
+    const termContainer = document.getElementById("term-filters");
+    const typeContainer = document.getElementById("type-filters");
+    termContainer.replaceChildren();
+    typeContainer.replaceChildren();
+    termGroup.hidden = !allTerms.length;
+
+    function appendOption(container, label, color, checked, onChange, count = null) {
+      const option = document.createElement("label");
+      option.className = "filter-option";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = checked;
+      checkbox.addEventListener("change", () => onChange(checkbox.checked));
+      const swatch = document.createElement("span");
+      swatch.className = "filter-swatch";
+      swatch.style.setProperty("--filter-color", color);
+      const text = document.createElement("span");
+      text.textContent = count === null ? label : `${label} (${count})`;
+      option.append(checkbox, swatch, text);
+      container.appendChild(option);
+    }
+
+    for (const term of allTerms) {
+      const matches = nodes.filter((node) => (node.query_terms || []).includes(term)).length;
+      appendOption(termContainer, term, termColors[term] || "#69736E", activeTerms.has(term), (checked) => {
+        if (checked) activeTerms.add(term);
+        else activeTerms.delete(term);
+        refreshVisibleGraph({ fit: true });
+      }, matches);
+    }
+    for (const type of allTypes) {
+      const count = nodes.filter((node) => node.type === type).length;
+      appendOption(typeContainer, TYPE_LABELS[type] || type, colorForNode({ type, color: NODE_COLORS[type] }), activeTypes.has(type), (checked) => {
+        if (checked) activeTypes.add(type);
+        else activeTypes.delete(type);
+        refreshVisibleGraph({ fit: true });
+      }, count);
+    }
+  }
+
+  function refreshVisibleGraph({ fit = false } = {}) {
+    const filteringTerms = allTerms.length > 0 && activeTerms.size < allTerms.length;
+    const allowedByTerm = new Set();
+    if (filteringTerms) {
+      for (const node of nodes) {
+        if ((node.query_terms || []).some((term) => activeTerms.has(term))) allowedByTerm.add(node.id);
+      }
+      for (const link of links) {
+        if ((link.query_terms || []).some((term) => activeTerms.has(term))) {
+          allowedByTerm.add(link.source.id);
+          allowedByTerm.add(link.target.id);
+        }
+      }
+    }
+    visibleNodes = nodes.filter((node) =>
+      activeTypes.has(node.type) && (!filteringTerms || allowedByTerm.has(node.id))
+    );
+    const visibleIds = new Set(visibleNodes.map((node) => node.id));
+    if (selectedNode && !visibleIds.has(selectedNode.id)) {
+      selectedNode = null;
+      renderDetails(null);
+      renderNodeCard(null);
+    }
+    if (hoverNode && !visibleIds.has(hoverNode.id)) hoverNode = null;
+    visibleLinks = links.filter((link) =>
+      visibleIds.has(link.source.id)
+      && visibleIds.has(link.target.id)
+      && (!filteringTerms || (link.query_terms || []).some((term) => activeTerms.has(term)))
+    );
+    if (simulation && linkForce) {
+      simulation.stop();
+      linkForce.links(visibleLinks);
+      simulation.nodes(visibleNodes);
+      if (visibleNodes.length) simulation.alpha(0.85).restart();
+      if (fit) {
+        if (refitTimer) window.clearTimeout(refitTimer);
+        refitTimer = window.setTimeout(fitGraph, 300);
+      }
+    }
+    updateVisibleCount();
+    scheduleDraw();
+  }
+
+  function exportFilteredGraph() {
+    const typeNames = [...activeTypes].map((type) => TYPE_LABELS[type] || type).join(", ") || "нет";
+    const terms = [...activeTerms].join(", ") || "нет";
+    const lines = [
+      "ГРАФ НАУЧНЫХ СВЯЗЕЙ — ВЫГРУЗКА ДЛЯ АНАЛИЗА",
+      `Создано: ${new Date().toISOString()}`,
+      `Вершины: ${visibleNodes.length} из ${nodes.length}`,
+      `Связи: ${visibleLinks.length} из ${links.length}`,
+      `Активные поисковые термины: ${terms}`,
+      `Активные типы вершин: ${typeNames}`,
+      "",
+      "ПРИМЕЧАНИЕ: совпадение поискового термина определялось по тексту записи; цвет ребра — метка происхождения поисковой выборки, а не оценка качества или эффективности.",
+      "",
+      "ВЕРШИНЫ",
+    ];
+    for (const node of visibleNodes) {
+      lines.push(`\n[${TYPE_LABELS[node.type] || node.type}] ${node.label || "Без названия"}`);
+      lines.push(`ID: ${node.id}`);
+      if (node.query_terms?.length) lines.push(`Термины: ${node.query_terms.join("; ")}`);
+      for (const detail of node.details || []) {
+        if (detail?.value) lines.push(`${detail.label}: ${detail.value}`);
+      }
+      if (node.url) lines.push(`Источник: ${node.url}`);
+      if (node.summary) lines.push(`Описание: ${node.summary}`);
+    }
+    lines.push("\nСВЯЗИ");
+    for (const link of visibleLinks) {
+      lines.push(
+        `${link.source.label || link.source.id} -> ${link.target.label || link.target.id} | ${RELATION_LABELS[link.type] || link.type} | сила ${Math.round((Number(link.strength) || 0) * 100)}% | термин: ${(link.query_terms || []).join(", ") || "не определён"}`
+      );
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `evidence-graph-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`;
+    anchor.style.display = "none";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
   function findNearest(x, y) {
@@ -415,12 +557,12 @@ function createGraph(initialData) {
     context.fillStyle = "#F7F8F6";
     context.fillRect(0, 0, width, height);
 
-    const projected = new Map(nodes.map((node) => [node.id, { node, ...project(node, width, height) }]));
+    const projected = new Map(visibleNodes.map((node) => [node.id, { node, ...project(node, width, height) }]));
     const visible = [...projected.values()].filter((entry) =>
       entry.x >= -48 && entry.x <= width + 48 && entry.y >= -48 && entry.y <= height + 48
     );
     const visibleIds = new Set(visible.map((entry) => entry.node.id));
-    for (const link of links) {
+    for (const link of visibleLinks) {
       const source = projected.get(link.source.id);
       const target = projected.get(link.target.id);
       if (!source || !target || (!visibleIds.has(source.node.id) && !visibleIds.has(target.node.id))) continue;
@@ -441,7 +583,7 @@ function createGraph(initialData) {
     const candidates = [];
     for (const entry of orderedNodes) {
       const { node, x, y, perspective } = entry;
-      const radius = Math.max(3.5, Math.min(17, nodeRadius(node) * zoom * perspective));
+      const radius = Math.max(4.5, Math.min(22, nodeRadius(node) * zoom * perspective));
       screenNodes.push({ node, x, y, hitRadius: Math.max(18, radius + 7) });
       drawNodeShape(context, node, x, y, radius);
       context.fillStyle = colorForNode(node);
@@ -453,7 +595,7 @@ function createGraph(initialData) {
 
       const isSelected = selectedNode?.id === node.id;
       const isHovered = hoverNode?.id === node.id;
-      if (nodes.length <= 45 || zoom >= 0.48 || isSelected || isHovered) {
+      if (visibleNodes.length <= 45 || zoom >= 0.42 || isSelected || isHovered) {
         const centerDistance = Math.hypot(x - (width / 2 + panX), y - (height / 2 + panY));
         const typePriority = node.type === "paper" ? 80 : node.type === "trial" ? 65 : 35;
         const priority = (isSelected ? 100000 : 0) + (isHovered ? 50000 : 0) + typePriority - centerDistance * 0.08;
@@ -461,9 +603,9 @@ function createGraph(initialData) {
       }
     }
 
-    const labelBudget = nodes.length <= 45
-      ? nodes.length
-      : Math.max(18, Math.min(180, Math.floor((width * height / 16000) * Math.min(zoom, 2.5))));
+    const labelBudget = visibleNodes.length <= 45
+      ? visibleNodes.length
+      : Math.max(18, Math.min(180, Math.floor((width * height / 12000) * Math.min(zoom, 2.5))));
     candidates.sort((a, b) => b.priority - a.priority);
     const occupied = [];
     let labelsDrawn = 0;
@@ -493,39 +635,55 @@ function createGraph(initialData) {
 
   function setData(raw) {
     if (simulation) simulation.stop();
-    renderTermLegend(raw?.meta?.query_term_colors || {});
+    termColorMap = raw?.meta?.query_term_colors || {};
+    renderTermLegend(termColorMap);
     const rawNodes = Array.isArray(raw?.nodes) ? raw.nodes : [];
     const layoutTargets = {
-      trial: { x: -210, y: 0, z: 0, level: 0 },
+      trial: { x: -420, y: 0, z: 0, level: 0 },
       paper: { x: 0, y: 0, z: 0, level: 1 },
-      author: { x: 210, y: 0, z: 0, level: 2 },
-      intervention: { x: -70, y: -185, z: 0, level: 1 },
-      condition: { x: -70, y: 185, z: 0, level: 1 },
+      author: { x: 420, y: 0, z: 0, level: 2 },
+      intervention: { x: -130, y: -340, z: 0, level: 1 },
+      condition: { x: -130, y: 340, z: 0, level: 1 },
     };
-    nodes = rawNodes.map((node) => ({ ...node, ...(layoutTargets[node.type] || layoutTargets.paper) }));
+    nodes = rawNodes.map((node) => {
+      const target = layoutTargets[node.type] || layoutTargets.paper;
+      return { ...node, ...target, layoutX: target.x, layoutY: target.y, layoutZ: target.z };
+    });
     nodeById = new Map(nodes.map((node) => [node.id, node]));
     links = (Array.isArray(raw?.links) ? raw.links : []).map((link) => ({
       ...link,
       source: nodeById.get(typeof link.source === "object" ? link.source.id : link.source),
       target: nodeById.get(typeof link.target === "object" ? link.target.id : link.target),
     })).filter((link) => link.source && link.target);
+    allTypes = [...new Set(nodes.map((node) => node.type))];
+    allTerms = Object.keys(raw?.meta?.query_term_colors || {});
+    activeTypes = new Set(allTypes);
+    activeTerms = new Set(allTerms);
+    renderFilterControls(raw?.meta?.query_term_colors || {});
+    visibleNodes = nodes;
+    visibleLinks = links;
     selectedNode = null;
     hoverNode = null;
     renderDetails(null);
     renderNodeCard(null);
+    linkForce = forceLink(links).id((node) => node.id).distance((link) => {
+      if (link.type === "trial_publication") return 250;
+      if (["authored_by", "author_name_unmatched"].includes(link.type)) return 220;
+      if (["registered_intervention", "registered_condition"].includes(link.type)) return 245;
+      return 190;
+    }).strength(0.24);
+    const chargeForce = forceManyBody()
+      .strength(() => visibleNodes.length > 5000 ? -180 : visibleNodes.length > 1000 ? -260 : visibleNodes.length > 250 ? -360 : -500)
+      .theta(0.85)
+      .distanceMax(1600);
     simulation = forceSimulation(nodes, 3)
-      .force("link", forceLink(links).id((node) => node.id).distance((link) => {
-        if (link.type === "trial_publication") return 165;
-        if (["authored_by", "author_name_unmatched"].includes(link.type)) return 145;
-        if (["registered_intervention", "registered_condition"].includes(link.type)) return 175;
-        return 125;
-      }).strength(0.3))
-      .force("charge", forceManyBody().strength(-115).theta(0.9).distanceMax(700))
+      .force("link", linkForce)
+      .force("charge", chargeForce)
       .force("center", forceCenter(0, 0, 0))
-      .force("type-level-x", forceX((node) => node.x).strength(0.11))
-      .force("branch-y", forceY((node) => node.y).strength(0.1))
-      .force("depth-z", forceZ((node) => node.z).strength(0.08))
-      .force("collision", forceCollide((node) => nodeRadius(node) + 9).iterations(1))
+      .force("type-level-x", forceX((node) => node.layoutX).strength(0.075))
+      .force("branch-y", forceY((node) => node.layoutY).strength(0.065))
+      .force("depth-z", forceZ((node) => node.layoutZ).strength(0.045))
+      .force("collision", forceCollide((node) => nodeRadius(node) + 22).iterations(2))
       .alphaDecay(nodes.length > 5000 ? 0.055 : 0.035)
       .velocityDecay(0.32)
       .on("tick", scheduleDraw);
@@ -533,6 +691,7 @@ function createGraph(initialData) {
     simulation.stop();
     for (let tick = 0; tick < warmupTicks; tick++) simulation.tick();
     simulation.alpha(0.7).restart();
+    updateVisibleCount();
     fitGraph();
   }
 
@@ -609,6 +768,13 @@ function createGraph(initialData) {
 
   bindControl("zoom-in", () => zoomBy(1.3));
   bindControl("zoom-out", () => zoomBy(1 / 1.3));
+  bindControl("filter-reset", () => {
+    activeTerms = new Set(allTerms);
+    activeTypes = new Set(allTypes);
+    renderFilterControls(termColorMap);
+    refreshVisibleGraph({ fit: true });
+  });
+  bindControl("export-graph", exportFilteredGraph);
   bindControl("reset-view", () => {
     yaw = 0.28;
     pitch = -0.18;

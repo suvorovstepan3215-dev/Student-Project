@@ -225,7 +225,7 @@ with radar_tab:
         st.info("Ниже показаны только вымышленные учебные данные для проверки графа. Это не настоящие исследования, авторы, препараты или медицинские результаты.")
         evidence_graph(
             build_demo_evidence_graph(),
-            height=760,
+            height=920,
             key="evidence_graph_demo",
         )
 
@@ -362,7 +362,7 @@ if radar is not None:
         graph_data = build_evidence_graph(radar)
         st.markdown("#### Интерактивный 3D-граф")
         st.caption("Перетаскивайте поле, чтобы вращать расположенные по типам слои; колесо меняет масштаб, правая кнопка или Shift + перетаскивание — сдвигают вид. Названия появляются при приближении или наведении, клик открывает сведения. Цвет ребра показывает совпавший поисковый термин, толщина — силу связи; нераспознанные ребра серые.")
-        evidence_graph(graph_data, height=780, key="evidence_graph_component")
+        evidence_graph(graph_data, height=920, key="evidence_graph_component")
         st.caption(
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
             "Авторы из PubMed представлены отдельными записями и не объединяются по одному имени."

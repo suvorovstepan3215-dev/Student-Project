@@ -10,35 +10,35 @@ from typing import Any
 from evidence_labels import intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
 
 NODE_COLORS = {
-    "trial": "#2F6D63",
-    "paper": "#BA7544",
-    "author": "#6674A8",
-    "intervention": "#9C6C9A",
-    "condition": "#72935C",
+    "trial": "#007F8B",
+    "paper": "#E56B12",
+    "author": "#5B4BB7",
+    "intervention": "#C33472",
+    "condition": "#4E8700",
 }
 MAX_TRIALS = 1000
 MAX_PAPERS = 250
 MAX_AUTHORS_PER_PAPER = 10
 MAX_GRAPH_NODES = 20000
 LINK_STRENGTH = {
-    "trial_publication": (1.0, "Точная связь по номеру NCT", "#266A57"),
-    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#266A57"),
-    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#B85D52"),
-    "registered_intervention": (0.82, "Поле реестровой записи", "#C28A2F"),
-    "registered_condition": (0.82, "Поле реестровой записи", "#C28A2F"),
-    "cites": (0.9, "Цитирование указано в OpenAlex", "#266A57"),
+    "trial_publication": (1.0, "Точная связь по номеру NCT", "#0072CE"),
+    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#6A1B9A"),
+    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#D81B60"),
+    "registered_intervention": (0.82, "Поле реестровой записи", "#009688"),
+    "registered_condition": (0.82, "Поле реестровой записи", "#F57C00"),
+    "cites": (0.9, "Цитирование указано в OpenAlex", "#303F9F"),
 }
 QUERY_COLORS = (
-    "#4E6A85",
-    "#8A6047",
-    "#527968",
-    "#80698B",
-    "#8A7A42",
-    "#4E7880",
-    "#9A6069",
-    "#6D7E4A",
-    "#5E668D",
-    "#8A735E",
+    "#1565C0",
+    "#C62828",
+    "#2E7D32",
+    "#8E24AA",
+    "#EF6C00",
+    "#00838F",
+    "#AD1457",
+    "#827717",
+    "#4527A0",
+    "#6D4C41",
 )
 
 
@@ -434,13 +434,20 @@ def build_evidence_graph(
     for edge in links.values():
         source_node = nodes.get(edge["source"], {})
         target_node = nodes.get(edge["target"], {})
+        endpoints = (source_node, target_node)
         attributed_node = next(
-            (node for node in (source_node, target_node) if node.get("query_color")),
+            (node for node in endpoints if node.get("type") == "trial" and node.get("query_color")),
             None,
-        )
+        ) or next((node for node in endpoints if node.get("query_color")), None)
         if attributed_node:
             edge["color"] = attributed_node["query_color"]
             edge["query_terms"] = list(attributed_node.get("query_terms") or [])
+            for endpoint in endpoints:
+                endpoint["query_terms"] = list(
+                    dict.fromkeys([*(endpoint.get("query_terms") or []), *edge["query_terms"]])
+                )
+                if not endpoint.get("query_color"):
+                    endpoint["query_color"] = attributed_node["query_color"]
         else:
             edge["color"] = "#747D79"
             edge["query_terms"] = []

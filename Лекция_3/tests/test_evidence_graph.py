@@ -52,7 +52,7 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
 
     assert graph["meta"]["trial_count"] == 2
     assert graph["meta"]["paper_count"] == 1
-    assert graph["meta"]["query_term_colors"] == {"asthma": "#4E6A85"}
+    assert graph["meta"]["query_term_colors"] == {"asthma": "#1565C0"}
     trial_node = nodes["trial:NCT01234567"]
     trial_details = {item["label"]: item["value"] for item in trial_node["details"]}
     assert trial_details["Статус"] == "Завершено"
@@ -70,8 +70,9 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
     assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
     assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
     assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
-    assert all(edge["color"] == "#4E6A85" for edge in links)
+    assert all(edge["color"] == "#1565C0" for edge in links)
     assert nodes["trial:NCT01234567"]["query_terms"] == ["asthma"]
+    assert all(node.get("query_terms") == ["asthma"] for node in nodes.values())
 
 
 def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
@@ -162,6 +163,8 @@ def test_graph_is_embedded_with_data_and_script_without_component_registry(monke
     assert json.loads(base64.b64decode(embedded)) == data
     assert '<script src="./evidence_graph_bundle.js"></script>' not in html
     assert "evidence-graph-node-selected" in html
+    assert 'id="term-filters"' in html and 'id="type-filters"' in html
+    assert 'id="export-graph"' in html and 'id="filter-reset"' in html
     assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")
     assert "ForceGraph3D" not in html and "THREE" not in html
     assert calls["height"] == 760
