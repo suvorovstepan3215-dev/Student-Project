@@ -344,9 +344,7 @@ if radar is not None:
         graph_data = build_evidence_graph(radar)
         st.markdown("#### Интерактивный 3D-граф")
         st.caption("Перетаскивайте поле, чтобы вращать граф; прокручивайте колесо для изменения масштаба. Нажмите на вершину, чтобы плавно приблизить её и открыть сведения справа. На сенсорном экране используйте жесты.")
-        selection = evidence_graph(graph_data, height=780, key="evidence_graph_component")
-        if isinstance(selection, dict) and selection.get("kind") == "node" and selection.get("node_id"):
-            st.session_state["evidence_graph_selected_node"] = selection["node_id"]
+        evidence_graph(graph_data, height=780, key="evidence_graph_component")
         st.caption(
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
             "Авторы из PubMed представлены отдельными записями и не объединяются по одному имени."

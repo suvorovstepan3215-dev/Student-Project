@@ -4,11 +4,10 @@
   "private": true,
   "description": "Локальный интерфейс интерактивного 3D-графа для приложения Streamlit",
   "scripts": {
-    "build": "esbuild src/component.js --bundle --minify --format=iife --target=es2020 --outfile=../evidence_graph_static/evidence_graph_bundle.js"
+    "build": "esbuild src/standalone.js --bundle --minify --format=iife --target=es2020 --outfile=../evidence_graph_static/evidence_graph_bundle.js"
   },
   "dependencies": {
-    "3d-force-graph": "1.80.2",
-    "streamlit-component-lib": "2.0.0"
+    "3d-force-graph": "1.80.2"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

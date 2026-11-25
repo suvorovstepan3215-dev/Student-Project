@@ -1,3 +1,5 @@
+import base64
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -5,6 +7,7 @@ from types import SimpleNamespace
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 
+import evidence_graph_component  # noqa: E402
 from evidence_graph import build_demo_evidence_graph, build_evidence_graph  # noqa: E402
 
 
@@ -97,3 +100,22 @@ def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():
     }
     assert all("Демонстрационные данные" in str(node) for node in graph["nodes"])
     assert not any(node.get("url") for node in graph["nodes"])
+
+
+def test_graph_is_embedded_with_data_and_script_without_component_registry(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        evidence_graph_component.components,
+        "html",
+        lambda html, **kwargs: calls.update(html=html, **kwargs),
+    )
+    data = build_demo_evidence_graph()
+
+    evidence_graph_component.evidence_graph(data, height=760)
+
+    html = calls["html"]
+    embedded = html.split('<div id="evidence-graph-data" hidden>', 1)[1].split("</div>", 1)[0]
+    assert json.loads(base64.b64decode(embedded)) == data
+    assert '<script src="./evidence_graph_bundle.js"></script>' not in html
+    assert "ForceGraph3D" in html or "THREE" in html
+    assert calls["height"] == 760

@@ -397,7 +397,10 @@ document.getElementById("zoom-in").addEventListener("click", () => graph.zoom(gr
 document.getElementById("zoom-out").addEventListener("click", () => graph.zoom(graph.zoom() / 1.2, 450));
 document.getElementById("reset-view").addEventListener("click", () => graph.zoomToFit(650, 60));
 
-const resizeObserver = new ResizeObserver(() => graph.width(readResize()));
-resizeObserver.observe(document.getElementById("graph-wrap"));
+const graphWrap = document.getElementById("graph-wrap");
+const resizeObserver = new ResizeObserver(() => {
+  graph.width(readResize()).height(Math.max(360, graphWrap.clientHeight || 570));
+});
+resizeObserver.observe(graphWrap);
 window.setTimeout(() => graph.zoomToFit(700, 70), 450);
 }
