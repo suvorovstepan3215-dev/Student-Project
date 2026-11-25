@@ -158,5 +158,7 @@ def test_graph_is_embedded_with_data_and_script_without_component_registry(monke
     embedded = html.split('<div id="evidence-graph-data" hidden>', 1)[1].split("</div>", 1)[0]
     assert json.loads(base64.b64decode(embedded)) == data
     assert '<script src="./evidence_graph_bundle.js"></script>' not in html
-    assert "ForceGraph3D" in html or "THREE" in html
+    assert "evidence-graph-node-selected" in html
+    assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")
+    assert "ForceGraph3D" not in html and "THREE" not in html
     assert calls["height"] == 760
