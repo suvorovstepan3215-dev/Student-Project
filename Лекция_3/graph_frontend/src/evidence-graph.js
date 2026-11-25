@@ -278,15 +278,19 @@ function drawFallbackGraph(initialData) {
       }
       context.fillStyle = SAFE_COLORS.has(node.color) ? node.color : COLORS.paper;
       context.fill();
-      if (selected?.id === node.id) {
-        context.strokeStyle = "#213A3C";
-        context.lineWidth = 2;
-        context.stroke();
-      }
+      context.strokeStyle = selected?.id === node.id ? "#9A713B" : "#293A3D";
+      context.lineWidth = selected?.id === node.id ? 2.5 : 1.35;
+      context.stroke();
       context.fillStyle = "#35433E";
       context.font = "11px Arial, sans-serif";
       const label = String(node.label || "Элемент");
-      context.fillText(label.length > 24 ? `${label.slice(0, 22)}…` : label, x + radius + 4, y + 4);
+      const shortLabel = label.length > 24 ? `${label.slice(0, 22)}…` : label;
+      context.lineJoin = "round";
+      context.strokeStyle = "#F7F8F6";
+      context.lineWidth = 3;
+      context.strokeText(shortLabel, x + radius + 4, y + 4);
+      context.fillStyle = "#35433E";
+      context.fillText(shortLabel, x + radius + 4, y + 4);
       if (selected?.id === node.id) positionNodeCard(x, y);
     }
   }
@@ -400,12 +404,20 @@ const graph = ForceGraph3D()(container)
       condition: new THREE.DodecahedronGeometry(4.6, 0),
     }[node.type] || new THREE.SphereGeometry(4.2, 12, 10);
     const color = SAFE_COLORS.has(node.color) ? node.color : COLORS.paper;
+    const outline = new THREE.Mesh(
+      geometry,
+      new THREE.MeshBasicMaterial({ color: "#293A3D", side: THREE.BackSide })
+    );
+    outline.scale.setScalar(1.17);
     const mesh = new THREE.Mesh(
       geometry,
-      new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.02, emissive: "#000000" })
+      new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, emissive: "#000000" })
     );
+    const group = new THREE.Group();
+    group.add(outline, mesh);
     node.__evidenceMesh = mesh;
-    return mesh;
+    node.__evidenceOutline = outline;
+    return group;
   })
   .linkColor((link) => SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship)
   .linkWidth((link) => 0.45 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.15)
@@ -413,12 +425,21 @@ const graph = ForceGraph3D()(container)
   .linkLabel((link) => `${escapeHtml(RELATION_LABELS[link.type] || "Связь")} · сила: ${Math.round((Number(link.strength) || 0.5) * 100)}%<br>${escapeHtml(link.strength_label || "")}`)
   .linkDirectionalArrowLength((link) => ["trial_publication", "cites"].includes(link.type) ? 2.6 : 0)
   .linkDirectionalArrowRelPos(1)
-  .linkDirectionalArrowColor((link) => SAFE_COLORS.has(link.color) ? link.color : COLORS.authorship)
+  .linkDirectionalArrowColor((link) => SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship)
   .warmupTicks(35)
   .cooldownTicks(110);
 
 let selectedNode = null;
 const graphWrap = document.getElementById("graph-wrap");
+function setNodeAppearance(node, selected) {
+  if (node?.__evidenceMesh?.material?.emissive) {
+    node.__evidenceMesh.material.emissive.set(selected ? "#80998C" : "#000000");
+  }
+  if (node?.__evidenceOutline) {
+    node.__evidenceOutline.material.color.set(selected ? "#A4773D" : "#293A3D");
+    node.__evidenceOutline.scale.setScalar(selected ? 1.26 : 1.17);
+  }
+}
 function updateNodeCardPosition() {
   if (!selectedNode || document.getElementById("node-card").hidden) return;
   const point = new THREE.Vector3(Number(selectedNode.x) || 0, Number(selectedNode.y) || 0, Number(selectedNode.z) || 0);
@@ -446,13 +467,9 @@ function focusNode(node) {
 }
 
 graph.onNodeClick((node) => {
-  if (selectedNode?.__evidenceMesh?.material?.emissive) {
-    selectedNode.__evidenceMesh.material.emissive.set("#000000");
-  }
+  setNodeAppearance(selectedNode, false);
   selectedNode = node;
-  if (node.__evidenceMesh?.material?.emissive) {
-    node.__evidenceMesh.material.emissive.set("#A8BDAF");
-  }
+  setNodeAppearance(node, true);
   renderDetails(node);
   renderNodeCard(node);
   focusNode(node);
@@ -477,14 +494,14 @@ graph.onLinkClick((link) => {
 });
 
 window.addEventListener("evidence-graph-card-dismiss", () => {
-  if (selectedNode?.__evidenceMesh?.material?.emissive) selectedNode.__evidenceMesh.material.emissive.set("#000000");
+  setNodeAppearance(selectedNode, false);
   selectedNode = null;
   renderDetails(null);
   renderNodeCard(null);
 });
 
 graph.onBackgroundClick(() => {
-  if (selectedNode?.__evidenceMesh?.material?.emissive) selectedNode.__evidenceMesh.material.emissive.set("#000000");
+  setNodeAppearance(selectedNode, false);
   selectedNode = null;
   renderDetails(null);
   renderNodeCard(null);
@@ -492,6 +509,7 @@ graph.onBackgroundClick(() => {
 });
 
 window.addEventListener("evidence-graph-data-updated", () => {
+  setNodeAppearance(selectedNode, false);
   selectedNode = null;
   renderNodeCard(null);
   renderDetails(null);
