@@ -39,10 +39,11 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
         "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
     }
     radar = SimpleNamespace(
+        query_terms=["asthma"],
         trials=[
             SimpleNamespace(trial=trial_one, publications=[paper]),
             SimpleNamespace(trial=trial_two, publications=[dict(paper)]),
-        ]
+        ],
     )
 
     graph = build_evidence_graph(radar)
@@ -51,6 +52,7 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
 
     assert graph["meta"]["trial_count"] == 2
     assert graph["meta"]["paper_count"] == 1
+    assert graph["meta"]["query_term_colors"] == {"asthma": "#4E6A85"}
     trial_node = nodes["trial:NCT01234567"]
     trial_details = {item["label"]: item["value"] for item in trial_node["details"]}
     assert trial_details["Статус"] == "Завершено"
@@ -68,7 +70,8 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
     assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
     assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
     assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
-    assert next(edge for edge in links if edge["type"] == "author_name_unmatched")["color"] == "#B85D52"
+    assert all(edge["color"] == "#4E6A85" for edge in links)
+    assert nodes["trial:NCT01234567"]["query_terms"] == ["asthma"]
 
 
 def test_graph_rejects_non_nct_trials_and_respects_publication_cap():

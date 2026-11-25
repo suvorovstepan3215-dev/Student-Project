@@ -56,6 +56,7 @@
     .edge-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; padding: 4px 12px 8px; }
     .edge-legend-title { color: #58665F; font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
     .edge-item { display: inline-flex; align-items: center; gap: 6px; color: #53615B; font-size: 10px; line-height: 1.25; }
+    #term-legend[hidden] { display: none; }
     .edge-line { position: relative; width: 19px; height: 2px; flex: 0 0 19px; background: var(--c); }
     .edge-line.arrow::after { content: ""; position: absolute; right: -1px; top: -3px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--c); }
     .provenance { margin: 2px 2px 0; color: #7A8580; font-size: 10px; line-height: 1.45; }
@@ -94,16 +95,12 @@
       <div class="legend-item"><span class="shape condition" style="--c:#72935C"></span>Состояние</div>
     </div>
     <div class="edge-legend">
-      <span class="edge-legend-title">Сила связи</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#266A57; height:4px"></span>Высокая · точная / подтверждённая</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#C28A2F; height:3px"></span>Средняя · поле реестра</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#B85D52; height:1px"></span>Ограниченная · личность не подтверждена</span>
-      <span class="edge-legend-title">Тип связи</span>
-      <span class="edge-item"><span class="edge-line arrow" style="--c:#266A57"></span>NCT-ссылка / цитирование →</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#266A57"></span>Авторство OpenAlex</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#B85D52"></span>Имя автора без ID</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#C28A2F"></span>Поля ClinicalTrials.gov</span>
+      <span class="edge-legend-title">Сила связи · толщина</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#38433E; height:4px"></span>Высокая · точная / подтверждённая</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#38433E; height:2.5px"></span>Средняя · поле реестра</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#38433E; height:1px"></span>Ограниченная · личность не подтверждена</span>
     </div>
+    <div class="edge-legend" id="term-legend" hidden></div>
     <p class="provenance">Связь исследования с публикацией основана на номере NCT в PubMed; имена авторов взяты из записи и не объединяются по совпадению. Названия статей, имена авторов, препаратов и состояний сохраняются в исходном написании, чтобы не исказить данные источника; автоматические перевод и транслитерация не применяются. Вмешательства и состояния взяты из ClinicalTrials.gov. Граф не оценивает эффективность и качество доказательств.</p>
     <div id="evidence-graph-data" hidden></div>
   </main>

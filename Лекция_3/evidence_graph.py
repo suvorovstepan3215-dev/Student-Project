@@ -28,6 +28,18 @@ LINK_STRENGTH = {
     "registered_condition": (0.82, "Поле реестровой записи", "#C28A2F"),
     "cites": (0.9, "Цитирование указано в OpenAlex", "#266A57"),
 }
+QUERY_COLORS = (
+    "#4E6A85",
+    "#8A6047",
+    "#527968",
+    "#80698B",
+    "#8A7A42",
+    "#4E7880",
+    "#9A6069",
+    "#6D7E4A",
+    "#5E668D",
+    "#8A735E",
+)
 
 
 def _stable_id(prefix: str, value: str) -> str:
@@ -41,6 +53,25 @@ def _text(value: Any, maximum: int = 1200) -> str:
 
 def _details(**pairs) -> list[dict[str, str]]:
     return [{"label": label, "value": _text(value, 350)} for label, value in pairs.items() if _text(value, 350)]
+
+
+def _matched_query_terms(trial: dict, query_terms: list[str]) -> list[str]:
+    search_text = " ".join(
+        [
+            _text(trial.get("title"), 500),
+            _text(trial.get("summary"), 1800),
+            *(_text(value, 300) for value in (trial.get("conditions_list") or [])),
+            *(
+                _text(value.get("name"), 300) if isinstance(value, dict) else _text(value, 300)
+                for value in (trial.get("interventions_list") or [])
+            ),
+        ]
+    ).casefold()
+    return [
+        term
+        for term in query_terms
+        if re.search(rf"(?<!\w){re.escape(term.casefold())}(?!\w)", search_text)
+    ]
 
 
 def _paper_identity(paper: dict) -> str:
@@ -213,6 +244,7 @@ def build_demo_evidence_graph() -> dict:
             "max_papers": MAX_PAPERS,
             "max_nodes": MAX_GRAPH_NODES,
             "node_limit_reached": False,
+            "query_term_colors": {},
             "truncated_papers": 0,
         },
     }
@@ -227,6 +259,12 @@ def build_evidence_graph(
     """Собрать ограниченный по размеру граф, сохранив происхождение связей."""
     max_papers = max(1, min(int(max_papers), MAX_PAPERS))
     max_nodes = max(1, min(int(max_nodes), MAX_GRAPH_NODES))
+    query_terms = [
+        text for term in (getattr(radar, "query_terms", []) or []) if (text := _text(term, 200))
+    ]
+    query_term_colors = {
+        term: QUERY_COLORS[index % len(QUERY_COLORS)] for index, term in enumerate(query_terms) if term
+    }
     nodes: dict[str, dict] = {}
     links: dict[tuple[str, str, str], dict] = {}
     trial_papers: list[tuple[str, dict]] = []
@@ -239,6 +277,8 @@ def build_evidence_graph(
             continue
         trial_id = f"trial:{nct.upper()}"
         summary = _text(trial.get("summary"), 1800)
+        matched_terms = _matched_query_terms(trial, query_terms)
+        query_color = query_term_colors.get(matched_terms[0], "") if matched_terms else ""
         if not _add_node(
             nodes,
             {
@@ -249,8 +289,11 @@ def build_evidence_graph(
                 "value": 3.5,
                 "url": _text(trial.get("url"), 500),
                 "summary": summary,
+                "query_terms": matched_terms,
+                "query_color": query_color,
                 "details": _details(
                     NCT=nct,
+                    **{"Совпавшие поисковые термины": ", ".join(matched_terms)},
                     Статус=trial_status_ru(trial.get("study_status")),
                     Фаза=study_phase_ru(trial.get("study_phases")),
                     Тип=study_type_ru(trial.get("study_type")),
@@ -325,6 +368,7 @@ def build_evidence_graph(
         if not identity_key:
             continue
         paper_id = paper_node_by_identity.get(identity_key)
+        trial_node = nodes.get(trial_id, {})
         if paper_id is None:
             if included_papers >= max_papers or len(nodes) >= max_nodes:
                 break
@@ -349,6 +393,8 @@ def build_evidence_graph(
                     "value": 2.1 + min(4.8, 0.85 * math.log1p(citation_count or 0)),
                     "url": _text(paper.get("url"), 500),
                     "summary": _text(paper.get("abstract"), 1800),
+                    "query_terms": list(trial_node.get("query_terms") or []),
+                    "query_color": trial_node.get("query_color", ""),
                     "details": _details(
                         PMID=paper.get("pmid"),
                         DOI=paper.get("doi"),
@@ -364,6 +410,13 @@ def build_evidence_graph(
                 max_nodes=max_nodes,
             ):
                 break
+        paper_node = nodes.get(paper_id)
+        if paper_node:
+            paper_node["query_terms"] = list(
+                dict.fromkeys([*(paper_node.get("query_terms") or []), *(trial_node.get("query_terms") or [])])
+            )
+            if not paper_node.get("query_color"):
+                paper_node["query_color"] = trial_node.get("query_color", "")
         _add_link(links, trial_id, paper_id, "trial_publication")
         _author_nodes(paper, paper_id, nodes, links, max_nodes=max_nodes)
 
@@ -378,6 +431,20 @@ def build_evidence_graph(
             if cited_id:
                 _add_link(links, source_id, cited_id, "cites")
 
+    for edge in links.values():
+        source_node = nodes.get(edge["source"], {})
+        target_node = nodes.get(edge["target"], {})
+        attributed_node = next(
+            (node for node in (source_node, target_node) if node.get("query_color")),
+            None,
+        )
+        if attributed_node:
+            edge["color"] = attributed_node["query_color"]
+            edge["query_terms"] = list(attributed_node.get("query_terms") or [])
+        else:
+            edge["color"] = "#747D79"
+            edge["query_terms"] = []
+
     return {
         "nodes": list(nodes.values()),
         "links": list(links.values()),
@@ -389,6 +456,7 @@ def build_evidence_graph(
             "max_papers": max_papers,
             "max_nodes": max_nodes,
             "node_limit_reached": len(nodes) >= max_nodes,
+            "query_term_colors": query_term_colors,
             "truncated_papers": max(0, len(distinct_papers) - included_papers),
         },
     }

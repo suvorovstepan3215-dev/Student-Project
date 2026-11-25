@@ -4,6 +4,9 @@ import {
   forceLink,
   forceManyBody,
   forceSimulation,
+  forceX,
+  forceY,
+  forceZ,
 } from "d3-force-3d";
 
 const NODE_COLORS = {
@@ -13,7 +16,7 @@ const NODE_COLORS = {
   intervention: "#9C6C9A",
   condition: "#72935C",
 };
-const LINK_COLORS = new Set(["#266A57", "#C28A2F", "#B85D52"]);
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const TYPE_LABELS = {
   trial: "Клиническое исследование",
   paper: "Публикация",
@@ -35,7 +38,7 @@ function colorForNode(node) {
 }
 
 function colorForLink(link) {
-  return LINK_COLORS.has(link.color) ? link.color : "#65716C";
+  return HEX_COLOR.test(String(link.color || "")) ? link.color : "#747D79";
 }
 
 function strengthWidth(link) {
@@ -196,8 +199,57 @@ function bindControl(id, action) {
   });
 }
 
+function renderTermLegend(termColors) {
+  const legend = document.getElementById("term-legend");
+  legend.replaceChildren();
+  const entries = Object.entries(termColors || {});
+  if (!entries.length) {
+    legend.hidden = true;
+    return;
+  }
+  const title = document.createElement("span");
+  title.className = "edge-legend-title";
+  title.textContent = "Цвет ребра · поисковый термин";
+  legend.appendChild(title);
+  for (const [term, color] of entries) {
+    if (!HEX_COLOR.test(String(color))) continue;
+    const item = document.createElement("span");
+    item.className = "edge-item";
+    const line = document.createElement("span");
+    line.className = "edge-line";
+    line.style.setProperty("--c", color);
+    const label = document.createElement("span");
+    label.textContent = term;
+    item.append(line, label);
+    legend.appendChild(item);
+  }
+  const neutral = document.createElement("span");
+  neutral.className = "edge-item";
+  const neutralLine = document.createElement("span");
+  neutralLine.className = "edge-line";
+  neutralLine.style.setProperty("--c", "#747D79");
+  const neutralLabel = document.createElement("span");
+  neutralLabel.textContent = "Совпадение темы не определено";
+  neutral.append(neutralLine, neutralLabel);
+  legend.appendChild(neutral);
+  legend.hidden = legend.childElementCount <= 1;
+}
+
 function nodeRadius(node) {
-  return 4 + 1.8 * Math.sqrt(Math.max(1, Number(node.value) || 1));
+  if (node.type === "paper") return 10 + Math.min(5, Math.log1p(Number(node.citation_count) || 0) * 1.1);
+  if (node.type === "trial") return 8.5;
+  if (node.type === "author") return 5.5;
+  return 7;
+}
+
+function typeLabelColor(type) {
+  return {
+    trial: "#183C35",
+    paper: "#56321C",
+    author: "#27335B",
+    intervention: "#4C2F4A",
+    condition: "#314122",
+  }[type] || "#111827";
 }
 
 function drawNodeShape(context, node, x, y, radius) {
@@ -250,6 +302,7 @@ function createGraph(initialData) {
   let nodeById = new Map();
   let simulation = null;
   let selectedNode = null;
+  let hoverNode = null;
   let screenNodes = [];
   let pointerStart = null;
   let zoom = 1;
@@ -363,62 +416,93 @@ function createGraph(initialData) {
     context.fillRect(0, 0, width, height);
 
     const projected = new Map(nodes.map((node) => [node.id, { node, ...project(node, width, height) }]));
-    const orderedLinks = links.map((link) => ({
-      link,
-      source: projected.get(link.source.id),
-      target: projected.get(link.target.id),
-    })).filter((entry) => entry.source && entry.target);
-
-    for (const { link, source, target } of orderedLinks) {
+    const visible = [...projected.values()].filter((entry) =>
+      entry.x >= -48 && entry.x <= width + 48 && entry.y >= -48 && entry.y <= height + 48
+    );
+    const visibleIds = new Set(visible.map((entry) => entry.node.id));
+    for (const link of links) {
+      const source = projected.get(link.source.id);
+      const target = projected.get(link.target.id);
+      if (!source || !target || (!visibleIds.has(source.node.id) && !visibleIds.has(target.node.id))) continue;
       const color = colorForLink(link);
       context.beginPath();
       context.moveTo(source.x, source.y);
       context.lineTo(target.x, target.y);
       context.strokeStyle = color;
-      context.globalAlpha = Math.max(0.42, Math.min(0.92, 0.74 + (source.perspective + target.perspective - 2) * 0.16));
+      context.globalAlpha = Math.max(0.35, Math.min(0.9, 0.72 + (source.perspective + target.perspective - 2) * 0.16));
       context.lineWidth = strengthWidth(link) * Math.min(source.perspective, target.perspective);
       context.stroke();
       context.globalAlpha = 1;
       if (["trial_publication", "cites"].includes(link.type)) drawArrow(source, target, color);
     }
 
-    const orderedNodes = [...projected.values()].sort((a, b) => a.depth - b.depth);
+    const orderedNodes = visible.sort((a, b) => a.depth - b.depth);
     screenNodes = [];
-    const showAllLabels = nodes.length <= 80 || zoom >= 0.8;
+    const candidates = [];
     for (const entry of orderedNodes) {
       const { node, x, y, perspective } = entry;
-      const radius = Math.max(3.8, Math.min(12, nodeRadius(node) * zoom * perspective));
+      const radius = Math.max(3.5, Math.min(17, nodeRadius(node) * zoom * perspective));
       screenNodes.push({ node, x, y, hitRadius: Math.max(18, radius + 7) });
       drawNodeShape(context, node, x, y, radius);
       context.fillStyle = colorForNode(node);
       context.fill();
-      context.lineJoin = "round";
-      context.strokeStyle = "#FFFFFF";
-      context.lineWidth = selectedNode?.id === node.id ? 5 : 3.6;
+      context.strokeStyle = selectedNode?.id === node.id ? "#A4773D" : "#26383A";
+      context.lineWidth = selectedNode?.id === node.id ? 3.2 : 2;
       context.stroke();
-      context.strokeStyle = selectedNode?.id === node.id ? "#A4773D" : "#293A3D";
-      context.lineWidth = selectedNode?.id === node.id ? 3.2 : 1.8;
-      context.stroke();
-      if (showAllLabels || (node.type === "trial" && zoom >= 0.45) || selectedNode?.id === node.id) {
-        const label = String(node.label || "Элемент");
-        const shortLabel = label.length > 30 ? `${label.slice(0, 28)}…` : label;
-        context.font = selectedNode?.id === node.id ? "600 12px Arial, sans-serif" : "11px Arial, sans-serif";
-        context.textBaseline = "middle";
-        context.lineJoin = "round";
-        context.strokeStyle = "#F7F8F6";
-        context.lineWidth = 3.5;
-        context.strokeText(shortLabel, x + radius + 4, y);
-        context.fillStyle = "#35433E";
-        context.fillText(shortLabel, x + radius + 4, y);
-      }
       if (selectedNode?.id === node.id) positionNodeCard(x, y);
+
+      const isSelected = selectedNode?.id === node.id;
+      const isHovered = hoverNode?.id === node.id;
+      if (nodes.length <= 45 || zoom >= 0.48 || isSelected || isHovered) {
+        const centerDistance = Math.hypot(x - (width / 2 + panX), y - (height / 2 + panY));
+        const typePriority = node.type === "paper" ? 80 : node.type === "trial" ? 65 : 35;
+        const priority = (isSelected ? 100000 : 0) + (isHovered ? 50000 : 0) + typePriority - centerDistance * 0.08;
+        candidates.push({ node, x, y, radius, priority, isSelected, isHovered });
+      }
+    }
+
+    const labelBudget = nodes.length <= 45
+      ? nodes.length
+      : Math.max(18, Math.min(180, Math.floor((width * height / 16000) * Math.min(zoom, 2.5))));
+    candidates.sort((a, b) => b.priority - a.priority);
+    const occupied = [];
+    let labelsDrawn = 0;
+    for (const entry of candidates) {
+      if (labelsDrawn >= labelBudget && !entry.isSelected && !entry.isHovered) break;
+      const label = String(entry.node.label || "Элемент");
+      const shortLabel = label.length > 34 ? `${label.slice(0, 32)}…` : label;
+      context.font = entry.isSelected ? "600 12px Arial, sans-serif" : "11px Arial, sans-serif";
+      const textWidth = context.measureText(shortLabel).width;
+      const box = {
+        left: entry.x + entry.radius + 5,
+        right: entry.x + entry.radius + 9 + textWidth,
+        top: entry.y - 8,
+        bottom: entry.y + 8,
+      };
+      const overlaps = occupied.some((other) =>
+        box.left < other.right + 5 && box.right + 5 > other.left && box.top < other.bottom + 3 && box.bottom + 3 > other.top
+      );
+      if (overlaps && !entry.isSelected && !entry.isHovered) continue;
+      context.textBaseline = "middle";
+      context.fillStyle = typeLabelColor(entry.node.type);
+      context.fillText(shortLabel, box.left, entry.y);
+      occupied.push(box);
+      labelsDrawn++;
     }
   }
 
   function setData(raw) {
     if (simulation) simulation.stop();
+    renderTermLegend(raw?.meta?.query_term_colors || {});
     const rawNodes = Array.isArray(raw?.nodes) ? raw.nodes : [];
-    nodes = rawNodes.map((node) => ({ ...node }));
+    const layoutTargets = {
+      trial: { x: -210, y: 0, z: 0, level: 0 },
+      paper: { x: 0, y: 0, z: 0, level: 1 },
+      author: { x: 210, y: 0, z: 0, level: 2 },
+      intervention: { x: -70, y: -185, z: 0, level: 1 },
+      condition: { x: -70, y: 185, z: 0, level: 1 },
+    };
+    nodes = rawNodes.map((node) => ({ ...node, ...(layoutTargets[node.type] || layoutTargets.paper) }));
     nodeById = new Map(nodes.map((node) => [node.id, node]));
     links = (Array.isArray(raw?.links) ? raw.links : []).map((link) => ({
       ...link,
@@ -426,13 +510,22 @@ function createGraph(initialData) {
       target: nodeById.get(typeof link.target === "object" ? link.target.id : link.target),
     })).filter((link) => link.source && link.target);
     selectedNode = null;
+    hoverNode = null;
     renderDetails(null);
     renderNodeCard(null);
     simulation = forceSimulation(nodes, 3)
-      .force("link", forceLink(links).id((node) => node.id).distance((link) => link.type === "trial_publication" ? 95 : 72).strength(0.22))
-      .force("charge", forceManyBody().strength(-95).theta(0.9).distanceMax(650))
+      .force("link", forceLink(links).id((node) => node.id).distance((link) => {
+        if (link.type === "trial_publication") return 165;
+        if (["authored_by", "author_name_unmatched"].includes(link.type)) return 145;
+        if (["registered_intervention", "registered_condition"].includes(link.type)) return 175;
+        return 125;
+      }).strength(0.3))
+      .force("charge", forceManyBody().strength(-115).theta(0.9).distanceMax(700))
       .force("center", forceCenter(0, 0, 0))
-      .force("collision", forceCollide((node) => nodeRadius(node) + 6).iterations(1))
+      .force("type-level-x", forceX((node) => node.x).strength(0.11))
+      .force("branch-y", forceY((node) => node.y).strength(0.1))
+      .force("depth-z", forceZ((node) => node.z).strength(0.08))
+      .force("collision", forceCollide((node) => nodeRadius(node) + 9).iterations(1))
       .alphaDecay(nodes.length > 5000 ? 0.055 : 0.035)
       .velocityDecay(0.32)
       .on("tick", scheduleDraw);
@@ -469,7 +562,12 @@ function createGraph(initialData) {
   canvas.addEventListener("pointermove", (event) => {
     if (!pointerStart) {
       const bounds = canvas.getBoundingClientRect();
-      canvas.style.cursor = findNearest(event.clientX - bounds.left, event.clientY - bounds.top) ? "pointer" : "grab";
+      const nextHover = findNearest(event.clientX - bounds.left, event.clientY - bounds.top);
+      canvas.style.cursor = nextHover ? "pointer" : "grab";
+      if (nextHover?.id !== hoverNode?.id) {
+        hoverNode = nextHover;
+        scheduleDraw();
+      }
       return;
     }
     const dx = event.clientX - pointerStart.x;
@@ -500,6 +598,12 @@ function createGraph(initialData) {
   canvas.addEventListener("pointercancel", () => {
     pointerStart = null;
     canvas.style.cursor = "grab";
+  });
+  canvas.addEventListener("pointerleave", () => {
+    if (!pointerStart && hoverNode) {
+      hoverNode = null;
+      scheduleDraw();
+    }
   });
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
