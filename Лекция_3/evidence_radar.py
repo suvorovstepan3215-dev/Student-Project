@@ -1,0 +1,84 @@
+"""Trial-to-publication linking: a small evidence graph without inference."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import date
+
+import pubmed_agent
+from evidence_navigator import search_evidence
+
+
+@dataclass
+class TrialLink:
+    trial: dict
+    publications: list[dict] = field(default_factory=list)
+    publication_error: str = ""
+
+
+@dataclass
+class EvidenceRadar:
+    query_terms: list[str]
+    trials: list[TrialLink] = field(default_factory=list)
+    errors: list[dict] = field(default_factory=list)
+    warnings: list[dict] = field(default_factory=list)
+    source_statuses: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def publication_count(self) -> int:
+        return sum(len(link.publications) for link in self.trials)
+
+
+def search_trial_publications(
+    *,
+    terms: list[str],
+    date_from: date,
+    date_to: date,
+    trial_limit: int = 8,
+    publications_per_trial: int = 10,
+    trial_search=search_evidence,
+    linked_search=pubmed_agent.fetch_linked_publications,
+) -> EvidenceRadar:
+    """Find registry records, then exact NCT secondary-source links in PubMed.
+
+    A missing PubMed link means only that this specific identifier link was not
+    present in the query response; it does not prove an absence of publications.
+    """
+    if not 1 <= trial_limit <= 10:
+        raise ValueError("Лимит исследований должен быть от 1 до 10.")
+    if not 1 <= publications_per_trial <= 20:
+        raise ValueError("Лимит публикаций на исследование должен быть от 1 до 20.")
+    brief = trial_search(
+        mode="literature",
+        terms=terms,
+        sources=["clinicaltrials"],
+        date_from=date_from,
+        date_to=date_to,
+        rows=trial_limit,
+    )
+    radar = EvidenceRadar(
+        query_terms=list(brief.query_terms),
+        errors=list(brief.errors),
+        warnings=list(brief.warnings),
+        source_statuses=dict(brief.source_statuses),
+    )
+    for trial in brief.items[:trial_limit]:
+        nct_id = str(trial.get("trial_id") or "").upper()
+        if not re.fullmatch(r"NCT\d{8}", nct_id):
+            radar.warnings.append(
+                {"source": "clinicaltrials", "code": "invalid_trial_id", "message": "Запись без корректного NCT ID пропущена."}
+            )
+            continue
+        link = TrialLink(trial=dict(trial))
+        try:
+            link.publications = list(linked_search(nct_id, rows=publications_per_trial))
+            radar.source_statuses[f"pubmed:{nct_id}"] = "ok"
+        except Exception as exc:
+            link.publication_error = "Не удалось проверить связанные записи PubMed."
+            radar.source_statuses[f"pubmed:{nct_id}"] = "error"
+            radar.errors.append(
+                {"source": "pubmed", "code": "link_search_failed", "message": f"PubMed для {nct_id}: ошибка {type(exc).__name__}."}
+            )
+        radar.trials.append(link)
+    return radar

@@ -10,12 +10,18 @@ for _app_dir in (ROOT / "Лекция_3", ROOT / "practical2"):
     if str(_app_dir) not in sys.path:
         sys.path.insert(0, str(_app_dir))
 
+evidence_page = st.Page(
+    str(ROOT / "Лекция_3" / "evidence_app.py"),
+    title="Навигатор по доказательствам",
+    url_path="evidence-navigator",
+    icon="🔎",
+    default=True,
+)
 tracker_page = st.Page(
     str(ROOT / "Лекция_3" / "streamlit_app.py"),
-    title="Поиск литературы",
+    title="Трекер публикаций",
     url_path="literature-search",
     icon="📚",
-    default=True,
 )
 calculators_page = st.Page(
     str(ROOT / "practical2" / "streamlit_app.py"),
@@ -31,7 +37,7 @@ home_page = st.Page(
 
 navigation = st.navigation(
     {
-        "Медицинская информация": [home_page, tracker_page],
+        "Медицинская информация": [home_page, evidence_page, tracker_page],
         "Клинические инструменты": [calculators_page],
     }
 )

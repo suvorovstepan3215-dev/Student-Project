@@ -55,7 +55,7 @@ def test_real_stdio_discovery_and_russian_summary(monkeypatch, tmp_path):
         return state, summary
 
     state, summary = asyncio.run(exercise())
-    assert set(state["tool_names"]) == EXPECTED_TOOLS and len(state["sources"]) == 6
+    assert set(state["tool_names"]) == EXPECTED_TOOLS and len(state["sources"]) == 9
     assert summary["summary"] and summary["method"].startswith("sumy_lsa")
     assert not (tmp_path / "history.json").exists()
 
@@ -64,7 +64,7 @@ def test_ui_default_has_no_secret_endpoint_controls_or_shared_file_actions():
     app = AppTest.from_file(str(PROJECT / "streamlit_app.py"), default_timeout=15).run()
     assert not app.exception
     assert app.multiselect[0].value == ["europepmc", "openalex", "minzdrav"]
-    assert len(app.multiselect[0].options) == 6
+    assert len(app.multiselect[0].options) == 9
     assert not app.text_input  # No endpoint, env-variable name or API-key form.
     labels = {button.label for button in app.button}
     assert "Сохранить в config.yaml" not in labels and "🗑 Очистить историю" not in labels

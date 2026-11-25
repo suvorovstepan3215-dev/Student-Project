@@ -1,0 +1,385 @@
+"""Streamlit UI for the first evidence navigator vertical slice."""
+
+from datetime import date
+
+import streamlit as st
+
+import translator
+from evidence_navigator import DEFAULT_SOURCES, parse_medicines, parse_terms, search_evidence
+from evidence_radar import search_trial_publications
+from scraper import SOURCE_NAMES
+
+SOURCE_NOTES = {
+    "pubmed": "Индекс NLM; записи частично пересекаются с Europe PMC.",
+    "europepmc": "Биомедицинские статьи и препринты; часть записей совпадает с PubMed.",
+    "openalex": "Широкий научный граф; аннотации доступны не для всех работ.",
+    "crossref": "Метаданные DOI; запись не гарантирует наличие аннотации или рецензирования.",
+    "clinicaltrials": "Реестр протоколов/статусов; не статья и не доказательство результата.",
+    "minzdrav": "Каталог рекомендаций; могут быть только метаданные карточки, не полный текст.",
+    "arxiv": "Препринты; могут не пройти рецензирование.",
+    "archive": "Дополнительный не профильный каталог; требуется ручная оценка документа.",
+    "habr": "Технический/популярный источник, не медицинская рекомендация.",
+}
+
+st.set_page_config(page_title="Навигатор по доказательствам", layout="wide")
+
+st.markdown(
+    """
+<style>
+.stApp { background: #F7F8F6; color: #263238; }
+[data-testid="stSidebar"] { background: #F0F2EF; border-right: 1px solid #DDE3DF; }
+h1, h2, h3 { color: #1D3438; font-family: Georgia, "Times New Roman", serif; letter-spacing: -0.02em; }
+h1 { font-size: 2.35rem !important; }
+.eyebrow { color: #3E746C; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; margin-bottom: -0.6rem; }
+.evidence-note { background: #FFFFFF; border: 1px solid #DCE4E0; border-left: 3px solid #3E746C;
+    padding: 0.85rem 1rem; margin: 0.6rem 0 1rem; }
+[data-testid="stTabs"] button { color: #53645F; font-weight: 600; }
+[data-testid="stTabs"] button[aria-selected="true"] { color: #245C54; }
+[data-testid="stVerticalBlockBorderWrapper"] { background: #FFFFFF; border: 1px solid #DCE4E0; }
+[data-testid="stMetric"] { background: #FFFFFF; border: 1px solid #DCE4E0; padding: 0.8rem; }
+button[kind="primary"] { background: #245C54 !important; border-color: #245C54 !important; }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+st.markdown('<div class="eyebrow">Медицинская библиотека · версия 1</div>', unsafe_allow_html=True)
+st.title("Навигатор по доказательствам")
+st.write(
+    "Поиск медицинских публикаций, записей клинических исследований и метаданных рекомендаций "
+    "с локальными выдержками и ссылками на первоисточники. Выдача не является клиническим консенсусом."
+)
+st.markdown(
+    '<div class="evidence-note"><strong>Важное ограничение.</strong> Сервис не ставит диагноз, '
+    'не выбирает лечение и не заменяет клинические рекомендации. Не вводите ФИО, даты рождения, '
+    'номера карт, выписки и другие данные пациентов. Результаты локального извлечения нужно '
+    'проверять по оригинальному источнику.</div>',
+    unsafe_allow_html=True,
+)
+st.caption("Google Translate доступен по кнопке у каждой выдержки: только тогда её текст уходит на внешний сервис Google; исходный текст остаётся показан.")
+
+with st.sidebar:
+    st.subheader("Параметры поиска")
+    today = date.today()
+    lower_bound = date(max(1900, today.year - 10), 1, 1)
+    date_from = st.date_input("Публикации с", value=lower_bound, key="evidence_from")
+    date_to = st.date_input("по", value=today, key="evidence_to")
+    max_results = st.slider("Лимит записей на источник", 5, 30, 10, key="evidence_rows")
+    selected_sources = st.multiselect(
+        "Источники (по умолчанию — 7 медицинских/научных реестров)",
+        options=list(SOURCE_NAMES),
+        default=list(DEFAULT_SOURCES),
+        format_func=lambda source_id: SOURCE_NAMES[source_id],
+        key="evidence_sources",
+        help="PubMed, Europe PMC, OpenAlex, Crossref, ClinicalTrials.gov, каталог Минздрава и arXiv. Archive.org и Habr доступны как дополнительные, но не профильные медицинские источники.",
+    )
+    st.caption(f"Выбрано источников: {len(selected_sources)} из {len(SOURCE_NAMES)}. Запросы и результаты не записываются в общую историю.")
+    with st.expander("Качество и типы источников"):
+        for source_id in selected_sources:
+            st.write(f"**{SOURCE_NAMES[source_id]}:** {SOURCE_NOTES.get(source_id, '')}")
+
+if date_from > date_to:
+    st.error("Начальная дата должна быть не позже конечной даты.")
+    st.stop()
+
+literature_tab, medication_tab, radar_tab = st.tabs(
+    ["Поиск литературы", "Безопасность лекарств", "Evidence Radar"]
+)
+
+with literature_tab:
+    st.subheader("Найдите публикации по теме")
+    raw_terms = st.text_area(
+        "Термины или фразы — по одному на строку",
+        placeholder="type 2 diabetes\nGLP-1 receptor agonist\ncardiovascular outcomes",
+        help="Будут искаться публикации, соответствующие хотя бы одному из терминов. Английские ключевые слова обычно дают более полный поиск в биомедицинских индексах.",
+        key="literature_terms",
+        max_chars=2100,
+    )
+    if st.button("Найти материалы", type="primary", key="run_literature"):
+        st.session_state.pop("evidence_brief", None)
+        st.session_state.pop("evidence_radar", None)
+        try:
+            terms = parse_terms(raw_terms)
+            with st.spinner("Ищем публикации и формируем локальные выдержки…"):
+                st.session_state["evidence_brief"] = search_evidence(
+                    mode="literature",
+                    terms=terms,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=max_results,
+                    sources=selected_sources,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Не удалось выполнить поиск ({type(exc).__name__}). Проверьте доступность источников и повторите запрос.")
+
+with medication_tab:
+    st.subheader("Литературный поиск по безопасности лекарств")
+    st.warning(
+        "Это НЕ автоматическая проверка лекарственных взаимодействий или противопоказаний. "
+        "Сервис ищет публикации, упоминающие все введённые действующие вещества, и не может "
+        "подтвердить безопасность комбинации. Отсутствие найденных публикаций не означает, что "
+        "взаимодействия или противопоказания отсутствуют."
+    )
+    raw_medicines = st.text_input(
+        "Действующие вещества (МНН), через запятую",
+        placeholder="например: warfarin, ibuprofen",
+        max_chars=450,
+        key="medication_names",
+    )
+    st.caption("Используйте МНН, а не только торговые названия. До четырёх веществ; варианты написания и солевые формы могут не совпасть.")
+    if st.button("Искать публикации по безопасности", type="primary", key="run_medicine_search"):
+        st.session_state.pop("evidence_brief", None)
+        st.session_state.pop("evidence_radar", None)
+        try:
+            medicines = parse_medicines(raw_medicines)
+            with st.spinner("Ищем научные публикации…"):
+                st.session_state["evidence_brief"] = search_evidence(
+                    mode="medication_safety",
+                    terms=medicines,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=max_results,
+                    sources=selected_sources,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Не удалось выполнить поиск ({type(exc).__name__}). Проверьте доступность источников и повторите запрос.")
+
+with radar_tab:
+    st.subheader("Исследования и связанные публикации")
+    st.write(
+        "Ищем записи ClinicalTrials.gov по теме, затем проверяем связанные PMID в PubMed "
+        "по NCT-идентификатору. Это навигационная связь, не оценка эффективности и не гарантия полноты."
+    )
+    st.info(
+        "Если публикация не связана с записью испытания в PubMed, она может не попасть в эту карту. "
+        "Фраза «связанные статьи не найдены» не означает, что публикаций нет."
+    )
+    radar_terms_text = st.text_area(
+        "Тема, заболевание или действующее вещество — по одному термину на строку",
+        placeholder="type 2 diabetes\nGLP-1 receptor agonist",
+        max_chars=2100,
+        key="radar_terms",
+    )
+    radar_limit = st.slider("Число исследований для карты", 1, 10, 5, key="radar_limit")
+    if st.button("Построить карту исследований", type="primary", key="run_radar"):
+        st.session_state.pop("evidence_radar", None)
+        st.session_state.pop("evidence_brief", None)
+        try:
+            radar_terms = parse_terms(radar_terms_text)
+            with st.spinner("Ищем исследования и связанные статьи…"):
+                st.session_state["evidence_radar"] = search_trial_publications(
+                    terms=radar_terms,
+                    date_from=date_from,
+                    date_to=date_to,
+                    trial_limit=radar_limit,
+                    publications_per_trial=10,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception as exc:
+            st.error(f"Не удалось построить карту ({type(exc).__name__}). Проверьте доступность источников и повторите запрос.")
+
+brief = st.session_state.get("evidence_brief")
+if brief is not None:
+    st.divider()
+    if brief.mode == "medication_safety":
+        st.subheader("Найденная литература — не вердикт о совместимости")
+        st.caption("Для каждой записи применён лексический фильтр: заголовок или аннотация должны содержать все указанные названия.")
+    else:
+        st.subheader("Результаты поиска")
+    if brief.errors:
+        st.warning("Один или несколько источников завершились ошибкой. Выдача может быть неполной.")
+        for error in brief.errors:
+            source_id = error.get("source", "")
+            st.caption(f"{SOURCE_NAMES.get(source_id, source_id or 'Источник')}: {error.get('message', 'ошибка источника')}")
+    if brief.warnings:
+        with st.expander(f"Предупреждения ({len(brief.warnings)})"):
+            for warning in brief.warnings:
+                source_id = warning.get("source", "")
+                st.write(f"{SOURCE_NAMES.get(source_id, source_id or 'Источник')}: {warning.get('message', 'предупреждение')}")
+    if not brief.items:
+        if brief.errors:
+            st.info("Результатов нет; из-за ошибок источников это не подтверждает отсутствие публикаций.")
+        elif brief.mode == "medication_safety":
+            st.info("Записей, где в доступном заголовке или аннотации встретились все введённые названия, не найдено. Это не проверка безопасности.")
+        else:
+            st.info("По заданным терминам публикации не найдены в выбранном диапазоне.")
+    else:
+        ok_sources = sum(status in {"ok", "partial"} for status in brief.source_statuses.values())
+        error_sources = sum(status == "error" for status in brief.source_statuses.values())
+        metric_columns = st.columns(3)
+        metric_columns[0].metric("Найдено записей", len(brief.items))
+        metric_columns[1].metric("Источников ответили", f"{ok_sources}/{len(brief.source_statuses)}")
+        metric_columns[2].metric("С ошибкой", error_sources)
+        st.caption("Выдержки сформированы локально; совпадающие записи объединены по идентификаторам.")
+        for index, item in enumerate(brief.items, start=1):
+            title = item.get("title") or "Публикация без названия"
+            with st.container(border=True):
+                st.text(f"{index}. {title}")
+                if item.get("url"):
+                    st.link_button("Открыть первоисточник", item["url"])
+                details = [SOURCE_NAMES.get(item.get("source"), item.get("source", "Источник"))]
+                if item.get("published"):
+                    details.append(str(item["published"]))
+                if item.get("venue"):
+                    details.append(str(item["venue"]))
+                if item.get("doi"):
+                    details.append(f"DOI: {item['doi']}")
+                if item.get("cited_by_count") is not None:
+                    details.append(f"Цитирований: {item['cited_by_count']}")
+                article_types = item.get("article_types") or []
+                if article_types:
+                    details.append("Тип: " + ", ".join(str(value) for value in article_types[:3]))
+                st.caption(" · ".join(details))
+                source_note = SOURCE_NOTES.get(item.get("source"))
+                if item.get("authors"):
+                    st.caption("Авторы: " + str(item["authors"]))
+                if source_note:
+                    st.caption(source_note)
+                evidence_sources = [sid for sid in item.get("evidence_sources", []) if sid != item.get("source")]
+                if evidence_sources:
+                    indexed_elsewhere = ", ".join(SOURCE_NAMES.get(sid, sid) for sid in evidence_sources)
+                    st.caption(f"Дубликаты/совпадения метаданных также найдены в: {indexed_elsewhere}")
+                if item.get("study_status"):
+                    st.caption(f"Статус записи исследования: {item['study_status']} · реестровая запись не является публикацией результатов")
+                summary = str(item.get("summary") or "").strip()
+                if summary:
+                    st.write(summary)
+                    if item.get("summary_method") == "metadata_only":
+                        st.caption("Описание библиографических метаданных, не резюме полного текста.")
+                    else:
+                        st.caption("Краткая экстрактивная выдержка; проверьте контекст и выводы в оригинале.")
+                        target = "ru" if not translator.mostly_cyrillic(summary) else "en"
+                        target_label = "русский" if target == "ru" else "английский"
+                        translation_key = f"evidence_translation:{item.get('identifier', index)}"
+                        translated = st.session_state.get(translation_key)
+                        if translated:
+                            st.info(translated)
+                            st.caption("Google Translate (неофициальный endpoint): при переводе текст выдержки отправляется Google. Оригинал выше.")
+                            if st.button("Скрыть перевод", key=f"hide_{index}_{item.get('identifier', index)}"):
+                                st.session_state.pop(translation_key, None)
+                                st.rerun()
+                        elif st.button(f"Перевести на {target_label}", key=f"translate_{index}_{item.get('identifier', index)}"):
+                            with st.spinner("Переводим выдержку…"):
+                                try:
+                                    st.session_state[translation_key] = translator.translate_text(summary, target)
+                                except translator.TranslatorUnavailable:
+                                    st.warning("Google Translate недоступен; оригинальный текст выше не изменён.")
+                                else:
+                                    st.rerun()
+                elif item.get("abstract"):
+                    with st.expander("Показать доступную аннотацию"):
+                        st.text(item["abstract"])
+                if item.get("abstract") and item.get("abstract") != summary:
+                    with st.expander("Исходная аннотация / описание"):
+                        st.text(item["abstract"])
+                if item.get("status"):
+                    st.caption(item["status"])
+
+    with st.expander("Статус источников"):
+        if brief.source_statuses:
+            for source_id, status in brief.source_statuses.items():
+                st.write(f"**{SOURCE_NAMES.get(source_id, source_id)}:** {status}")
+        else:
+            st.write("Источники не сообщили статус.")
+
+radar = st.session_state.get("evidence_radar")
+if radar is not None:
+    st.divider()
+    st.subheader("Карта исследований")
+    trial_count = len(radar.trials)
+    linked_count = sum(bool(link.publications) for link in radar.trials)
+    publication_count = radar.publication_count
+    metric_columns = st.columns(3)
+    metric_columns[0].metric("Записей исследований", trial_count)
+    metric_columns[1].metric("С NCT-связанной статьёй", linked_count)
+    metric_columns[2].metric("Связанных PMID", publication_count)
+    st.caption("Это счётчик найденных связей, не количество независимых доказательств и не оценка качества исследований.")
+    for error in radar.errors:
+        source_id = error.get("source", "")
+        source_name = SOURCE_NAMES.get(source_id.split(":", 1)[0], source_id or "Источник")
+        st.warning(f"{source_name}: {error.get('message', 'ошибка источника')}")
+    if radar.warnings:
+        with st.expander(f"Предупреждения карты ({len(radar.warnings)})"):
+            for warning in radar.warnings:
+                st.write(warning.get("message", "Предупреждение источника"))
+    if not radar.trials:
+        if radar.errors:
+            st.info("Не удалось получить карту полностью; проверьте статусы источников.")
+        else:
+            st.info("Исследования по этому запросу и диапазону дат не найдены.")
+    for index, link in enumerate(radar.trials, start=1):
+        trial = link.trial
+        with st.container(border=True):
+            status = trial.get("study_status") or "Статус не указан"
+            st.text(f"{index}. {trial.get('title') or 'Исследование без названия'}")
+            st.caption(" · ".join(filter(None, [trial.get("trial_id"), status, trial.get("study_type"), trial.get("study_phases")])))
+            if trial.get("url"):
+                st.link_button("Открыть запись ClinicalTrials.gov", trial["url"])
+            trial_facts = []
+            if trial.get("published"):
+                trial_facts.append(f"Первое размещение: {trial['published']}")
+            if trial.get("primary_completion_date"):
+                trial_facts.append(f"Окончание основного этапа: {trial['primary_completion_date']}")
+            if trial.get("interventions"):
+                trial_facts.append(f"Вмешательства: {trial['interventions']}")
+            if trial.get("has_results"):
+                trial_facts.append("В реестре размещены результаты")
+            if trial_facts:
+                st.write(" · ".join(trial_facts))
+            if trial.get("summary"):
+                st.markdown("**Краткое описание записи**")
+                st.write(trial["summary"])
+                st.caption("Экстрактивная выдержка из реестрового описания, не интерпретация результатов.")
+            if link.publication_error:
+                st.warning(link.publication_error)
+            elif not link.publications:
+                st.info("Связанная запись не найдена в PubMed по NCT ID. Это не доказывает, что публикации не существует.")
+            else:
+                st.markdown(f"**Связанные записи PubMed · {len(link.publications)}**")
+                for paper in link.publications:
+                    with st.expander(paper.get("title") or "Публикация PubMed"):
+                        paper_facts = [value for value in (paper.get("published"), paper.get("venue"), paper.get("pmid")) if value]
+                        st.caption(" · ".join(paper_facts))
+                        if paper.get("authors"):
+                            st.write("Авторы: " + paper["authors"])
+                        if paper.get("doi"):
+                            st.write("DOI: " + paper["doi"])
+                        if paper.get("url"):
+                            st.link_button("Открыть в PubMed", paper["url"])
+                        abstract = str(paper.get("abstract") or "").strip()
+                        if abstract:
+                            st.text(abstract)
+                            target = "ru" if not translator.mostly_cyrillic(abstract) else "en"
+                            target_label = "русский" if target == "ru" else "английский"
+                            translation_key = f"radar_translation:{trial.get('trial_id')}:{paper.get('pmid', paper.get('identifier'))}"
+                            translated = st.session_state.get(translation_key)
+                            if translated:
+                                st.info(translated)
+                                note = "Google Translate (неофициальный endpoint); оригинал выше."
+                                if len(abstract) > translator.MAX_INPUT_CHARS:
+                                    note += " Переведены первые 2000 символов."
+                                st.caption(note)
+                            elif st.button(
+                                f"Перевести аннотацию на {target_label}",
+                                key=f"translate_radar_{trial.get('trial_id')}_{paper.get('pmid', index)}",
+                            ):
+                                with st.spinner("Переводим аннотацию…"):
+                                    try:
+                                        st.session_state[translation_key] = translator.translate_text(abstract, target)
+                                    except translator.TranslatorUnavailable:
+                                        st.warning("Google Translate недоступен; оригинальная аннотация выше не изменена.")
+                                    else:
+                                        st.rerun()
+    with st.expander("Статус проверки связей"):
+        for source_id, status in radar.source_statuses.items():
+            source_name = SOURCE_NAMES.get(source_id.split(":", 1)[0], source_id)
+            st.write(f"**{source_name}:** {status}")
+
+st.caption(
+    "Навигатор показывает источники и связи, а не клинический вердикт. Синтез выводов, автоматическая оценка уровня доказательности и проверка инструкций к препаратам пока не реализованы."
+)

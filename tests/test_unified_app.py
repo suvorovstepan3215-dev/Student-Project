@@ -5,12 +5,16 @@ from streamlit.testing.v1 import AppTest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_unified_entry_renders_tracker_and_declares_both_modules():
+def test_unified_entry_renders_evidence_navigator_and_declares_modules():
     app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
 
     assert not app.exception, [error.message for error in app.exception]
-    assert any("Трекер медицинских публикаций" in item.value for item in app.markdown)
+    assert any("Навигатор по доказательствам" in item.value for item in app.title)
+    assert "Evidence Radar" in [tab.label for tab in app.tabs]
+    assert len(app.multiselect[0].options) == 9
+    assert len(app.multiselect[0].value) == 7
     source = (ROOT / "app.py").read_text(encoding="utf-8")
+    assert "evidence_app.py" in source
     assert "Лекция_3" in source
     assert "practical2" in source
     assert (ROOT / "home.py").is_file()
@@ -23,3 +27,9 @@ def test_unified_entry_renders_tracker_and_declares_both_modules():
     tracker = calculators.switch_page("Лекция_3/streamlit_app.py").run(timeout=60)
     assert not tracker.exception, [error.message for error in tracker.exception]
     assert any("Трекер медицинских публикаций" in item.value for item in tracker.markdown)
+
+    evidence = tracker.switch_page("Лекция_3/evidence_app.py").run(timeout=60)
+    assert not evidence.exception, [error.message for error in evidence.exception]
+    assert any("Навигатор по доказательствам" in item.value for item in evidence.title)
+    assert "Evidence Radar" in [tab.label for tab in evidence.tabs]
+    assert any("Это НЕ автоматическая проверка" in item.value for item in evidence.warning)
