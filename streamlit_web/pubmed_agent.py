@@ -130,6 +130,7 @@ def _to_item(article: Element) -> dict:
         "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/" if pmid else "",
         "abstract": " ".join(abstract_parts),
         "authors": ", ".join(authors),
+        "authors_list": authors,
         "published": _published(article),
         "venue": journal,
         "article_types": [

@@ -28,6 +28,7 @@ def test_pubmed_fetch_uses_eutils_and_normalizes_citation(monkeypatch):
     assert result[0]["doi"] == "10.1000/example"
     assert result[0]["published"] == "2025-04-03"
     assert result[0]["abstract"] == "BACKGROUND: A study about diabetes."
+    assert result[0]["authors_list"] == ["Ada Doctor"]
     assert len(calls) == 2 and "esearch.fcgi" in calls[0][0] and "efetch.fcgi" in calls[1][0]
     assert "[Title/Abstract]" in calls[0][1]["term"]
 
@@ -79,7 +80,9 @@ def test_clinicaltrials_fetch_marks_registry_and_status(monkeypatch):
                             "descriptionModule": {"briefSummary": "Study record summary."},
                             "conditionsModule": {"conditions": ["Type 2 diabetes"]},
                             "designModule": {"studyType": "INTERVENTIONAL", "phases": ["PHASE3"]},
-                            "armsInterventionsModule": {"interventions": [{"name": "Metformin"}]},
+                            "armsInterventionsModule": {
+                                "interventions": [{"name": "Metformin", "type": "DRUG"}]
+                            },
                         }
                     }
                 ]
@@ -93,5 +96,7 @@ def test_clinicaltrials_fetch_marks_registry_and_status(monkeypatch):
     assert "Type 2 diabetes" in result[0]["abstract"]
     assert result[0]["study_phases"] == "PHASE3"
     assert result[0]["interventions"] == "Metformin"
+    assert result[0]["conditions_list"] == ["Type 2 diabetes"]
+    assert result[0]["interventions_list"] == [{"name": "Metformin", "type": "DRUG"}]
     assert result[0]["has_results"] is True
     assert "не статья" in result[0]["article_types"][0]

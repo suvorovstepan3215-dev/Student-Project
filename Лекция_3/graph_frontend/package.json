@@ -1,0 +1,16 @@
+{
+  "name": "medical-evidence-3d-graph",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bundled local 3D evidence graph frontend for the Streamlit app",
+  "scripts": {
+    "build": "esbuild src/component.js --bundle --minify --format=iife --target=es2020 --outfile=../evidence_graph_static/evidence_graph_bundle.js"
+  },
+  "dependencies": {
+    "3d-force-graph": "1.80.2",
+    "streamlit-component-lib": "2.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

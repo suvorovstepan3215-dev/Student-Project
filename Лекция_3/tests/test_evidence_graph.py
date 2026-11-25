@@ -1,0 +1,78 @@
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT))
+
+from evidence_graph import build_evidence_graph  # noqa: E402
+
+
+def test_graph_builds_source_grounded_entity_types_and_relations():
+    paper = {
+        "pmid": "123456",
+        "doi": "10.1000/example",
+        "title": "A clinical study",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/123456/",
+        "abstract": "Short abstract from the source.",
+        "authors_list": ["Ada Example", "Alex Researcher"],
+        "published": "2024-04-01",
+        "venue": "Example Journal",
+    }
+    trial_one = {
+        "trial_id": "NCT01234567",
+        "title": "Trial one",
+        "study_status": "COMPLETED",
+        "study_phases": "PHASE2",
+        "conditions_list": ["Asthma"],
+        "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
+        "url": "https://clinicaltrials.gov/study/NCT01234567",
+        "has_results": True,
+    }
+    trial_two = {
+        "trial_id": "NCT07654321",
+        "title": "Trial two",
+        "conditions_list": ["asthma"],
+        "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
+    }
+    radar = SimpleNamespace(
+        trials=[
+            SimpleNamespace(trial=trial_one, publications=[paper]),
+            SimpleNamespace(trial=trial_two, publications=[dict(paper)]),
+        ]
+    )
+
+    graph = build_evidence_graph(radar)
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    links = graph["links"]
+
+    assert graph["meta"]["trial_count"] == 2
+    assert graph["meta"]["paper_count"] == 1
+    assert sum(node["type"] == "condition" for node in nodes.values()) == 1
+    assert sum(node["type"] == "intervention" for node in nodes.values()) == 1
+    paper_node = next(node for node in nodes.values() if node["type"] == "paper")
+    assert paper_node["url"] == "https://pubmed.ncbi.nlm.nih.gov/123456/"
+    authors = [node for node in nodes.values() if node["type"] == "author"]
+    assert len(authors) == 2
+    assert all("не сопоставлялась" in node["identity_note"] for node in authors)
+    assert sum(edge["type"] == "trial_publication" for edge in links) == 2
+    assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
+    assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
+
+
+def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
+    trials = [
+        SimpleNamespace(
+            trial={"trial_id": identifier, "title": identifier},
+            publications=[{"pmid": str(index + 1), "title": f"Paper {index}"}],
+        )
+        for index, identifier in enumerate(["not-an-id", "NCT00000001", "NCT00000002"])
+    ]
+    graph = build_evidence_graph(SimpleNamespace(trials=trials), max_papers=1)
+    types = [node["type"] for node in graph["nodes"]]
+
+    assert graph["meta"]["trial_count"] == 2
+    assert graph["meta"]["paper_count"] == 1
+    assert types.count("trial") == 2
+    assert types.count("paper") == 1
+    assert all(not node["id"].endswith("not-an-id") for node in graph["nodes"])

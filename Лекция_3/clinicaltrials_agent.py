@@ -44,11 +44,12 @@ def _to_item(study: dict) -> dict:
     first_posted = _date((status.get("studyFirstPostDateStruct") or {}).get("date"))
     conditions_text = ", ".join(str(item).strip() for item in conditions.get("conditions") or [] if item)
     phases = ", ".join(str(item) for item in (design.get("phases") or []))
-    treatment_names = ", ".join(
-        str(item.get("name") or "").strip()
+    intervention_items = [
+        item
         for item in interventions.get("interventions") or []
         if isinstance(item, dict) and item.get("name")
-    )
+    ]
+    treatment_names = ", ".join(str(item.get("name") or "").strip() for item in intervention_items)
     summary = " ".join(str(description.get(key) or "").strip() for key in ("briefSummary", "detailedDescription") if description.get(key))
     if conditions_text:
         summary = f"Conditions: {conditions_text}. {summary}".strip()
@@ -65,6 +66,11 @@ def _to_item(study: dict) -> dict:
         "study_status": str(status.get("overallStatus") or ""),
         "study_type": str(design.get("studyType") or ""),
         "study_phases": phases,
+        "conditions_list": [str(item).strip() for item in conditions.get("conditions") or [] if item],
+        "interventions_list": [
+            {"name": str(item.get("name") or "").strip(), "type": str(item.get("type") or "").strip()}
+            for item in intervention_items
+        ],
         "interventions": treatment_names,
         "primary_completion_date": _date((status.get("primaryCompletionDateStruct") or {}).get("date")),
         "has_results": study.get("hasResults") is True,

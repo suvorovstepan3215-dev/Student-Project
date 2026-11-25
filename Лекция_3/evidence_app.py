@@ -5,6 +5,8 @@ from datetime import date
 import streamlit as st
 
 import translator
+from evidence_graph import build_evidence_graph
+from evidence_graph_component import evidence_graph
 from evidence_navigator import DEFAULT_SOURCES, parse_medicines, parse_terms, search_evidence
 from evidence_radar import search_trial_publications
 from scraper import SOURCE_NAMES
@@ -312,6 +314,21 @@ if radar is not None:
             st.info("Не удалось получить карту полностью; проверьте статусы источников.")
         else:
             st.info("Исследования по этому запросу и диапазону дат не найдены.")
+    else:
+        graph_data = build_evidence_graph(radar)
+        st.markdown("#### Интерактивный 3D-граф")
+        st.caption("Вращайте граф перетаскиванием, масштабируйте колесом мыши; нажмите на узел, чтобы плавно приблизить его и открыть сведения справа. На сенсорном экране используйте жесты.")
+        selection = evidence_graph(graph_data, height=780, key="evidence_graph_component")
+        if isinstance(selection, dict) and selection.get("kind") == "node" and selection.get("node_id"):
+            st.session_state["evidence_graph_selected_node"] = selection["node_id"]
+        st.caption(
+            f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
+            "Авторы из PubMed представлены отдельными записями и не объединяются по одному имени."
+        )
+        if graph_data["meta"]["truncated_papers"]:
+            st.caption(
+                "Чтобы граф оставался читаемым, он ограничен 40 публикациями; подробный список ниже содержит все записи, полученные в рамках запроса."
+            )
     for index, link in enumerate(radar.trials, start=1):
         trial = link.trial
         with st.container(border=True):

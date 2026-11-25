@@ -17,6 +17,9 @@ history.json.lock
 .streamlit/secrets.toml
 .DS_Store
 
+# Frontend build dependencies are reconstructed from package-lock.json.
+Лекция_3/graph_frontend/node_modules/
+
 # Standalone kit virtual environments and generated archives.
 streamlit_web/.venv/
 local_pc/.venv/
