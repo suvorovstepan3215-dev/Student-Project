@@ -204,6 +204,9 @@ def test_graph_is_embedded_with_data_and_script_without_component_registry(monke
     assert 'id="term-filters"' in html and 'id="type-filters"' in html
     assert 'id="export-graph"' in html and 'id="filter-reset"' in html
     assert 'id="include-unmatched"' in html and 'id="relation-legend"' in html
+    assert 'id="exit-focus"' in html and 'id="show-all-graph"' in html
+    assert "Math.max(7,Math.min(28" in html
+    assert "?320:" in html
     assert "aria-keyshortcuts" in html and 'w:[0,1]' in html
     assert "reported_outcome" in html
     assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")

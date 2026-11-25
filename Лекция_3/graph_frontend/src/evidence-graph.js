@@ -257,11 +257,11 @@ function renderRelationLegend() {
 }
 
 function nodeRadius(node) {
-  if (node.type === "paper") return 13 + Math.min(6, Math.log1p(Number(node.citation_count) || 0) * 1.25);
-  if (node.type === "trial") return 8.5;
-  if (node.type === "author") return 5.5;
-  if (node.type === "outcome") return 8;
-  return 7;
+  if (node.type === "paper") return 18 + Math.min(7, Math.log1p(Number(node.citation_count) || 0) * 1.35);
+  if (node.type === "trial") return 13;
+  if (node.type === "author") return 8;
+  if (node.type === "outcome") return 11;
+  return 10;
 }
 
 function typeLabelColor(type) {
@@ -397,7 +397,7 @@ function createGraph(initialData) {
       extent = Math.max(extent, Math.hypot(node.x || 0, node.y || 0, node.z || 0));
     }
     const { width, height } = size();
-    zoom = Math.max(0.04, Math.min(8, Math.min(width, height) * 0.36 / Math.max(80, extent)));
+    zoom = Math.max(0.04, Math.min(8, Math.min(width, height) * 0.39 / Math.max(80, extent)));
     cameraDistance = Math.max(700, extent * 3.2);
     panX = 0;
     panY = 0;
@@ -412,6 +412,16 @@ function createGraph(initialData) {
     const relevanceNote = hiddenUnmatched ? ` · скрыто без явного совпадения: ${hiddenUnmatched}` : "";
     const focusNote = focusNodeId ? " · показано окружение выбранной вершины" : "";
     counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей${relevanceNote}${focusNote}`;
+    const exitButton = document.getElementById("exit-focus");
+    const allGraphButton = document.getElementById("show-all-graph");
+    const cardFocusButton = document.getElementById("focus-neighborhood");
+    if (exitButton) exitButton.hidden = !focusNodeId;
+    if (allGraphButton) allGraphButton.disabled = !focusNodeId;
+    if (cardFocusButton && selectedNode) {
+      cardFocusButton.textContent = focusNodeId === selectedNode.id
+        ? "Вернуться к графу с фильтрами"
+        : "Показать окружение вершины";
+    }
   }
 
   function renderFilterControls(termColors) {
@@ -614,7 +624,7 @@ function createGraph(initialData) {
     }
     renderDetails(node, visibleLinks);
     renderNodeCard(node, () => setSelected(null), () => {
-      focusNodeId = node.id;
+      focusNodeId = focusNodeId === node.id ? null : node.id;
       refreshVisibleGraph({ fit: true });
     });
     window.dispatchEvent(new CustomEvent("evidence-graph-node-selected", { detail: { nodeId: node.id } }));
@@ -675,13 +685,13 @@ function createGraph(initialData) {
     const candidates = [];
     for (const entry of orderedNodes) {
       const { node, x, y, perspective } = entry;
-      const radius = Math.max(4.5, Math.min(22, nodeRadius(node) * zoom * perspective));
+      const radius = Math.max(7, Math.min(28, nodeRadius(node) * zoom * perspective));
       screenNodes.push({ node, x, y, hitRadius: Math.max(18, radius + 7) });
       drawNodeShape(context, node, x, y, radius);
       context.fillStyle = colorForNode(node);
       context.fill();
       context.strokeStyle = selectedNode?.id === node.id ? "#A4773D" : "#26383A";
-      context.lineWidth = selectedNode?.id === node.id ? 3.2 : 2;
+      context.lineWidth = selectedNode?.id === node.id ? 4.2 : 2.6;
       context.stroke();
       if (selectedNode?.id === node.id) positionNodeCard(x, y);
 
@@ -731,12 +741,12 @@ function createGraph(initialData) {
     renderRelationLegend();
     const rawNodes = Array.isArray(raw?.nodes) ? raw.nodes : [];
     const layoutTargets = {
-      trial: { x: -420, y: 0, z: 0, level: 0 },
+      trial: { x: -540, y: 0, z: 0, level: 0 },
       paper: { x: 0, y: 0, z: 0, level: 1 },
-      author: { x: 420, y: 0, z: 0, level: 2 },
-      intervention: { x: -130, y: -340, z: 0, level: 1 },
-      condition: { x: -130, y: 340, z: 0, level: 1 },
-      outcome: { x: 0, y: 0, z: 300, level: 2 },
+      author: { x: 540, y: 0, z: 0, level: 2 },
+      intervention: { x: -160, y: -430, z: 0, level: 1 },
+      condition: { x: -160, y: 430, z: 0, level: 1 },
+      outcome: { x: 0, y: 0, z: 380, level: 2 },
     };
     nodes = rawNodes.map((node) => {
       const target = layoutTargets[node.type] || layoutTargets.paper;
@@ -767,15 +777,15 @@ function createGraph(initialData) {
     renderDetails(null);
     renderNodeCard(null);
     linkForce = forceLink(links).id((node) => node.id).distance((link) => {
-      if (link.type === "trial_publication") return 250;
-      if (["authored_by", "author_name_unmatched"].includes(link.type)) return 220;
-      if (["registered_intervention", "registered_condition"].includes(link.type)) return 245;
-      return 190;
+      if (link.type === "trial_publication") return 320;
+      if (["authored_by", "author_name_unmatched"].includes(link.type)) return 285;
+      if (["registered_intervention", "registered_condition", "reported_outcome"].includes(link.type)) return 315;
+      return 245;
     }).strength(0.24);
     const chargeForce = forceManyBody()
-      .strength(() => visibleNodes.length > 5000 ? -180 : visibleNodes.length > 1000 ? -260 : visibleNodes.length > 250 ? -360 : -500)
-      .theta(0.85)
-      .distanceMax(1600);
+      .strength(() => visibleNodes.length > 5000 ? -300 : visibleNodes.length > 1000 ? -430 : visibleNodes.length > 250 ? -620 : -760)
+      .theta(0.82)
+      .distanceMax(2200);
     simulation = forceSimulation(nodes, 3)
       .force("link", linkForce)
       .force("charge", chargeForce)
@@ -783,7 +793,7 @@ function createGraph(initialData) {
       .force("type-level-x", forceX((node) => node.layoutX).strength(0.075))
       .force("branch-y", forceY((node) => node.layoutY).strength(0.065))
       .force("depth-z", forceZ((node) => node.layoutZ).strength(0.045))
-      .force("collision", forceCollide((node) => nodeRadius(node) + 22).iterations(2))
+      .force("collision", forceCollide((node) => nodeRadius(node) + 34).iterations(3))
       .alphaDecay(nodes.length > 5000 ? 0.055 : 0.035)
       .velocityDecay(0.32)
       .on("tick", scheduleDraw);
@@ -891,6 +901,10 @@ function createGraph(initialData) {
     refreshVisibleGraph({ fit: true });
   });
   bindControl("show-all-graph", () => {
+    focusNodeId = null;
+    refreshVisibleGraph({ fit: true });
+  });
+  bindControl("exit-focus", () => {
     focusNodeId = null;
     refreshVisibleGraph({ fit: true });
   });

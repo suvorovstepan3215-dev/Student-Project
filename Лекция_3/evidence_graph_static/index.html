@@ -18,7 +18,9 @@
     #visible-count { flex: 1; color: #6B756F; font-size: 10px; }
     .filter-actions { display: flex; gap: 6px; }
     .filter-actions button { min-height: 27px; padding: 4px 9px; border: 1px solid #C8D2CC; border-radius: 6px; background: #F8FAF8; color: #273D36; font-size: 10px; font-weight: 650; cursor: pointer; }
-    .filter-actions button:hover { background: #EEF3EF; border-color: #738E81; }
+    .filter-actions button:hover:not(:disabled) { background: #EEF3EF; border-color: #738E81; }
+    .filter-actions button:disabled { opacity: .48; cursor: not-allowed; }
+    .filter-actions button:disabled:hover { border-color: #C8D2CC; }
     .filter-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 9px 18px; }
     .filter-group { min-width: 0; margin: 0; padding: 0; border: 0; }
     .filter-group legend { margin-bottom: 4px; color: #5D6962; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
@@ -104,7 +106,7 @@
         <span id="visible-count" aria-live="polite">Загрузка данных…</span>
         <div class="filter-actions">
           <button id="filter-reset" type="button">Сбросить фильтры</button>
-          <button id="show-all-graph" type="button">Весь граф</button>
+          <button id="show-all-graph" type="button" disabled>Снять фокус</button>
           <button id="export-graph" type="button">Скачать граф .txt</button>
         </div>
       </div>
@@ -120,6 +122,7 @@
           <button id="zoom-in" title="Приблизить" aria-label="Приблизить">+</button>
           <button id="zoom-out" title="Отдалить" aria-label="Отдалить">−</button>
           <button id="reset-view" title="Вписать граф" aria-label="Вписать граф">⌖</button>
+          <button id="exit-focus" title="Выйти из окружения вершины и показать граф с активными фильтрами" aria-label="Выйти из окружения вершины" hidden>↶</button>
         </div>
         <div id="graph"></div>
         <section class="node-card" id="node-card" aria-live="polite" aria-label="Информация о вершине" hidden></section>
