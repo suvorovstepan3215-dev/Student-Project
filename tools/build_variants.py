@@ -23,7 +23,8 @@ SOURCE = ROOT / "Лекция_3"
 TEMPLATES = ROOT / "variant_templates"
 COMMON_MODULES = (
     "archive_agent.py", "arxiv_agent.py", "europepmc_agent.py", "habr_agent.py",
-    "minzdrav_agent.py", "openalex_agent.py", "network.py", "results.py",
+    "minzdrav_agent.py", "openalex_agent.py", "pubmed_agent.py", "clinicaltrials_agent.py",
+    "crossref_agent.py", "check_evidence_sources.py", "network.py", "results.py",
     "scraper.py", "security.py", "summarizer.py",
     "utils.py", "validation.py", "validator.py",
 )

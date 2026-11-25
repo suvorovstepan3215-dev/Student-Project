@@ -6,10 +6,13 @@ from typing import Optional
 
 import archive_agent
 import arxiv_agent
+import clinicaltrials_agent
+import crossref_agent
 import europepmc_agent
 import habr_agent
 import minzdrav_agent
 import openalex_agent
+import pubmed_agent
 from results import SearchResults, diagnostic
 from security import UnsafeURL, normalize_url
 from utils import get_history, load_config, resolve_date_range, update_history
@@ -26,6 +29,9 @@ SOURCES = {
         habr_agent,
         europepmc_agent,
         minzdrav_agent,
+        pubmed_agent,
+        clinicaltrials_agent,
+        crossref_agent,
     )
 }
 SOURCE_NAMES = {sid: module.SOURCE_NAME for sid, module in SOURCES.items()}
@@ -33,7 +39,7 @@ SOURCE_NAMES = {sid: module.SOURCE_NAME for sid, module in SOURCES.items()}
 
 def clean_sources(sources) -> list[str]:
     if not isinstance(sources, (list, tuple)) or not sources or len(sources) > len(SOURCES):
-        raise ValueError("Укажите от одного до шести источников.")
+        raise ValueError(f"Укажите от одного до {len(SOURCES)} источников.")
     if any(not isinstance(sid, str) or sid not in SOURCES for sid in sources):
         raise ValueError("Неизвестный источник. Доступны: " + ", ".join(SOURCES) + ".")
     return list(dict.fromkeys(sources))

@@ -1,0 +1,170 @@
+import base64
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT))
+
+import evidence_graph_component  # noqa: E402
+from evidence_graph import build_demo_evidence_graph, build_evidence_graph  # noqa: E402
+
+
+def test_graph_builds_source_grounded_entity_types_and_relations():
+    paper = {
+        "pmid": "123456",
+        "doi": "10.1000/example",
+        "title": "A clinical study",
+        "url": "https://pubmed.ncbi.nlm.nih.gov/123456/",
+        "abstract": "Short abstract from the source.",
+        "authors_list": ["Ada Example", "Alex Researcher"],
+        "published": "2024-04-01",
+        "venue": "Example Journal",
+    }
+    trial_one = {
+        "trial_id": "NCT01234567",
+        "title": "Trial one",
+        "study_status": "COMPLETED",
+        "study_phases": "PHASE2",
+        "conditions_list": ["Asthma"],
+        "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
+        "url": "https://clinicaltrials.gov/study/NCT01234567",
+        "has_results": True,
+    }
+    trial_two = {
+        "trial_id": "NCT07654321",
+        "title": "Trial two",
+        "conditions_list": ["asthma"],
+        "interventions_list": [{"name": "Medicine X", "type": "DRUG"}],
+    }
+    radar = SimpleNamespace(
+        query_terms=["asthma"],
+        trials=[
+            SimpleNamespace(trial=trial_one, publications=[paper]),
+            SimpleNamespace(trial=trial_two, publications=[dict(paper)]),
+        ],
+    )
+
+    graph = build_evidence_graph(radar)
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    links = graph["links"]
+
+    assert graph["meta"]["trial_count"] == 2
+    assert graph["meta"]["paper_count"] == 1
+    assert graph["meta"]["query_term_colors"] == {"asthma": "#1565C0"}
+    trial_node = nodes["trial:NCT01234567"]
+    trial_details = {item["label"]: item["value"] for item in trial_node["details"]}
+    assert trial_details["Статус"] == "Завершено"
+    assert trial_details["Фаза"] == "Фаза 2"
+    assert sum(node["type"] == "condition" for node in nodes.values()) == 1
+    intervention_node = next(node for node in nodes.values() if node["type"] == "intervention")
+    intervention_details = {item["label"]: item["value"] for item in intervention_node["details"]}
+    assert intervention_details["Тип"] == "Лекарственный препарат"
+    paper_node = next(node for node in nodes.values() if node["type"] == "paper")
+    assert paper_node["url"] == "https://pubmed.ncbi.nlm.nih.gov/123456/"
+    authors = [node for node in nodes.values() if node["type"] == "author"]
+    assert len(authors) == 2
+    assert all("не сопоставлялась" in node["identity_note"] for node in authors)
+    assert sum(edge["type"] == "trial_publication" for edge in links) == 2
+    assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
+    assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
+    assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
+    assert all(edge["color"] == "#1565C0" for edge in links)
+    assert nodes["trial:NCT01234567"]["query_terms"] == ["asthma"]
+    assert all(node.get("query_terms") == ["asthma"] for node in nodes.values())
+
+
+def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
+    trials = [
+        SimpleNamespace(
+            trial={"trial_id": identifier, "title": identifier},
+            publications=[{"pmid": str(index + 1), "title": f"Paper {index}"}],
+        )
+        for index, identifier in enumerate(["not-an-id", "NCT00000001", "NCT00000002"])
+    ]
+    graph = build_evidence_graph(SimpleNamespace(trials=trials), max_papers=1)
+    types = [node["type"] for node in graph["nodes"]]
+
+    assert graph["meta"]["trial_count"] == 2
+    assert graph["meta"]["paper_count"] == 1
+    assert types.count("trial") == 2
+    assert types.count("paper") == 1
+    assert all(not node["id"].endswith("not-an-id") for node in graph["nodes"])
+
+
+def test_graph_supports_one_thousand_trial_records():
+    trials = [
+        SimpleNamespace(
+            trial={"trial_id": f"NCT{index:08d}", "title": f"Trial {index}"},
+            publications=[],
+        )
+        for index in range(1, 1001)
+    ]
+    graph = build_evidence_graph(SimpleNamespace(trials=trials))
+    assert graph["meta"]["trial_count"] == 1000
+    assert sum(node["type"] == "trial" for node in graph["nodes"]) == 1000
+
+
+def test_graph_can_render_hundreds_of_nodes_and_enforces_explicit_node_limit():
+    trials = [
+        SimpleNamespace(
+            trial={
+                "trial_id": f"NCT{index:08d}",
+                "title": f"Trial {index}",
+                "conditions_list": [f"Condition {index}-{item}" for item in range(8)],
+            },
+            publications=[],
+        )
+        for index in range(1, 101)
+    ]
+    radar = SimpleNamespace(trials=trials)
+
+    large_graph = build_evidence_graph(radar, max_nodes=1000)
+    assert large_graph["meta"]["node_count"] == 900
+    assert large_graph["meta"]["max_nodes"] == 1000
+    assert not large_graph["meta"]["node_limit_reached"]
+
+    capped_graph = build_evidence_graph(radar, max_nodes=120)
+    assert capped_graph["meta"]["node_count"] == 120
+    assert capped_graph["meta"]["node_limit_reached"]
+    assert all(edge["source"] in {node["id"] for node in capped_graph["nodes"]} for edge in capped_graph["links"])
+    assert all(edge["target"] in {node["id"] for node in capped_graph["nodes"]} for edge in capped_graph["links"])
+
+
+def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():
+    graph = build_demo_evidence_graph()
+    assert len(graph["nodes"]) == 5
+    assert len(graph["links"]) == 4
+    assert {node["type"] for node in graph["nodes"]} == {
+        "trial",
+        "paper",
+        "author",
+        "intervention",
+        "condition",
+    }
+    assert all("Демонстрационные данные" in str(node) for node in graph["nodes"])
+    assert not any(node.get("url") for node in graph["nodes"])
+
+
+def test_graph_is_embedded_with_data_and_script_without_component_registry(monkeypatch):
+    calls = {}
+    monkeypatch.setattr(
+        evidence_graph_component.components,
+        "html",
+        lambda html, **kwargs: calls.update(html=html, **kwargs),
+    )
+    data = build_demo_evidence_graph()
+
+    evidence_graph_component.evidence_graph(data, height=760)
+
+    html = calls["html"]
+    embedded = html.split('<div id="evidence-graph-data" hidden>', 1)[1].split("</div>", 1)[0]
+    assert json.loads(base64.b64decode(embedded)) == data
+    assert '<script src="./evidence_graph_bundle.js"></script>' not in html
+    assert "evidence-graph-node-selected" in html
+    assert 'id="term-filters"' in html and 'id="type-filters"' in html
+    assert 'id="export-graph"' in html and 'id="filter-reset"' in html
+    assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")
+    assert "ForceGraph3D" not in html and "THREE" not in html
+    assert calls["height"] == 760

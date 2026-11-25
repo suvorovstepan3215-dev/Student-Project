@@ -1,0 +1,15 @@
+{
+  "name": "medical-evidence-3d-graph",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Локальный интерфейс интерактивного 3D-графа для приложения Streamlit",
+  "scripts": {
+    "build": "esbuild src/standalone.js --bundle --minify --format=iife --target=es2020 --outfile=../evidence_graph_static/evidence_graph_bundle.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "d3-force-3d": "3.0.6"
+  }
+}

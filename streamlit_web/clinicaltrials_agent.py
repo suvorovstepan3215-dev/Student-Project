@@ -1,0 +1,108 @@
+"""ClinicalTrials.gov API v2 adapter for registry records, not published outcomes."""
+
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from network import public_requests as requests
+from results import SearchResults, SourceUnavailable
+from utils import resolve_date_range
+from validation import bounded_int, clean_topics
+
+SOURCE_ID = "clinicaltrials"
+SOURCE_NAME = "ClinicalTrials.gov registry"
+API_URL = "https://clinicaltrials.gov/api/v2/studies"
+USER_AGENT = "medical-evidence-navigator/1.0"
+
+
+def _date(value) -> str:
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        try:
+            return date.fromisoformat(value).isoformat()
+        except ValueError:
+            return ""
+    if re.fullmatch(r"\d{4}-\d{2}", value):
+        return value
+    if re.fullmatch(r"\d{4}", value):
+        return value
+    return ""
+
+
+def _to_item(study: dict) -> dict:
+    protocol = study.get("protocolSection") or {}
+    identification = protocol.get("identificationModule") or {}
+    status = protocol.get("statusModule") or {}
+    description = protocol.get("descriptionModule") or {}
+    conditions = protocol.get("conditionsModule") or {}
+    design = protocol.get("designModule") or {}
+    interventions = protocol.get("armsInterventionsModule") or {}
+    nct_id = str(identification.get("nctId") or "").strip()
+    first_posted = _date((status.get("studyFirstPostDateStruct") or {}).get("date"))
+    conditions_text = ", ".join(str(item).strip() for item in conditions.get("conditions") or [] if item)
+    phases = ", ".join(str(item) for item in (design.get("phases") or []))
+    intervention_items = [
+        item
+        for item in interventions.get("interventions") or []
+        if isinstance(item, dict) and item.get("name")
+    ]
+    treatment_names = ", ".join(str(item.get("name") or "").strip() for item in intervention_items)
+    summary = " ".join(str(description.get(key) or "").strip() for key in ("briefSummary", "detailedDescription") if description.get(key))
+    if conditions_text:
+        summary = f"Conditions: {conditions_text}. {summary}".strip()
+    return {
+        "source": SOURCE_ID,
+        "identifier": f"clinicaltrials:{nct_id}" if nct_id else SOURCE_ID,
+        "trial_id": nct_id,
+        "title": str(identification.get("briefTitle") or identification.get("officialTitle") or "(без названия)"),
+        "url": f"https://clinicaltrials.gov/study/{nct_id}" if nct_id else "",
+        "abstract": summary,
+        "published": first_posted,
+        "venue": SOURCE_NAME,
+        "article_types": ["Реестр исследования; не статья и не оценка результатов"],
+        "study_status": str(status.get("overallStatus") or ""),
+        "study_type": str(design.get("studyType") or ""),
+        "study_phases": phases,
+        "conditions_list": [str(item).strip() for item in conditions.get("conditions") or [] if item],
+        "interventions_list": [
+            {"name": str(item.get("name") or "").strip(), "type": str(item.get("type") or "").strip()}
+            for item in intervention_items
+        ],
+        "interventions": treatment_names,
+        "primary_completion_date": _date((status.get("primaryCompletionDateStruct") or {}).get("date")),
+        "has_results": study.get("hasResults") is True,
+    }
+
+
+def fetch(topics: list[str], rows: int = 20, date_from: date | None = None, date_to: date | None = None):
+    topics = clean_topics(topics)
+    bounded_int(rows, "rows", 1, 1000)
+    start, end = resolve_date_range(date_from=date_from, date_to=date_to)
+    params = {
+        "query.term": " OR ".join(f'"{topic.replace(chr(34), " ")}"' for topic in topics),
+        "pageSize": rows,
+        "format": "json",
+        "sort": "StudyFirstPostDate:desc",
+    }
+    response = requests.get(API_URL, params=params, headers={"User-Agent": USER_AGENT}, timeout=25)
+    response.raise_for_status()
+    data = response.json()
+    studies = data.get("studies") if isinstance(data, dict) else None
+    if not isinstance(studies, list):
+        raise SourceUnavailable("Изменился формат ответа ClinicalTrials.gov.")
+    result = SearchResults()
+    for study in studies[:rows]:
+        try:
+            item = _to_item(study)
+            published = item["published"]
+            year = int(published[:4]) if published and published[:4].isdigit() else None
+            if not item["trial_id"] or not item["url"] or year is None or not (start.year <= year <= end.year):
+                result.warnings.append({"source": SOURCE_ID, "code": "out_of_range_or_incomplete", "message": "Запись ClinicalTrials.gov без подходящей даты или ID пропущена."})
+                continue
+            result.append(item)
+        except (AttributeError, TypeError, ValueError):
+            result.warnings.append({"source": SOURCE_ID, "code": "invalid_record", "message": "Некорректная запись ClinicalTrials.gov пропущена."})
+    return result
