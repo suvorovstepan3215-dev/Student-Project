@@ -67,6 +67,8 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
     assert sum(edge["type"] == "trial_publication" for edge in links) == 2
     assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
     assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
+    assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
+    assert next(edge for edge in links if edge["type"] == "author_name_unmatched")["color"] == "#C18A4A"
 
 
 def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
@@ -85,6 +87,32 @@ def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
     assert types.count("trial") == 2
     assert types.count("paper") == 1
     assert all(not node["id"].endswith("not-an-id") for node in graph["nodes"])
+
+
+def test_graph_can_render_hundreds_of_nodes_and_enforces_explicit_node_limit():
+    trials = [
+        SimpleNamespace(
+            trial={
+                "trial_id": f"NCT{index:08d}",
+                "title": f"Trial {index}",
+                "conditions_list": [f"Condition {index}-{item}" for item in range(8)],
+            },
+            publications=[],
+        )
+        for index in range(1, 101)
+    ]
+    radar = SimpleNamespace(trials=trials)
+
+    large_graph = build_evidence_graph(radar, max_nodes=1000)
+    assert large_graph["meta"]["node_count"] == 900
+    assert large_graph["meta"]["max_nodes"] == 1000
+    assert not large_graph["meta"]["node_limit_reached"]
+
+    capped_graph = build_evidence_graph(radar, max_nodes=120)
+    assert capped_graph["meta"]["node_count"] == 120
+    assert capped_graph["meta"]["node_limit_reached"]
+    assert all(edge["source"] in {node["id"] for node in capped_graph["nodes"]} for edge in capped_graph["links"])
+    assert all(edge["target"] in {node["id"] for node in capped_graph["nodes"]} for edge in capped_graph["links"])
 
 
 def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():

@@ -16,17 +16,18 @@ NODE_COLORS = {
     "intervention": "#9C6C9A",
     "condition": "#72935C",
 }
-LINK_COLORS = {
-    "trial_publication": "#7DA39B",
-    "authored_by": "#8D9AA1",
-    "author_name_unmatched": "#A8B1B5",
-    "registered_intervention": "#A18CA5",
-    "registered_condition": "#A1B38D",
-    "cites": "#B78950",
-}
-MAX_TRIALS = 8
-MAX_PAPERS = 40
+MAX_TRIALS = 100
+MAX_PAPERS = 250
 MAX_AUTHORS_PER_PAPER = 10
+MAX_GRAPH_NODES = 1000
+LINK_STRENGTH = {
+    "trial_publication": (1.0, "Точная связь по номеру NCT", "#2F6D63"),
+    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#2F6D63"),
+    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#C18A4A"),
+    "registered_intervention": (0.82, "Поле реестровой записи", "#7F9F90"),
+    "registered_condition": (0.82, "Поле реестровой записи", "#7F9F90"),
+    "cites": (0.9, "Цитирование указано в OpenAlex", "#2F6D63"),
+}
 
 
 def _stable_id(prefix: str, value: str) -> str:
@@ -50,27 +51,45 @@ def _paper_identity(paper: dict) -> str:
     ).casefold()
 
 
-def _add_node(nodes: dict[str, dict], node: dict) -> None:
+def _add_node(nodes: dict[str, dict], node: dict, *, max_nodes: int = MAX_GRAPH_NODES) -> bool:
     existing = nodes.get(node["id"])
     if existing is None:
+        if len(nodes) >= max_nodes:
+            return False
         nodes[node["id"]] = node
     else:
         for key, value in node.items():
             if existing.get(key) in (None, "", [], 0) and value not in (None, "", [], 0):
                 existing[key] = value
+    return True
 
 
 def _add_link(links: dict[tuple[str, str, str], dict], source: str, target: str, kind: str) -> None:
     if source == target:
         return
+    strength, strength_label, strength_color = LINK_STRENGTH[kind]
     key = (source, target, kind)
     links.setdefault(
         key,
-        {"source": source, "target": target, "type": kind, "color": LINK_COLORS[kind]},
+        {
+            "source": source,
+            "target": target,
+            "type": kind,
+            "color": strength_color,
+            "strength": strength,
+            "strength_label": strength_label,
+        },
     )
 
 
-def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dict) -> None:
+def _author_nodes(
+    paper: dict,
+    paper_id: str,
+    nodes: dict[str, dict],
+    links: dict,
+    *,
+    max_nodes: int,
+) -> None:
     structured = paper.get("authors_identified") or []
     if structured:
         for index, author in enumerate(structured[:MAX_AUTHORS_PER_PAPER], start=1):
@@ -101,7 +120,8 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
                     }
                 ),
             }
-            _add_node(nodes, node)
+            if not _add_node(nodes, node, max_nodes=max_nodes):
+                continue
             _add_link(links, paper_id, author_id, "authored_by" if verified else "author_name_unmatched")
         return
 
@@ -112,7 +132,7 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
         if not name:
             continue
         author_id = _stable_id("author-unverified", f"{paper_id}:{index}:{name.casefold()}")
-        _add_node(
+        if not _add_node(
             nodes,
             {
                 "id": author_id,
@@ -123,7 +143,9 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
                 "identity_note": "Имя взято из PubMed. Идентичность автора не сопоставлялась; одинаковые имена не объединены.",
                 "details": _details(Идентификация="не сопоставлена"),
             },
-        )
+            max_nodes=max_nodes,
+        ):
+            continue
         _add_link(links, paper_id, author_id, "author_name_unmatched")
 
 
@@ -175,21 +197,36 @@ def build_demo_evidence_graph() -> dict:
         },
     ]
     links = [
-        {"source": "demo-trial", "target": "demo-paper", "type": "trial_publication", "color": LINK_COLORS["trial_publication"]},
-        {"source": "demo-paper", "target": "demo-author", "type": "author_name_unmatched", "color": LINK_COLORS["author_name_unmatched"]},
-        {"source": "demo-trial", "target": "demo-intervention", "type": "registered_intervention", "color": LINK_COLORS["registered_intervention"]},
-        {"source": "demo-trial", "target": "demo-condition", "type": "registered_condition", "color": LINK_COLORS["registered_condition"]},
+        {"source": "demo-trial", "target": "demo-paper", "type": "trial_publication", "color": LINK_STRENGTH["trial_publication"][2], "strength": LINK_STRENGTH["trial_publication"][0], "strength_label": LINK_STRENGTH["trial_publication"][1]},
+        {"source": "demo-paper", "target": "demo-author", "type": "author_name_unmatched", "color": LINK_STRENGTH["author_name_unmatched"][2], "strength": LINK_STRENGTH["author_name_unmatched"][0], "strength_label": LINK_STRENGTH["author_name_unmatched"][1]},
+        {"source": "demo-trial", "target": "demo-intervention", "type": "registered_intervention", "color": LINK_STRENGTH["registered_intervention"][2], "strength": LINK_STRENGTH["registered_intervention"][0], "strength_label": LINK_STRENGTH["registered_intervention"][1]},
+        {"source": "demo-trial", "target": "demo-condition", "type": "registered_condition", "color": LINK_STRENGTH["registered_condition"][2], "strength": LINK_STRENGTH["registered_condition"][0], "strength_label": LINK_STRENGTH["registered_condition"][1]},
     ]
     return {
         "nodes": nodes,
         "links": links,
-        "meta": {"trial_count": 1, "paper_count": 1, "node_count": len(nodes), "link_count": len(links), "max_papers": MAX_PAPERS, "truncated_papers": 0},
+        "meta": {
+            "trial_count": 1,
+            "paper_count": 1,
+            "node_count": len(nodes),
+            "link_count": len(links),
+            "max_papers": MAX_PAPERS,
+            "max_nodes": MAX_GRAPH_NODES,
+            "node_limit_reached": False,
+            "truncated_papers": 0,
+        },
     }
 
 
-def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
-    """Вернуть узлы и связи в формате JSON, сохранив происхождение каждой связи."""
+def build_evidence_graph(
+    radar,
+    *,
+    max_papers: int = MAX_PAPERS,
+    max_nodes: int = MAX_GRAPH_NODES,
+) -> dict:
+    """Собрать ограниченный по размеру граф, сохранив происхождение связей."""
     max_papers = max(1, min(int(max_papers), MAX_PAPERS))
+    max_nodes = max(1, min(int(max_nodes), MAX_GRAPH_NODES))
     nodes: dict[str, dict] = {}
     links: dict[tuple[str, str, str], dict] = {}
     trial_papers: list[tuple[str, dict]] = []
@@ -201,9 +238,8 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
         if not re.fullmatch(r"NCT\d{8}", nct, flags=re.IGNORECASE):
             continue
         trial_id = f"trial:{nct.upper()}"
-        trial_count += 1
         summary = _text(trial.get("summary"), 1800)
-        _add_node(
+        if not _add_node(
             nodes,
             {
                 "id": trial_id,
@@ -225,14 +261,17 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
                     },
                 ),
             },
-        )
+            max_nodes=max_nodes,
+        ):
+            break
+        trial_count += 1
 
         for condition in (trial.get("conditions_list") or [])[:8]:
             label = _text(condition, 140)
             if not label:
                 continue
             condition_id = _stable_id("condition", label.casefold())
-            _add_node(
+            if not _add_node(
                 nodes,
                 {
                     "id": condition_id,
@@ -242,7 +281,9 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
                     "value": 1.6,
                     "details": _details(Происхождение="условие из записи ClinicalTrials.gov"),
                 },
-            )
+                max_nodes=max_nodes,
+            ):
+                continue
             _add_link(links, trial_id, condition_id, "registered_condition")
 
         for intervention in (trial.get("interventions_list") or [])[:10]:
@@ -254,7 +295,7 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
             if not label:
                 continue
             intervention_id = _stable_id("intervention", label.casefold())
-            _add_node(
+            if not _add_node(
                 nodes,
                 {
                     "id": intervention_id,
@@ -267,7 +308,9 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
                         Происхождение="название вмешательства из записи ClinicalTrials.gov",
                     ),
                 },
-            )
+                max_nodes=max_nodes,
+            ):
+                continue
             _add_link(links, trial_id, intervention_id, "registered_intervention")
 
         for paper in link.publications:
@@ -278,13 +321,13 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
     paper_node_by_identity: dict[str, str] = {}
     included_papers = 0
     for trial_id, paper in trial_papers:
-        if included_papers >= max_papers:
-            break
         identity_key = _paper_identity(paper)
         if not identity_key:
             continue
         paper_id = paper_node_by_identity.get(identity_key)
         if paper_id is None:
+            if included_papers >= max_papers or len(nodes) >= max_nodes:
+                break
             paper_id = _stable_id("paper", identity_key)
             paper_node_by_identity[identity_key] = paper_id
             included_papers += 1
@@ -296,7 +339,7 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
             openalex_id = _text(paper.get("openalex_work_id"), 200)
             if openalex_id:
                 paper_node_by_openalex_id[openalex_id.rsplit("/", 1)[-1]] = paper_id
-            _add_node(
+            if not _add_node(
                 nodes,
                 {
                     "id": paper_id,
@@ -318,9 +361,11 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
                     "openalex_work_id": openalex_id,
                     "referenced_works": list(paper.get("referenced_works") or []),
                 },
-            )
+                max_nodes=max_nodes,
+            ):
+                break
         _add_link(links, trial_id, paper_id, "trial_publication")
-        _author_nodes(paper, paper_id, nodes, links)
+        _author_nodes(paper, paper_id, nodes, links, max_nodes=max_nodes)
 
     # Добавляем цитирование только если обе работы есть на карте и OpenAlex
     # явно сообщает эту связь; совместное упоминание не считается цитированием.
@@ -342,6 +387,8 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
             "node_count": len(nodes),
             "link_count": len(links),
             "max_papers": max_papers,
-            "truncated_papers": max(0, len(distinct_papers) - max_papers),
+            "max_nodes": max_nodes,
+            "node_limit_reached": len(nodes) >= max_nodes,
+            "truncated_papers": max(0, len(distinct_papers) - included_papers),
         },
     }

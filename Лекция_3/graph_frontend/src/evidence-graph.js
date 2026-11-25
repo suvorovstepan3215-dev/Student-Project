@@ -30,6 +30,7 @@ const RELATION_LABELS = {
   cites: "Цитирование по OpenAlex",
 };
 const SAFE_COLORS = new Set(Object.values(COLORS));
+const SAFE_LINK_COLORS = new Set(["#2F6D63", "#C18A4A", "#7F9F90", "#8D9AA1", "#A8B1B5", "#B78950"]);
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -107,6 +108,77 @@ function renderDetails(node) {
   }
 }
 
+function positionNodeCard(x, y) {
+  const card = document.getElementById("node-card");
+  const wrapper = document.getElementById("graph-wrap");
+  if (!card || card.hidden) return;
+  const margin = 12;
+  const width = card.offsetWidth || 264;
+  const height = card.offsetHeight || 180;
+  const left = Math.max(margin, Math.min(wrapper.clientWidth - width - margin, x + 16));
+  let top = y - 22;
+  if (top + height > wrapper.clientHeight - margin) top = y - height - 16;
+  top = Math.max(margin, Math.min(wrapper.clientHeight - height - margin, top));
+  card.style.left = `${left}px`;
+  card.style.top = `${top}px`;
+}
+
+function renderNodeCard(node) {
+  const card = document.getElementById("node-card");
+  card.replaceChildren();
+  if (!node) {
+    card.hidden = true;
+    return;
+  }
+  card.hidden = false;
+  const head = document.createElement("div");
+  head.className = "node-card-head";
+  const badge = document.createElement("div");
+  badge.className = "node-badge";
+  badge.style.setProperty("--node-color", SAFE_COLORS.has(node.color) ? node.color : COLORS.paper);
+  badge.textContent = TYPE_LABELS[node.type] || "Элемент графа";
+  const close = document.createElement("button");
+  close.className = "node-card-close";
+  close.type = "button";
+  close.setAttribute("aria-label", "Закрыть карточку");
+  close.textContent = "×";
+  close.addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("evidence-graph-card-dismiss"));
+    window.dispatchEvent(new CustomEvent("evidence-graph-background-selected"));
+  });
+  head.append(badge, close);
+  card.appendChild(head);
+  const title = document.createElement("h3");
+  title.textContent = node.label || "Без названия";
+  card.appendChild(title);
+  if (node.summary) {
+    const summary = document.createElement("p");
+    const text = String(node.summary);
+    summary.textContent = text.length > 180 ? `${text.slice(0, 177)}…` : text;
+    card.appendChild(summary);
+  }
+  const facts = document.createElement("div");
+  facts.className = "card-facts";
+  for (const entry of (node.details || []).filter((item) => item?.value).slice(0, 3)) {
+    const fact = document.createElement("div");
+    fact.className = "card-fact";
+    const key = document.createElement("strong");
+    key.textContent = `${entry.label || "Сведения"}: `;
+    fact.append(key, document.createTextNode(String(entry.value)));
+    facts.appendChild(fact);
+  }
+  if (facts.childElementCount) card.appendChild(facts);
+  if (node.url && /^https:\/\//i.test(node.url)) {
+    const link = document.createElement("a");
+    link.className = "card-link";
+    link.href = node.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = "Первоисточник ↗";
+    card.appendChild(link);
+  }
+}
+
 function readResize() {
   const root = document.getElementById("graph-wrap");
   return Math.max(320, root.clientWidth || 640);
@@ -166,9 +238,9 @@ function drawFallbackGraph(initialData) {
       context.beginPath();
       context.moveTo(source.x * scale + panX, source.y * scale + panY);
       context.lineTo(target.x * scale + panX, target.y * scale + panY);
-      context.strokeStyle = SAFE_COLORS.has(link.color) ? link.color : COLORS.authorship;
-      context.globalAlpha = 0.75;
-      context.lineWidth = 1.5;
+      context.strokeStyle = SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship;
+      context.globalAlpha = 0.78;
+      context.lineWidth = 0.7 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.2;
       context.stroke();
       context.globalAlpha = 1;
     }
@@ -215,12 +287,14 @@ function drawFallbackGraph(initialData) {
       context.font = "11px Arial, sans-serif";
       const label = String(node.label || "Элемент");
       context.fillText(label.length > 24 ? `${label.slice(0, 22)}…` : label, x + radius + 4, y + 4);
+      if (selected?.id === node.id) positionNodeCard(x, y);
     }
   }
 
   function updateData() {
     data = getData();
     selected = null;
+    renderNodeCard(null);
     panX = 0;
     panY = 0;
     scale = 1;
@@ -266,6 +340,7 @@ function drawFallbackGraph(initialData) {
       if (hit) {
         selected = hit.node;
         renderDetails(hit.node);
+        renderNodeCard(hit.node);
         const width = wrapper.clientWidth || 640;
         const height = wrapper.clientHeight || 570;
         panX = width / 2 - hit.x * scale;
@@ -275,6 +350,7 @@ function drawFallbackGraph(initialData) {
       } else {
         selected = null;
         renderDetails(null);
+        renderNodeCard(null);
         window.dispatchEvent(new CustomEvent("evidence-graph-background-selected"));
       }
     }
@@ -290,6 +366,12 @@ function drawFallbackGraph(initialData) {
     draw();
   });
   window.addEventListener("evidence-graph-data-updated", updateData);
+  window.addEventListener("evidence-graph-card-dismiss", () => {
+    selected = null;
+    renderDetails(null);
+    renderNodeCard(null);
+    draw();
+  });
   new ResizeObserver(draw).observe(wrapper);
   draw();
 }
@@ -325,10 +407,10 @@ const graph = ForceGraph3D()(container)
     node.__evidenceMesh = mesh;
     return mesh;
   })
-  .linkColor((link) => SAFE_COLORS.has(link.color) ? link.color : COLORS.authorship)
-  .linkWidth((link) => link.type === "cites" ? 0.8 : 0.55)
-  .linkOpacity(0.72)
-  .linkLabel((link) => escapeHtml(RELATION_LABELS[link.type] || "Связь"))
+  .linkColor((link) => SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship)
+  .linkWidth((link) => 0.45 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.15)
+  .linkOpacity(0.78)
+  .linkLabel((link) => `${escapeHtml(RELATION_LABELS[link.type] || "Связь")} · сила: ${Math.round((Number(link.strength) || 0.5) * 100)}%<br>${escapeHtml(link.strength_label || "")}`)
   .linkDirectionalArrowLength((link) => ["trial_publication", "cites"].includes(link.type) ? 2.6 : 0)
   .linkDirectionalArrowRelPos(1)
   .linkDirectionalArrowColor((link) => SAFE_COLORS.has(link.color) ? link.color : COLORS.authorship)
@@ -336,6 +418,17 @@ const graph = ForceGraph3D()(container)
   .cooldownTicks(110);
 
 let selectedNode = null;
+const graphWrap = document.getElementById("graph-wrap");
+function updateNodeCardPosition() {
+  if (!selectedNode || document.getElementById("node-card").hidden) return;
+  const point = new THREE.Vector3(Number(selectedNode.x) || 0, Number(selectedNode.y) || 0, Number(selectedNode.z) || 0);
+  point.project(graph.camera());
+  const x = (point.x + 1) * graphWrap.clientWidth / 2;
+  const y = (1 - point.y) * graphWrap.clientHeight / 2;
+  positionNodeCard(x, y);
+}
+window.setInterval(updateNodeCardPosition, 60);
+
 function focusNode(node) {
   const point = new THREE.Vector3(Number(node.x) || 0, Number(node.y) || 0, Number(node.z) || 0);
   const camera = graph.camera();
@@ -361,7 +454,9 @@ graph.onNodeClick((node) => {
     node.__evidenceMesh.material.emissive.set("#A8BDAF");
   }
   renderDetails(node);
+  renderNodeCard(node);
   focusNode(node);
+  updateNodeCardPosition();
   window.dispatchEvent(new CustomEvent("evidence-graph-node-selected", { detail: { nodeId: node.id } }));
 });
 
@@ -381,13 +476,24 @@ graph.onLinkClick((link) => {
   if (source?.x !== undefined) focusNode(source);
 });
 
-graph.onBackgroundClick(() => {
+window.addEventListener("evidence-graph-card-dismiss", () => {
+  if (selectedNode?.__evidenceMesh?.material?.emissive) selectedNode.__evidenceMesh.material.emissive.set("#000000");
+  selectedNode = null;
   renderDetails(null);
+  renderNodeCard(null);
+});
+
+graph.onBackgroundClick(() => {
+  if (selectedNode?.__evidenceMesh?.material?.emissive) selectedNode.__evidenceMesh.material.emissive.set("#000000");
+  selectedNode = null;
+  renderDetails(null);
+  renderNodeCard(null);
   window.dispatchEvent(new CustomEvent("evidence-graph-background-selected"));
 });
 
 window.addEventListener("evidence-graph-data-updated", () => {
   selectedNode = null;
+  renderNodeCard(null);
   renderDetails(null);
   graph.graphData(getData());
   window.setTimeout(() => graph.zoomToFit(650, 70), 250);
@@ -397,7 +503,6 @@ document.getElementById("zoom-in").addEventListener("click", () => graph.zoom(gr
 document.getElementById("zoom-out").addEventListener("click", () => graph.zoom(graph.zoom() / 1.2, 450));
 document.getElementById("reset-view").addEventListener("click", () => graph.zoomToFit(650, 60));
 
-const graphWrap = document.getElementById("graph-wrap");
 const resizeObserver = new ResizeObserver(() => {
   graph.width(readResize()).height(Math.max(360, graphWrap.clientHeight || 570));
 });
