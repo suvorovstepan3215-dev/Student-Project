@@ -21,12 +21,12 @@ MAX_PAPERS = 250
 MAX_AUTHORS_PER_PAPER = 10
 MAX_GRAPH_NODES = 20000
 LINK_STRENGTH = {
-    "trial_publication": (1.0, "Точная связь по номеру NCT", "#2F6D63"),
-    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#2F6D63"),
-    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#C18A4A"),
-    "registered_intervention": (0.82, "Поле реестровой записи", "#7F9F90"),
-    "registered_condition": (0.82, "Поле реестровой записи", "#7F9F90"),
-    "cites": (0.9, "Цитирование указано в OpenAlex", "#2F6D63"),
+    "trial_publication": (1.0, "Точная связь по номеру NCT", "#266A57"),
+    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#266A57"),
+    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#B85D52"),
+    "registered_intervention": (0.82, "Поле реестровой записи", "#C28A2F"),
+    "registered_condition": (0.82, "Поле реестровой записи", "#C28A2F"),
+    "cites": (0.9, "Цитирование указано в OpenAlex", "#266A57"),
 }
 
 

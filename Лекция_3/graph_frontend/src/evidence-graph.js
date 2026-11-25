@@ -30,7 +30,7 @@ const RELATION_LABELS = {
   cites: "Цитирование по OpenAlex",
 };
 const SAFE_COLORS = new Set(Object.values(COLORS));
-const SAFE_LINK_COLORS = new Set(["#2F6D63", "#C18A4A", "#7F9F90", "#8D9AA1", "#A8B1B5", "#B78950"]);
+const SAFE_LINK_COLORS = new Set(["#266A57", "#C28A2F", "#B85D52", "#8D9AA1", "#A8B1B5", "#B78950"]);
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -184,6 +184,18 @@ function readResize() {
   return Math.max(320, root.clientWidth || 640);
 }
 
+function bindControl(id, action) {
+  const button = document.getElementById(id);
+  if (!button) return;
+  button.type = "button";
+  button.addEventListener("pointerdown", (event) => event.stopPropagation(), true);
+  button.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action();
+  }, true);
+}
+
 function drawFallbackGraph(initialData) {
   const container = document.getElementById("graph");
   const canvas = document.createElement("canvas");
@@ -240,7 +252,8 @@ function drawFallbackGraph(initialData) {
       context.lineTo(target.x * scale + panX, target.y * scale + panY);
       context.strokeStyle = SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship;
       context.globalAlpha = 0.78;
-      context.lineWidth = 0.7 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.2;
+      const strength = Number(link.strength) || 0.5;
+      context.lineWidth = strength >= 0.9 ? 3.6 : strength >= 0.75 ? 2.5 : 1.2;
       context.stroke();
       context.globalAlpha = 1;
     }
@@ -361,9 +374,9 @@ function drawFallbackGraph(initialData) {
     pointerStart = null;
   });
 
-  document.getElementById("zoom-in").addEventListener("click", () => zoom(1.2));
-  document.getElementById("zoom-out").addEventListener("click", () => zoom(1 / 1.2));
-  document.getElementById("reset-view").addEventListener("click", () => {
+  bindControl("zoom-in", () => zoom(1.2));
+  bindControl("zoom-out", () => zoom(1 / 1.2));
+  bindControl("reset-view", () => {
     scale = 1;
     panX = 0;
     panY = 0;
@@ -385,7 +398,7 @@ const webglAvailable = Boolean(probe.getContext("webgl2") || probe.getContext("w
 if (!webglAvailable) {
   drawFallbackGraph(getData());
 } else {
-const data = getData();
+let data = getData();
 const container = document.getElementById("graph");
 const graph = ForceGraph3D()(container)
   .graphData(data)
@@ -412,14 +425,17 @@ const graph = ForceGraph3D()(container)
       geometry,
       new THREE.MeshBasicMaterial({ color: "#293A3D", side: THREE.BackSide })
     );
-    outline.scale.setScalar(1.17);
+    outline.scale.setScalar(1.28);
     mesh.add(outline);
     node.__evidenceMesh = mesh;
     node.__evidenceOutline = outline;
     return mesh;
   })
   .linkColor((link) => SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship)
-  .linkWidth((link) => 0.45 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.15)
+  .linkWidth((link) => {
+    const strength = Number(link.strength) || 0.5;
+    return strength >= 0.9 ? 3.8 : strength >= 0.75 ? 2.5 : 1.2;
+  })
   .linkOpacity(0.78)
   .linkLabel((link) => `${escapeHtml(RELATION_LABELS[link.type] || "Связь")} · сила: ${Math.round((Number(link.strength) || 0.5) * 100)}%<br>${escapeHtml(link.strength_label || "")}`)
   .linkDirectionalArrowLength((link) => ["trial_publication", "cites"].includes(link.type) ? 2.6 : 0)
@@ -436,7 +452,7 @@ function setNodeAppearance(node, selected) {
   }
   if (node?.__evidenceOutline) {
     node.__evidenceOutline.material.color.set(selected ? "#A4773D" : "#293A3D");
-    node.__evidenceOutline.scale.setScalar(selected ? 1.26 : 1.17);
+    node.__evidenceOutline.scale.setScalar(selected ? 1.42 : 1.28);
   }
 }
 function updateNodeCardPosition() {
@@ -465,7 +481,7 @@ function focusNode(node) {
   );
 }
 
-graph.onNodeClick((node) => {
+function selectGraphNode(node) {
   setNodeAppearance(selectedNode, false);
   selectedNode = node;
   setNodeAppearance(node, true);
@@ -474,7 +490,40 @@ graph.onNodeClick((node) => {
   focusNode(node);
   updateNodeCardPosition();
   window.dispatchEvent(new CustomEvent("evidence-graph-node-selected", { detail: { nodeId: node.id } }));
-});
+}
+
+// Pick against projected node positions ourselves instead of relying on
+// renderer-specific raycasting of custom meshes (which varies between browsers).
+const graphCanvas = container.querySelector("canvas");
+let nodePointerStart = null;
+graphCanvas.addEventListener("pointerdown", (event) => {
+  nodePointerStart = { x: event.clientX, y: event.clientY };
+}, true);
+graphCanvas.addEventListener("pointerup", (event) => {
+  if (!nodePointerStart) return;
+  const moved = Math.hypot(event.clientX - nodePointerStart.x, event.clientY - nodePointerStart.y);
+  nodePointerStart = null;
+  if (moved > 6) return;
+
+  const bounds = graphCanvas.getBoundingClientRect();
+  const camera = graph.camera();
+  let nearest = null;
+  let nearestDistance = 22;
+  for (const node of data.nodes) {
+    if (![node.x, node.y, node.z].every(Number.isFinite)) continue;
+    const projected = new THREE.Vector3(node.x, node.y, node.z).project(camera);
+    if (projected.z < -1 || projected.z > 1) continue;
+    const x = (projected.x + 1) * bounds.width / 2;
+    const y = (1 - projected.y) * bounds.height / 2;
+    const distance = Math.hypot(event.clientX - bounds.left - x, event.clientY - bounds.top - y);
+    if (distance < nearestDistance) {
+      nearest = node;
+      nearestDistance = distance;
+    }
+  }
+  if (nearest) selectGraphNode(nearest);
+}, true);
+graphCanvas.addEventListener("pointercancel", () => { nodePointerStart = null; }, true);
 
 graph.onLinkClick((link) => {
   const panel = document.getElementById("details");
@@ -512,13 +561,14 @@ window.addEventListener("evidence-graph-data-updated", () => {
   selectedNode = null;
   renderNodeCard(null);
   renderDetails(null);
-  graph.graphData(getData());
+  data = getData();
+  graph.graphData(data);
   window.setTimeout(() => graph.zoomToFit(650, 70), 250);
 });
 
-document.getElementById("zoom-in").addEventListener("click", () => graph.zoom(graph.zoom() * 1.2, 450));
-document.getElementById("zoom-out").addEventListener("click", () => graph.zoom(graph.zoom() / 1.2, 450));
-document.getElementById("reset-view").addEventListener("click", () => graph.zoomToFit(650, 60));
+bindControl("zoom-in", () => graph.zoom(graph.zoom() * 1.25, 350));
+bindControl("zoom-out", () => graph.zoom(graph.zoom() / 1.25, 350));
+bindControl("reset-view", () => graph.zoomToFit(650, 60));
 
 const resizeObserver = new ResizeObserver(() => {
   graph.width(readResize()).height(Math.max(360, graphWrap.clientHeight || 570));

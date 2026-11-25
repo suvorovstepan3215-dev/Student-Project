@@ -14,8 +14,9 @@
     .hint { color: #65716C; font-size: 12px; }
     .workspace { height: 570px; min-height: 400px; display: grid; grid-template-columns: minmax(0, 1fr) 280px; overflow: hidden; background: #fff; border: 1px solid #DCE4E0; border-radius: 10px; }
     #graph-wrap { position: relative; min-width: 0; height: 100%; background: #F7F8F6; }
-    #graph { position: absolute; inset: 0; }
-    .node-card { position: absolute; z-index: 3; width: min(264px, calc(100% - 24px)); max-height: min(270px, calc(100% - 24px)); overflow: auto; padding: 12px 13px; border: 1px solid #DCE4E0; border-radius: 10px; background: rgba(255,255,255,.97); box-shadow: 0 12px 30px rgba(34,55,48,.16); color: #263832; backdrop-filter: blur(8px); }
+    #graph { position: absolute; z-index: 0; inset: 0; }
+    #graph canvas { pointer-events: auto !important; }
+    .node-card { position: absolute; z-index: 30; pointer-events: auto; width: min(264px, calc(100% - 24px)); max-height: min(270px, calc(100% - 24px)); overflow: auto; padding: 12px 13px; border: 1px solid #DCE4E0; border-radius: 10px; background: rgba(255,255,255,.97); box-shadow: 0 12px 30px rgba(34,55,48,.16); color: #263832; backdrop-filter: blur(8px); }
     .node-card[hidden] { display: none; }
     .node-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
     .node-card .node-badge { font-size: 10px; }
@@ -26,7 +27,7 @@
     .node-card .card-fact strong { color: #354A46; }
     .node-card .card-link { display: inline-block; margin-top: 8px; color: #245C54; font-size: 10px; font-weight: 700; text-decoration: none; }
     .node-card-close { flex: 0 0 24px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: #F0F3F1; color: #52625B; cursor: pointer; font-size: 15px; line-height: 1; }
-    .toolbar { position: absolute; z-index: 2; top: 10px; left: 10px; display: flex; gap: 5px; }
+    .toolbar { position: absolute; z-index: 20; top: 10px; left: 10px; display: flex; gap: 5px; pointer-events: auto; }
     .webgl-note { position: absolute; z-index: 2; right: 10px; bottom: 10px; max-width: 290px; padding: 6px 8px; border: 1px solid #DCE4E0; border-radius: 6px; background: rgba(255,255,255,.94); color: #65716C; font-size: 10px; line-height: 1.35; pointer-events: none; }
     .toolbar button { width: 34px; height: 32px; border: 1px solid #D7DEDA; border-radius: 6px; background: rgba(255,255,255,.95); color: #334A45; font-size: 18px; cursor: pointer; }
     .toolbar button:hover { border-color: #72978D; background: white; }
@@ -94,14 +95,14 @@
     </div>
     <div class="edge-legend">
       <span class="edge-legend-title">Сила связи</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#2F6D63; height:3px"></span>Высокая · точная / подтверждённая</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#7F9F90; height:2px"></span>Средняя · поле реестра</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#C18A4A; height:1px"></span>Ограниченная · личность не подтверждена</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#266A57; height:4px"></span>Высокая · точная / подтверждённая</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#C28A2F; height:3px"></span>Средняя · поле реестра</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#B85D52; height:1px"></span>Ограниченная · личность не подтверждена</span>
       <span class="edge-legend-title">Тип связи</span>
-      <span class="edge-item"><span class="edge-line arrow" style="--c:#2F6D63"></span>NCT-ссылка / цитирование →</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#2F6D63"></span>Авторство OpenAlex</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#C18A4A"></span>Имя автора без ID</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#7F9F90"></span>Поля ClinicalTrials.gov</span>
+      <span class="edge-item"><span class="edge-line arrow" style="--c:#266A57"></span>NCT-ссылка / цитирование →</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#266A57"></span>Авторство OpenAlex</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#B85D52"></span>Имя автора без ID</span>
+      <span class="edge-item"><span class="edge-line" style="--c:#C28A2F"></span>Поля ClinicalTrials.gov</span>
     </div>
     <p class="provenance">Связь исследования с публикацией основана на номере NCT в PubMed; имена авторов взяты из записи и не объединяются по совпадению. Названия статей, имена авторов, препаратов и состояний сохраняются в исходном написании, чтобы не исказить данные источника; автоматические перевод и транслитерация не применяются. Вмешательства и состояния взяты из ClinicalTrials.gov. Граф не оценивает эффективность и качество доказательств.</p>
     <div id="evidence-graph-data" hidden></div>

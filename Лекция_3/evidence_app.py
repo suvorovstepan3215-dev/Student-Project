@@ -373,7 +373,8 @@ if radar is not None:
             st.caption(
                 f"Граф ограничивает число публикаций значением {graph_data['meta']['max_papers']}; подробный список ниже содержит все найденные исследования."
             )
-    for index, link in enumerate(radar.trials, start=1):
+    displayed_trials = radar.trials[:100]
+    for index, link in enumerate(displayed_trials, start=1):
         trial = link.trial
         with st.container(border=True):
             status = trial_status_ru(trial.get("study_status"))
@@ -448,6 +449,10 @@ if radar is not None:
                                         st.warning("Google Translate недоступен; оригинальная аннотация выше не изменена.")
                                     else:
                                         st.rerun()
+    if len(radar.trials) > len(displayed_trials):
+        st.caption(
+            f"Подробно показаны первые {len(displayed_trials)} из {len(radar.trials)} исследований; все найденные записи учтены в графе и доступны в ClinicalTrials.gov."
+        )
     with st.expander("Статус проверки связей"):
         for source_id, status in radar.source_statuses.items():
             source_name = SOURCE_NAMES.get(source_id.split(":", 1)[0], source_id)

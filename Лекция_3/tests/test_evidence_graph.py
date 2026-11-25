@@ -68,7 +68,7 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
     assert sum(edge["type"] == "author_name_unmatched" for edge in links) == 2
     assert all(edge["source"] in nodes and edge["target"] in nodes for edge in links)
     assert all(0 < edge["strength"] <= 1 and edge["strength_label"] for edge in links)
-    assert next(edge for edge in links if edge["type"] == "author_name_unmatched")["color"] == "#C18A4A"
+    assert next(edge for edge in links if edge["type"] == "author_name_unmatched")["color"] == "#B85D52"
 
 
 def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
