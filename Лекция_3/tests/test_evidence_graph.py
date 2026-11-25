@@ -89,6 +89,19 @@ def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
     assert all(not node["id"].endswith("not-an-id") for node in graph["nodes"])
 
 
+def test_graph_supports_one_thousand_trial_records():
+    trials = [
+        SimpleNamespace(
+            trial={"trial_id": f"NCT{index:08d}", "title": f"Trial {index}"},
+            publications=[],
+        )
+        for index in range(1, 1001)
+    ]
+    graph = build_evidence_graph(SimpleNamespace(trials=trials))
+    assert graph["meta"]["trial_count"] == 1000
+    assert sum(node["type"] == "trial" for node in graph["nodes"]) == 1000
+
+
 def test_graph_can_render_hundreds_of_nodes_and_enforces_explicit_node_limit():
     trials = [
         SimpleNamespace(

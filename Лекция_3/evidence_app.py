@@ -183,7 +183,24 @@ with radar_tab:
         max_chars=2100,
         key="radar_terms",
     )
-    radar_limit = st.slider("Число исследований для карты", 1, 10, 5, key="radar_limit")
+    radar_limit = st.slider(
+        "Число исследований для карты",
+        min_value=1,
+        max_value=1000,
+        value=5,
+        step=1,
+        key="radar_limit",
+        help="ClinicalTrials.gov может вернуть до 1000 записей за запрос. Для такого объёма граф ограничивает число отображаемых связанных сущностей.",
+    )
+    pubmed_check_limit = st.number_input(
+        "Проверить связи PubMed максимум для первых исследований",
+        min_value=0,
+        max_value=1000,
+        value=100,
+        step=10,
+        key="pubmed_check_limit",
+        help="Каждая проверка — отдельный сетевой запрос к PubMed. Поставьте 0, чтобы построить карту без поиска статей, или увеличьте лимит осознанно: большие значения могут заметно замедлить поиск.",
+    )
     if st.button("Построить карту исследований", type="primary", key="run_radar"):
         st.session_state.pop("evidence_radar", None)
         st.session_state.pop("evidence_brief", None)
@@ -196,6 +213,7 @@ with radar_tab:
                     date_to=date_to,
                     trial_limit=radar_limit,
                     publications_per_trial=10,
+                    pubmed_check_limit=int(pubmed_check_limit),
                 )
         except ValueError as exc:
             st.error(str(exc))
@@ -349,9 +367,11 @@ if radar is not None:
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
             "Авторы из PubMed представлены отдельными записями и не объединяются по одному имени."
         )
+        if graph_data["meta"]["node_limit_reached"]:
+            st.warning("Достигнут предел графа в 20 000 вершин. Список исследований ниже содержит все найденные записи.")
         if graph_data["meta"]["truncated_papers"]:
             st.caption(
-                "Чтобы граф оставался читаемым, он ограничен 40 публикациями; подробный список ниже содержит все записи, полученные в рамках запроса."
+                f"Граф ограничивает число публикаций значением {graph_data['meta']['max_papers']}; подробный список ниже содержит все найденные исследования."
             )
     for index, link in enumerate(radar.trials, start=1):
         trial = link.trial

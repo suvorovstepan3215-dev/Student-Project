@@ -37,6 +37,7 @@ def search_trial_publications(
     date_to: date,
     trial_limit: int = 8,
     publications_per_trial: int = 10,
+    pubmed_check_limit: int | None = None,
     trial_search=search_evidence,
     linked_search=pubmed_agent.fetch_linked_publications,
 ) -> EvidenceRadar:
@@ -45,8 +46,13 @@ def search_trial_publications(
     A missing PubMed link means only that this specific identifier link was not
     present in the query response; it does not prove an absence of publications.
     """
-    if not 1 <= trial_limit <= 10:
-        raise ValueError("Лимит исследований должен быть от 1 до 10.")
+    if not 1 <= trial_limit <= 1000:
+        raise ValueError("Лимит исследований должен быть от 1 до 1000.")
+    if pubmed_check_limit is None:
+        pubmed_check_limit = trial_limit
+    if not 0 <= pubmed_check_limit <= 1000:
+        raise ValueError("Лимит проверок PubMed должен быть от 0 до 1000.")
+    pubmed_check_limit = min(pubmed_check_limit, trial_limit)
     if not 1 <= publications_per_trial <= 20:
         raise ValueError("Лимит публикаций на исследование должен быть от 1 до 20.")
     brief = trial_search(
@@ -63,6 +69,7 @@ def search_trial_publications(
         warnings=list(brief.warnings),
         source_statuses=dict(brief.source_statuses),
     )
+    skipped_pubmed_checks = 0
     for trial in brief.items[:trial_limit]:
         nct_id = str(trial.get("trial_id") or "").upper()
         if not re.fullmatch(r"NCT\d{8}", nct_id):
@@ -71,6 +78,10 @@ def search_trial_publications(
             )
             continue
         link = TrialLink(trial=dict(trial))
+        if len(radar.trials) >= pubmed_check_limit:
+            radar.trials.append(link)
+            skipped_pubmed_checks += 1
+            continue
         try:
             link.publications = list(linked_search(nct_id, rows=publications_per_trial))
             radar.source_statuses[f"pubmed:{nct_id}"] = "ok"
@@ -81,4 +92,15 @@ def search_trial_publications(
                 {"source": "pubmed", "code": "link_search_failed", "message": f"Не удалось проверить связь с PubMed для номера NCT {nct_id}; выдача может быть неполной."}
             )
         radar.trials.append(link)
+    if skipped_pubmed_checks:
+        radar.warnings.append(
+            {
+                "source": "pubmed",
+                "code": "link_check_limit",
+                "message": (
+                    f"Для {skipped_pubmed_checks} исследований PubMed-связи не проверялись: "
+                    f"лимит проверок установлен на {pubmed_check_limit}."
+                ),
+            }
+        )
     return radar

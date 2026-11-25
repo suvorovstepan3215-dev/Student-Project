@@ -79,7 +79,7 @@ def _to_item(study: dict) -> dict:
 
 def fetch(topics: list[str], rows: int = 20, date_from: date | None = None, date_to: date | None = None):
     topics = clean_topics(topics)
-    bounded_int(rows, "rows", 1, 100)
+    bounded_int(rows, "rows", 1, 1000)
     start, end = resolve_date_range(date_from=date_from, date_to=date_to)
     params = {
         "query.term": " OR ".join(f'"{topic.replace(chr(34), " ")}"' for topic in topics),

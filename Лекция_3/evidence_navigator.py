@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Callable
 
+import clinicaltrials_agent
 from main import process_items
 from scraper import SOURCES, clean_sources
 from validation import clean_topics
@@ -163,9 +164,34 @@ def search_evidence(
         topics = list(dict.fromkeys([*normalized_terms, *MEDICATION_SAFETY_TERMS]))
     else:
         topics = normalized_terms
-    if not 1 <= rows <= 30:
-        raise ValueError("Число результатов должно быть от 1 до 30.")
     selected_sources = clean_sources(list(DEFAULT_SOURCES if sources is None else sources))
+    row_limit = 1000 if selected_sources == ["clinicaltrials"] else 30
+    if not 1 <= rows <= row_limit:
+        raise ValueError(f"Число результатов должно быть от 1 до {row_limit}.")
+    if selected_sources == ["clinicaltrials"]:
+        try:
+            fetched = clinicaltrials_agent.fetch(topics, rows=rows, date_from=date_from, date_to=date_to)
+        except Exception:
+            return EvidenceBrief(
+                mode=mode,
+                query_terms=normalized_terms,
+                errors=[
+                    {
+                        "source": "clinicaltrials",
+                        "code": "search_failed",
+                        "message": "Не удалось получить исследования из ClinicalTrials.gov.",
+                    }
+                ],
+                source_statuses={"clinicaltrials": "error"},
+            )
+        return EvidenceBrief(
+            mode=mode,
+            query_terms=normalized_terms,
+            items=list(fetched),
+            errors=list(getattr(fetched, "errors", [])),
+            warnings=list(getattr(fetched, "warnings", [])),
+            source_statuses={"clinicaltrials": "ok"},
+        )
     result = search_runner(
         topics=topics,
         sources=selected_sources,

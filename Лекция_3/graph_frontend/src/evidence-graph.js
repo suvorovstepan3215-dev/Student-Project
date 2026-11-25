@@ -404,20 +404,19 @@ const graph = ForceGraph3D()(container)
       condition: new THREE.DodecahedronGeometry(4.6, 0),
     }[node.type] || new THREE.SphereGeometry(4.2, 12, 10);
     const color = SAFE_COLORS.has(node.color) ? node.color : COLORS.paper;
+    const mesh = new THREE.Mesh(
+      geometry,
+      new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, emissive: "#000000" })
+    );
     const outline = new THREE.Mesh(
       geometry,
       new THREE.MeshBasicMaterial({ color: "#293A3D", side: THREE.BackSide })
     );
     outline.scale.setScalar(1.17);
-    const mesh = new THREE.Mesh(
-      geometry,
-      new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, emissive: "#000000" })
-    );
-    const group = new THREE.Group();
-    group.add(outline, mesh);
+    mesh.add(outline);
     node.__evidenceMesh = mesh;
     node.__evidenceOutline = outline;
-    return group;
+    return mesh;
   })
   .linkColor((link) => SAFE_LINK_COLORS.has(link.color) ? link.color : COLORS.authorship)
   .linkWidth((link) => 0.45 + Math.max(0.1, Math.min(1, Number(link.strength) || 0.5)) * 2.15)

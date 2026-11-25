@@ -27,7 +27,7 @@ def test_agent_contract(sid, module):
 
 
 @pytest.mark.parametrize("module", list(scraper.SOURCES.values()))
-@pytest.mark.parametrize("rows", [0, 101, True, 1.5, "10"])
+@pytest.mark.parametrize("rows", [0, 1001, True, 1.5, "10"])
 def test_agents_reject_invalid_limits_before_network(module, rows):
     with pytest.raises(ValueError):
         module.fetch(["diabetes"], rows=rows)

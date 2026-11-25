@@ -100,3 +100,15 @@ def test_clinicaltrials_fetch_marks_registry_and_status(monkeypatch):
     assert result[0]["interventions_list"] == [{"name": "Metformin", "type": "DRUG"}]
     assert result[0]["has_results"] is True
     assert "не статья" in result[0]["article_types"][0]
+
+
+def test_clinicaltrials_fetch_accepts_the_1000_record_graph_limit(monkeypatch):
+    calls = {}
+
+    def fake_get(url, *, params, **kwargs):
+        calls.update(url=url, params=params)
+        return FakeResponse({"studies": []})
+
+    monkeypatch.setattr(clinicaltrials_agent.requests, "get", fake_get)
+    clinicaltrials_agent.fetch(["diabetes"], rows=1000, date_from=date(2020, 1, 1), date_to=END)
+    assert calls["params"]["pageSize"] == 1000

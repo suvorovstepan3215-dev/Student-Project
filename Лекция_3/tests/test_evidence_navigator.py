@@ -7,6 +7,7 @@ import pytest
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 
+import evidence_navigator as navigator_module  # noqa: E402
 from evidence_navigator import (  # noqa: E402
     DEFAULT_SOURCES,
     deduplicate_records,
@@ -81,3 +82,26 @@ def test_medication_search_uses_local_summaries_and_does_not_save_history():
     assert calls["sources"] == list(DEFAULT_SOURCES)
     assert len(calls["sources"]) >= 7
     assert "drug interaction" in calls["topics"]
+
+
+def test_clinicaltrials_only_search_supports_1000_without_general_processing(monkeypatch):
+    calls = {}
+
+    def fake_fetch(topics, rows, date_from, date_to):
+        calls.update(topics=topics, rows=rows)
+        return SearchResults([{"trial_id": "NCT00000001", "title": "Trial"}])
+
+    monkeypatch.setattr(navigator_module.clinicaltrials_agent, "fetch", fake_fetch)
+    brief = search_evidence(
+        mode="literature",
+        terms=["diabetes"],
+        date_from=date(2020, 1, 1),
+        date_to=date(2025, 1, 1),
+        rows=1000,
+        sources=["clinicaltrials"],
+        search_runner=lambda **kwargs: pytest.fail("General pipeline must not truncate the registry batch"),
+    )
+
+    assert calls == {"topics": ["diabetes"], "rows": 1000}
+    assert brief.items[0]["trial_id"] == "NCT00000001"
+    assert brief.source_statuses == {"clinicaltrials": "ok"}

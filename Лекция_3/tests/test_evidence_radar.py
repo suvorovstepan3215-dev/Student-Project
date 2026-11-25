@@ -96,6 +96,37 @@ def test_radar_records_pubmed_link_failures_and_bounds_trial_count():
             terms=["asthma"],
             date_from=date(2020, 1, 1),
             date_to=date(2025, 1, 1),
-            trial_limit=11,
+            trial_limit=1001,
             trial_search=fake_trials,
         )
+
+
+def test_radar_can_skip_pubmed_checks_for_large_trial_sets():
+    checks = []
+
+    def fake_trials(**kwargs):
+        return EvidenceBrief(
+            mode="literature",
+            query_terms=["diabetes"],
+            items=[
+                {"trial_id": f"NCT{index:08d}", "title": f"Trial {index}"}
+                for index in range(1, 4)
+            ],
+        )
+
+    def fake_linked(nct_id, rows):
+        checks.append(nct_id)
+        return SearchResults()
+
+    radar = search_trial_publications(
+        terms=["diabetes"],
+        date_from=date(2020, 1, 1),
+        date_to=date(2025, 1, 1),
+        trial_limit=1000,
+        pubmed_check_limit=1,
+        trial_search=fake_trials,
+        linked_search=fake_linked,
+    )
+    assert len(radar.trials) == 3
+    assert checks == ["NCT00000001"]
+    assert radar.warnings[0]["code"] == "link_check_limit"

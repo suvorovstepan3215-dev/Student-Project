@@ -16,10 +16,10 @@ NODE_COLORS = {
     "intervention": "#9C6C9A",
     "condition": "#72935C",
 }
-MAX_TRIALS = 100
+MAX_TRIALS = 1000
 MAX_PAPERS = 250
 MAX_AUTHORS_PER_PAPER = 10
-MAX_GRAPH_NODES = 1000
+MAX_GRAPH_NODES = 20000
 LINK_STRENGTH = {
     "trial_publication": (1.0, "Точная связь по номеру NCT", "#2F6D63"),
     "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#2F6D63"),
