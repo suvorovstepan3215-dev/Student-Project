@@ -1,4 +1,4 @@
-"""Trial-to-publication linking: a small evidence graph without inference."""
+"""Связь реестровых исследований с публикациями без клинических выводов."""
 
 from __future__ import annotations
 
@@ -67,18 +67,18 @@ def search_trial_publications(
         nct_id = str(trial.get("trial_id") or "").upper()
         if not re.fullmatch(r"NCT\d{8}", nct_id):
             radar.warnings.append(
-                {"source": "clinicaltrials", "code": "invalid_trial_id", "message": "Запись без корректного NCT ID пропущена."}
+                {"source": "clinicaltrials", "code": "invalid_trial_id", "message": "Запись без корректного номера NCT пропущена."}
             )
             continue
         link = TrialLink(trial=dict(trial))
         try:
             link.publications = list(linked_search(nct_id, rows=publications_per_trial))
             radar.source_statuses[f"pubmed:{nct_id}"] = "ok"
-        except Exception as exc:
+        except Exception:
             link.publication_error = "Не удалось проверить связанные записи PubMed."
             radar.source_statuses[f"pubmed:{nct_id}"] = "error"
             radar.errors.append(
-                {"source": "pubmed", "code": "link_search_failed", "message": f"PubMed для {nct_id}: ошибка {type(exc).__name__}."}
+                {"source": "pubmed", "code": "link_search_failed", "message": f"Не удалось проверить связь с PubMed для номера NCT {nct_id}; выдача может быть неполной."}
             )
         radar.trials.append(link)
     return radar

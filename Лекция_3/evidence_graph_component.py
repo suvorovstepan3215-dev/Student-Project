@@ -1,4 +1,4 @@
-"""Local Streamlit custom component for the interactive Three.js evidence graph."""
+"""Локальный компонент Streamlit для интерактивного графа на Three.js."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ _COMPONENT = components.declare_component(
 
 
 def evidence_graph(graph_data: dict, *, height: int = 760, key: str = "evidence_graph"):
-    """Render the local 3D graph and return the selected node event, if any."""
+    """Показать локальный 3D-граф и вернуть событие выбора вершины, если оно есть."""
     canonical = json.dumps(graph_data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     render_key = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:20]
     return _COMPONENT(

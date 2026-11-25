@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Evidence graph</title>
+  <title>Граф научных связей</title>
   <style>
     :root { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #263238; background: #F7F8F6; }
     * { box-sizing: border-box; }
@@ -57,7 +57,7 @@
 <body>
   <main id="app">
     <div class="topline">
-      <div class="heading">Карта научных связей</div>
+      <div class="heading">Граф научных связей</div>
       <div class="hint">Перетаскивайте, чтобы вращать · колесо — масштаб · правой кнопкой — перемещение</div>
     </div>
     <div class="workspace">
@@ -86,7 +86,7 @@
       <span class="edge-item"><span class="edge-line" style="--c:#A18CA5"></span>Вмешательство в реестре</span>
       <span class="edge-item"><span class="edge-line" style="--c:#A1B38D"></span>Состояние в реестре</span>
     </div>
-    <p class="provenance">Связь испытание—публикация основана на NCT-ссылке в PubMed; авторы взяты из записи PubMed и не сопоставляются по личности. Узлы вмешательств и состояний — поля ClinicalTrials.gov. Карта не оценивает эффективность и качество доказательств.</p>
+    <p class="provenance">Связь исследования с публикацией основана на номере NCT в PubMed; имена авторов взяты из записи и не объединяются по совпадению. Названия статей, имена авторов, препаратов и состояний сохраняются в исходном написании, чтобы не исказить данные источника; автоматические перевод и транслитерация не применяются. Вмешательства и состояния взяты из ClinicalTrials.gov. Граф не оценивает эффективность и качество доказательств.</p>
     <div id="evidence-graph-data" hidden></div>
   </main>
   <div id="graph-host" hidden></div>

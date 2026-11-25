@@ -48,8 +48,14 @@ def test_graph_builds_source_grounded_entity_types_and_relations():
 
     assert graph["meta"]["trial_count"] == 2
     assert graph["meta"]["paper_count"] == 1
+    trial_node = nodes["trial:NCT01234567"]
+    trial_details = {item["label"]: item["value"] for item in trial_node["details"]}
+    assert trial_details["Статус"] == "Завершено"
+    assert trial_details["Фаза"] == "Фаза 2"
     assert sum(node["type"] == "condition" for node in nodes.values()) == 1
-    assert sum(node["type"] == "intervention" for node in nodes.values()) == 1
+    intervention_node = next(node for node in nodes.values() if node["type"] == "intervention")
+    intervention_details = {item["label"]: item["value"] for item in intervention_node["details"]}
+    assert intervention_details["Тип"] == "Лекарственный препарат"
     paper_node = next(node for node in nodes.values() if node["type"] == "paper")
     assert paper_node["url"] == "https://pubmed.ncbi.nlm.nih.gov/123456/"
     authors = [node for node in nodes.values() if node["type"] == "author"]

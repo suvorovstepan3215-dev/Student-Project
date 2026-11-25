@@ -10,7 +10,8 @@ def test_unified_entry_renders_evidence_navigator_and_declares_modules():
 
     assert not app.exception, [error.message for error in app.exception]
     assert any("Навигатор по доказательствам" in item.value for item in app.title)
-    assert "Evidence Radar" in [tab.label for tab in app.tabs]
+    assert "Карта научных связей" in [tab.label for tab in app.tabs]
+    assert "транслитерация" in app.text_area[0].help.lower()
     assert len(app.multiselect[0].options) == 9
     assert len(app.multiselect[0].value) == 7
     source = (ROOT / "app.py").read_text(encoding="utf-8")
@@ -31,5 +32,5 @@ def test_unified_entry_renders_evidence_navigator_and_declares_modules():
     evidence = tracker.switch_page("Лекция_3/evidence_app.py").run(timeout=60)
     assert not evidence.exception, [error.message for error in evidence.exception]
     assert any("Навигатор по доказательствам" in item.value for item in evidence.title)
-    assert "Evidence Radar" in [tab.label for tab in evidence.tabs]
+    assert "Карта научных связей" in [tab.label for tab in evidence.tabs]
     assert any("Это НЕ автоматическая проверка" in item.value for item in evidence.warning)

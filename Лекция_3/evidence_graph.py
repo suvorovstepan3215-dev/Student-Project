@@ -1,4 +1,4 @@
-"""Build a compact, provenance-first heterogeneous graph for the 3D explorer."""
+"""Построение компактного графа сущностей с указанием происхождения связей."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import hashlib
 import math
 import re
 from typing import Any
+
+from evidence_labels import intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
 
 NODE_COLORS = {
     "trial": "#2F6D63",
@@ -87,13 +89,13 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
                 "label": name,
                 "color": NODE_COLORS["author"],
                 "value": 1.25,
-                "identity_note": "Связь объединена по устойчивому OpenAlex ID; это не оценка авторского вклада."
+                "identity_note": "Записи объединены по устойчивому идентификатору OpenAlex; это не оценка вклада автора."
                 if verified
                 else "Имя найдено, но устойчивый ID автора отсутствует; совпадения имён не объединяются.",
                 "url": openalex_id if openalex_id.startswith("https://openalex.org/") else "",
                 "details": _details(
                     **{
-                        "OpenAlex ID" if verified else "Идентификация": openalex_id or "не подтверждена",
+                        "Идентификатор OpenAlex" if verified else "Идентификация": openalex_id or "не подтверждена",
                         "ORCID": author.get("orcid"),
                         "Организации (OpenAlex)": institution_text,
                     }
@@ -103,8 +105,8 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
             _add_link(links, paper_id, author_id, "authored_by" if verified else "author_name_unmatched")
         return
 
-    # PubMed gives author display names but not stable person identifiers here.
-    # Keep each occurrence attached to its paper to avoid merging homonyms.
+    # В этой выдаче PubMed не даёт устойчивых идентификаторов авторов.
+    # Оставляем каждое имя при его статье, не объединяя возможных тёзок.
     for index, name in enumerate((paper.get("authors_list") or [])[:MAX_AUTHORS_PER_PAPER], start=1):
         name = _text(name, 160)
         if not name:
@@ -126,7 +128,7 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
 
 
 def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
-    """Return serializable nodes/typed edges, preserving how every edge arose."""
+    """Вернуть узлы и связи в формате JSON, сохранив происхождение каждой связи."""
     max_papers = max(1, min(int(max_papers), MAX_PAPERS))
     nodes: dict[str, dict] = {}
     links: dict[tuple[str, str, str], dict] = {}
@@ -153,9 +155,9 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
                 "summary": summary,
                 "details": _details(
                     NCT=nct,
-                    Статус=trial.get("study_status"),
-                    Фаза=trial.get("study_phases"),
-                    Тип=trial.get("study_type"),
+                    Статус=trial_status_ru(trial.get("study_status")),
+                    Фаза=study_phase_ru(trial.get("study_phases")),
+                    Тип=study_type_ru(trial.get("study_type")),
                     **{
                         "Первое размещение": trial.get("published"),
                         "Основной этап завершён": trial.get("primary_completion_date"),
@@ -186,7 +188,7 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
         for intervention in (trial.get("interventions_list") or [])[:10]:
             if isinstance(intervention, dict):
                 label = _text(intervention.get("name"), 140)
-                kind = _text(intervention.get("type"), 80)
+                kind = intervention_type_ru(_text(intervention.get("type"), 80))
             else:
                 label, kind = _text(intervention, 140), ""
             if not label:
@@ -260,8 +262,8 @@ def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
         _add_link(links, trial_id, paper_id, "trial_publication")
         _author_nodes(paper, paper_id, nodes, links)
 
-    # Show citation edges only when both works exist in this map and OpenAlex
-    # reports the citation. No co-occurrence is promoted into a citation.
+    # Добавляем цитирование только если обе работы есть на карте и OpenAlex
+    # явно сообщает эту связь; совместное упоминание не считается цитированием.
     for node in list(nodes.values()):
         if node.get("type") != "paper":
             continue
