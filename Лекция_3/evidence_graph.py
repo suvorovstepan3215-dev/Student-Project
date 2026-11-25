@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections import Counter
 from typing import Any
 
 from evidence_labels import intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
+from evidence_relevance import match_query_terms, normalize_match_text
 
 NODE_COLORS = {
     "trial": "#007F8B",
@@ -15,18 +17,42 @@ NODE_COLORS = {
     "author": "#5B4BB7",
     "intervention": "#C33472",
     "condition": "#4E8700",
+    "outcome": "#0072CE",
 }
 MAX_TRIALS = 1000
 MAX_PAPERS = 250
 MAX_AUTHORS_PER_PAPER = 10
+MAX_OUTCOMES_PER_TRIAL = 20
 MAX_GRAPH_NODES = 20000
-LINK_STRENGTH = {
-    "trial_publication": (1.0, "Точная связь по номеру NCT", "#0072CE"),
-    "authored_by": (0.95, "Автор сопоставлен по идентификатору OpenAlex", "#6A1B9A"),
-    "author_name_unmatched": (0.55, "Имя автора из записи; личность не подтверждена", "#D81B60"),
-    "registered_intervention": (0.82, "Поле реестровой записи", "#009688"),
-    "registered_condition": (0.82, "Поле реестровой записи", "#F57C00"),
-    "cites": (0.9, "Цитирование указано в OpenAlex", "#303F9F"),
+RELATION_BASIS = {
+    "trial_publication": "Точное совпадение номера NCT в записи PubMed",
+    "authored_by": "Идентификатор автора OpenAlex в записи публикации",
+    "author_name_unmatched": "Имя автора указано в публикации; личность не сопоставлена",
+    "registered_intervention": "Поле вмешательств ClinicalTrials.gov",
+    "registered_condition": "Поле состояний ClinicalTrials.gov",
+    "reported_outcome": "Раздел результатов ClinicalTrials.gov",
+    "cites": "Список ссылок OpenAlex",
+}
+RELATION_COLORS = {
+    "trial_publication": "#0072CE",
+    "authored_by": "#6A1B9A",
+    "author_name_unmatched": "#D81B60",
+    "registered_intervention": "#009688",
+    "registered_condition": "#F57C00",
+    "reported_outcome": "#00A3A3",
+    "cites": "#303F9F",
+}
+CONDITION_ALIASES = {
+    "type 2 diabetes": "type 2 diabetes mellitus",
+    "type 2 diabetes mellitus": "type 2 diabetes mellitus",
+    "diabetes mellitus type 2": "type 2 diabetes mellitus",
+    "diabetes mellitus type ii": "type 2 diabetes mellitus",
+    "type ii diabetes": "type 2 diabetes mellitus",
+    "type ii diabetes mellitus": "type 2 diabetes mellitus",
+    "t2d": "type 2 diabetes mellitus",
+    "t2dm": "type 2 diabetes mellitus",
+    "сахарный диабет 2 типа": "type 2 diabetes mellitus",
+    "сд2": "type 2 diabetes mellitus",
 }
 QUERY_COLORS = (
     "#1565C0",
@@ -55,23 +81,12 @@ def _details(**pairs) -> list[dict[str, str]]:
     return [{"label": label, "value": _text(value, 350)} for label, value in pairs.items() if _text(value, 350)]
 
 
-def _matched_query_terms(trial: dict, query_terms: list[str]) -> list[str]:
-    search_text = " ".join(
-        [
-            _text(trial.get("title"), 500),
-            _text(trial.get("summary"), 1800),
-            *(_text(value, 300) for value in (trial.get("conditions_list") or [])),
-            *(
-                _text(value.get("name"), 300) if isinstance(value, dict) else _text(value, 300)
-                for value in (trial.get("interventions_list") or [])
-            ),
-        ]
-    ).casefold()
-    return [
-        term
-        for term in query_terms
-        if re.search(rf"(?<!\w){re.escape(term.casefold())}(?!\w)", search_text)
-    ]
+def _canonical_entity_label(label: str, entity_type: str) -> str:
+    normalized = normalize_match_text(label)
+    if entity_type == "condition":
+        return CONDITION_ALIASES.get(normalized, normalized)
+    # Drug aliases, salt forms and formulations are intentionally not collapsed.
+    return normalized
 
 
 def _paper_identity(paper: dict) -> str:
@@ -90,7 +105,9 @@ def _add_node(nodes: dict[str, dict], node: dict, *, max_nodes: int = MAX_GRAPH_
         nodes[node["id"]] = node
     else:
         for key, value in node.items():
-            if existing.get(key) in (None, "", [], 0) and value not in (None, "", [], 0):
+            if key == "source_labels" and value:
+                existing[key] = list(dict.fromkeys([*existing.get(key, []), *value]))
+            elif existing.get(key) in (None, "", [], 0) and value not in (None, "", [], 0):
                 existing[key] = value
     return True
 
@@ -98,7 +115,6 @@ def _add_node(nodes: dict[str, dict], node: dict, *, max_nodes: int = MAX_GRAPH_
 def _add_link(links: dict[tuple[str, str, str], dict], source: str, target: str, kind: str) -> None:
     if source == target:
         return
-    strength, strength_label, strength_color = LINK_STRENGTH[kind]
     key = (source, target, kind)
     links.setdefault(
         key,
@@ -106,9 +122,8 @@ def _add_link(links: dict[tuple[str, str, str], dict], source: str, target: str,
             "source": source,
             "target": target,
             "type": kind,
-            "color": strength_color,
-            "strength": strength,
-            "strength_label": strength_label,
+            "relation_basis": RELATION_BASIS[kind],
+            "color": RELATION_COLORS[kind],
         },
     )
 
@@ -226,13 +241,22 @@ def build_demo_evidence_graph() -> dict:
             "value": 1.6,
             "details": _details(Источник="Демонстрационные данные"),
         },
+        {
+            "id": "demo-outcome",
+            "type": "outcome",
+            "label": "Исход из раздела результатов (пример)",
+            "color": NODE_COLORS["outcome"],
+            "value": 1.8,
+            "details": _details(Источник="Демонстрационные данные", Ограничение="Не реальный клинический результат"),
+        },
     ]
-    links = [
-        {"source": "demo-trial", "target": "demo-paper", "type": "trial_publication", "color": LINK_STRENGTH["trial_publication"][2], "strength": LINK_STRENGTH["trial_publication"][0], "strength_label": LINK_STRENGTH["trial_publication"][1]},
-        {"source": "demo-paper", "target": "demo-author", "type": "author_name_unmatched", "color": LINK_STRENGTH["author_name_unmatched"][2], "strength": LINK_STRENGTH["author_name_unmatched"][0], "strength_label": LINK_STRENGTH["author_name_unmatched"][1]},
-        {"source": "demo-trial", "target": "demo-intervention", "type": "registered_intervention", "color": LINK_STRENGTH["registered_intervention"][2], "strength": LINK_STRENGTH["registered_intervention"][0], "strength_label": LINK_STRENGTH["registered_intervention"][1]},
-        {"source": "demo-trial", "target": "demo-condition", "type": "registered_condition", "color": LINK_STRENGTH["registered_condition"][2], "strength": LINK_STRENGTH["registered_condition"][0], "strength_label": LINK_STRENGTH["registered_condition"][1]},
-    ]
+    links = []
+    _add_link(links_by_key := {}, "demo-trial", "demo-paper", "trial_publication")
+    _add_link(links_by_key, "demo-paper", "demo-author", "author_name_unmatched")
+    _add_link(links_by_key, "demo-trial", "demo-intervention", "registered_intervention")
+    _add_link(links_by_key, "demo-trial", "demo-condition", "registered_condition")
+    _add_link(links_by_key, "demo-trial", "demo-outcome", "reported_outcome")
+    links = list(links_by_key.values())
     return {
         "nodes": nodes,
         "links": links,
@@ -277,8 +301,14 @@ def build_evidence_graph(
             continue
         trial_id = f"trial:{nct.upper()}"
         summary = _text(trial.get("summary"), 1800)
-        matched_terms = _matched_query_terms(trial, query_terms)
+        matched_terms, match_fields = match_query_terms(trial, query_terms)
         query_color = query_term_colors.get(matched_terms[0], "") if matched_terms else ""
+        result_measures = trial.get("outcome_measures") or []
+        if not isinstance(result_measures, list):
+            result_measures = []
+        outcome_match_summary = "; ".join(
+            str(item.get("title") or "") for item in result_measures[:5] if isinstance(item, dict)
+        )
         if not _add_node(
             nodes,
             {
@@ -290,16 +320,20 @@ def build_evidence_graph(
                 "url": _text(trial.get("url"), 500),
                 "summary": summary,
                 "query_terms": matched_terms,
+                "query_match_fields": match_fields,
                 "query_color": query_color,
                 "details": _details(
                     NCT=nct,
-                    **{"Совпавшие поисковые термины": ", ".join(matched_terms)},
+                    **{"Совпавшие поисковые термины": ", ".join(matched_terms) or "Явного текстового совпадения не найдено"},
+                    **{"Поля совпадения": "; ".join(f"{term}: {', '.join(fields)}" for term, fields in match_fields.items())},
                     Статус=trial_status_ru(trial.get("study_status")),
                     Фаза=study_phase_ru(trial.get("study_phases")),
                     Тип=study_type_ru(trial.get("study_type")),
                     **{
                         "Первое размещение": trial.get("published"),
                         "Основной этап завершён": trial.get("primary_completion_date"),
+                        "Размер выборки (регистрация)": trial.get("enrollment_count"),
+                        "Первичные исходы в реестре": outcome_match_summary,
                         "Результаты в реестре": "Да" if trial.get("has_results") else "Нет / не указано",
                     },
                 ),
@@ -313,13 +347,16 @@ def build_evidence_graph(
             label = _text(condition, 140)
             if not label:
                 continue
-            condition_id = _stable_id("condition", label.casefold())
+            canonical = _canonical_entity_label(label, "condition")
+            condition_id = _stable_id("condition", canonical)
+            display_label = "Type 2 diabetes mellitus" if canonical == "type 2 diabetes mellitus" else label
             if not _add_node(
                 nodes,
                 {
                     "id": condition_id,
                     "type": "condition",
-                    "label": label,
+                    "label": display_label,
+                    "source_labels": [label],
                     "color": NODE_COLORS["condition"],
                     "value": 1.6,
                     "details": _details(Происхождение="условие из записи ClinicalTrials.gov"),
@@ -337,13 +374,15 @@ def build_evidence_graph(
                 label, kind = _text(intervention, 140), ""
             if not label:
                 continue
-            intervention_id = _stable_id("intervention", label.casefold())
+            canonical = _canonical_entity_label(label, "intervention")
+            intervention_id = _stable_id("intervention", canonical)
             if not _add_node(
                 nodes,
                 {
                     "id": intervention_id,
                     "type": "intervention",
                     "label": label,
+                    "source_labels": [label],
                     "color": NODE_COLORS["intervention"],
                     "value": 1.8,
                     "details": _details(
@@ -355,6 +394,40 @@ def build_evidence_graph(
             ):
                 continue
             _add_link(links, trial_id, intervention_id, "registered_intervention")
+
+        for outcome_index, measure in enumerate(result_measures[:MAX_OUTCOMES_PER_TRIAL], start=1):
+            if not isinstance(measure, dict) or not _text(measure.get("title"), 350):
+                continue
+            outcome_title = _text(measure.get("title"), 350)
+            outcome_id = _stable_id("outcome", f"{trial_id}:{outcome_index}:{normalize_match_text(outcome_title)}")
+            analyses = "; ".join(_text(value, 180) for value in measure.get("analyses", [])[:5])
+            measurements = "; ".join(_text(value, 180) for value in measure.get("measurements", [])[:8])
+            outcome_added = _add_node(
+                nodes,
+                {
+                    "id": outcome_id,
+                    "type": "outcome",
+                    "label": outcome_title,
+                    "color": NODE_COLORS["outcome"],
+                    "value": 1.8,
+                    "query_terms": matched_terms,
+                    "query_color": query_color,
+                    "details": _details(
+                        Тип=measure.get("type"),
+                        **{"Срок измерения": measure.get("time_frame")},
+                        **{"Единица измерения": measure.get("unit_of_measure")},
+                        **{"Статус отчётности": measure.get("reporting_status")},
+                        **{"Описание исхода": measure.get("description")},
+                        **{"Анализы и статистики, как сообщены в реестре": analyses},
+                        **{"Измерения по группам, как сообщены в реестре": measurements},
+                        **{"Источник": "Раздел результатов ClinicalTrials.gov"},
+                    ),
+                },
+                max_nodes=max_nodes,
+            )
+            if not outcome_added:
+                break
+            _add_link(links, trial_id, outcome_id, "reported_outcome")
 
         for paper in link.publications:
             trial_papers.append((trial_id, paper))
@@ -440,7 +513,6 @@ def build_evidence_graph(
             None,
         ) or next((node for node in endpoints if node.get("query_color")), None)
         if attributed_node:
-            edge["color"] = attributed_node["query_color"]
             edge["query_terms"] = list(attributed_node.get("query_terms") or [])
             for endpoint in endpoints:
                 endpoint["query_terms"] = list(
@@ -449,14 +521,50 @@ def build_evidence_graph(
                 if not endpoint.get("query_color"):
                     endpoint["query_color"] = attributed_node["query_color"]
         else:
-            edge["color"] = "#747D79"
             edge["query_terms"] = []
 
+    for node in nodes.values():
+        source_labels = list(dict.fromkeys(node.get("source_labels") or []))
+        if len(source_labels) > 1:
+            node.setdefault("details", []).append({
+                "label": "Объединённые исходные обозначения",
+                "value": "; ".join(source_labels[:12]) + ("; …" if len(source_labels) > 12 else ""),
+            })
+        elif source_labels and source_labels[0] != node.get("label"):
+            node.setdefault("details", []).append({
+                "label": "Исходное обозначение в ClinicalTrials.gov",
+                "value": source_labels[0],
+            })
+
+    trial_items = [item.trial for item in (getattr(radar, "trials", []) or [])]
+    matched_trial_count = sum(bool(match_query_terms(item, query_terms)[0]) for item in trial_items)
+    outcome_count = sum(node.get("type") == "outcome" for node in nodes.values())
+    status_counts = Counter(_text(item.get("study_status"), 80) or "Не указан" for item in trial_items)
+    registered_results_count = sum(bool(item.get("has_results")) for item in trial_items)
+    linked_trial_ids = {edge["source"] for edge in links.values() if edge["type"] == "trial_publication"}
+    condition_degrees = Counter(
+        nodes[edge["target"]]["label"]
+        for edge in links.values()
+        if edge["type"] == "registered_condition" and edge["target"] in nodes
+    )
+    intervention_degrees = Counter(
+        nodes[edge["target"]]["label"]
+        for edge in links.values()
+        if edge["type"] == "registered_intervention" and edge["target"] in nodes
+    )
     return {
         "nodes": list(nodes.values()),
         "links": list(links.values()),
         "meta": {
             "trial_count": trial_count,
+            "matched_trial_count": matched_trial_count,
+            "unmatched_trial_count": max(0, trial_count - matched_trial_count),
+            "registry_results_count": registered_results_count,
+            "outcome_count": outcome_count,
+            "trials_with_linked_publications": len(linked_trial_ids),
+            "trial_status_counts": dict(status_counts),
+            "top_conditions": [{"label": name, "count": count} for name, count in condition_degrees.most_common(8)],
+            "top_interventions": [{"label": name, "count": count} for name, count in intervention_degrees.most_common(8)],
             "paper_count": included_papers,
             "node_count": len(nodes),
             "link_count": len(links),

@@ -71,6 +71,25 @@ def test_clinicaltrials_fetch_marks_registry_and_status(monkeypatch):
                 "studies": [
                     {
                         "hasResults": True,
+                        "resultsSection": {
+                            "outcomeMeasuresModule": {
+                                "outcomeMeasures": [{
+                                    "type": "PRIMARY",
+                                    "title": "Change in HbA1c",
+                                    "description": "Difference from baseline.",
+                                    "timeFrame": "Week 24",
+                                    "unitOfMeasure": "percentage points",
+                                    "reportingStatus": "POSTED",
+                                    "analyses": [{
+                                        "paramType": "MEAN",
+                                        "paramValue": "-0.4",
+                                        "ciLowerLimit": "-0.6",
+                                        "ciUpperLimit": "-0.2",
+                                        "pValue": "0.01",
+                                    }],
+                                }]
+                            }
+                        },
                         "protocolSection": {
                             "identificationModule": {"nctId": "NCT01234567", "briefTitle": "Diabetes study"},
                             "statusModule": {
@@ -99,6 +118,10 @@ def test_clinicaltrials_fetch_marks_registry_and_status(monkeypatch):
     assert result[0]["conditions_list"] == ["Type 2 diabetes"]
     assert result[0]["interventions_list"] == [{"name": "Metformin", "type": "DRUG"}]
     assert result[0]["has_results"] is True
+    assert result[0]["outcome_measures"][0]["title"] == "Change in HbA1c"
+    assert result[0]["outcome_measures"][0]["time_frame"] == "Week 24"
+    assert result[0]["outcome_measures"][0]["unit_of_measure"] == "percentage points"
+    assert "p-value: 0.01" in result[0]["outcome_measures"][0]["analyses"][0]
     assert "не статья" in result[0]["article_types"][0]
 
 

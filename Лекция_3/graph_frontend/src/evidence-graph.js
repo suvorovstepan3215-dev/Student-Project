@@ -16,21 +16,31 @@ const NODE_COLORS = {
   intervention: "#C33472",
   condition: "#4E8700",
 };
-const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 const TYPE_LABELS = {
   trial: "Клиническое исследование",
   paper: "Публикация",
   author: "Автор",
   intervention: "Вмешательство / препарат",
   condition: "Изучаемое состояние",
+  outcome: "Исход / результат",
 };
 const RELATION_LABELS = {
-  trial_publication: "Связь по номеру NCT",
-  authored_by: "Авторство по OpenAlex",
-  author_name_unmatched: "Имя автора, личность не подтверждена",
-  registered_intervention: "Вмешательство из ClinicalTrials.gov",
-  registered_condition: "Состояние из ClinicalTrials.gov",
+  trial_publication: "Точное совпадение NCT в PubMed",
+  authored_by: "Авторство по идентификатору OpenAlex",
+  author_name_unmatched: "Имя автора без проверки личности",
+  registered_intervention: "Вмешательство указано в реестре",
+  registered_condition: "Состояние указано в реестре",
+  reported_outcome: "Исход из раздела результатов реестра",
   cites: "Цитирование по OpenAlex",
+};
+const RELATION_COLORS = {
+  trial_publication: "#0072CE",
+  authored_by: "#6A1B9A",
+  author_name_unmatched: "#D81B60",
+  registered_intervention: "#009688",
+  registered_condition: "#F57C00",
+  reported_outcome: "#00A3A3",
+  cites: "#303F9F",
 };
 
 function colorForNode(node) {
@@ -38,12 +48,7 @@ function colorForNode(node) {
 }
 
 function colorForLink(link) {
-  return HEX_COLOR.test(String(link.color || "")) ? link.color : "#747D79";
-}
-
-function strengthWidth(link) {
-  const strength = Number(link.strength) || 0.5;
-  return strength >= 0.9 ? 5 : strength >= 0.75 ? 3.2 : 1.8;
+  return RELATION_COLORS[link.type] || "#747D79";
 }
 
 function escapeHtml(value) {
@@ -59,7 +64,7 @@ function getData() {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function renderDetails(node) {
+function renderDetails(node, relatedLinks = []) {
   const panel = document.getElementById("details");
   panel.replaceChildren();
   if (!node) {
@@ -92,6 +97,31 @@ function renderDetails(node) {
     value.textContent = String(entry.value);
     row.append(key, value);
     panel.appendChild(row);
+  }
+  const connected = relatedLinks.filter((link) => link.source?.id === node.id || link.target?.id === node.id);
+  if (connected.length) {
+    const heading = document.createElement("h4");
+    heading.textContent = `Связи (${connected.length})`;
+    panel.appendChild(heading);
+    for (const link of connected.slice(0, 40)) {
+      const item = document.createElement("div");
+      item.className = "detail-row relation-detail";
+      const title = document.createElement("span");
+      title.className = "detail-value";
+      const other = link.source?.id === node.id ? link.target : link.source;
+      title.textContent = `${RELATION_LABELS[link.type] || link.type}: ${other?.label || other?.id || "вершина"}`;
+      const basis = document.createElement("span");
+      basis.className = "detail-key";
+      basis.textContent = link.relation_basis || "Основание связи не задано";
+      item.append(title, basis);
+      panel.appendChild(item);
+    }
+    if (connected.length > 40) {
+      const note = document.createElement("p");
+      note.className = "identity-note";
+      note.textContent = `Показаны первые 40 из ${connected.length} связей.`;
+      panel.appendChild(note);
+    }
   }
   if (node.summary) {
     const heading = document.createElement("h4");
@@ -134,7 +164,7 @@ function positionNodeCard(x, y) {
   card.style.top = `${top}px`;
 }
 
-function renderNodeCard(node, onDismiss) {
+function renderNodeCard(node, onDismiss, onFocus) {
   const card = document.getElementById("node-card");
   card.replaceChildren();
   if (!node) {
@@ -160,6 +190,12 @@ function renderNodeCard(node, onDismiss) {
   const title = document.createElement("h3");
   title.textContent = node.label || "Без названия";
   card.appendChild(title);
+  const focusButton = document.createElement("button");
+  focusButton.className = "card-action";
+  focusButton.type = "button";
+  focusButton.textContent = "Показать окружение вершины";
+  focusButton.addEventListener("click", onFocus);
+  card.appendChild(focusButton);
   if (node.summary) {
     const summary = document.createElement("p");
     const text = String(node.summary);
@@ -199,47 +235,33 @@ function bindControl(id, action) {
   });
 }
 
-function renderTermLegend(termColors) {
-  const legend = document.getElementById("term-legend");
+function renderRelationLegend() {
+  const legend = document.getElementById("relation-legend");
   legend.replaceChildren();
-  const entries = Object.entries(termColors || {});
-  if (!entries.length) {
-    legend.hidden = true;
-    return;
-  }
   const title = document.createElement("span");
   title.className = "edge-legend-title";
-  title.textContent = "Цвет ребра · поисковый термин";
+  title.textContent = "Тип связи и происхождение";
   legend.appendChild(title);
-  for (const [term, color] of entries) {
-    if (!HEX_COLOR.test(String(color))) continue;
+  for (const [type, label] of Object.entries(RELATION_LABELS)) {
     const item = document.createElement("span");
     item.className = "edge-item";
     const line = document.createElement("span");
     line.className = "edge-line";
-    line.style.setProperty("--c", color);
-    const label = document.createElement("span");
-    label.textContent = term;
-    item.append(line, label);
+    line.style.setProperty("--c", RELATION_COLORS[type]);
+    if (type === "author_name_unmatched") line.classList.add("dashed");
+    const text = document.createElement("span");
+    text.textContent = label;
+    item.append(line, text);
     legend.appendChild(item);
   }
-  const neutral = document.createElement("span");
-  neutral.className = "edge-item";
-  const neutralLine = document.createElement("span");
-  neutralLine.className = "edge-line";
-  neutralLine.style.setProperty("--c", "#747D79");
-  const neutralLabel = document.createElement("span");
-  neutralLabel.textContent = "Совпадение темы не определено";
-  neutral.append(neutralLine, neutralLabel);
-  legend.appendChild(neutral);
-  legend.hidden = legend.childElementCount <= 1;
 }
 
 function nodeRadius(node) {
-  if (node.type === "paper") return 13 + Math.min(6, Math.log1p(Number(node.citation_count) || 0) * 1.25);
-  if (node.type === "trial") return 8.5;
-  if (node.type === "author") return 5.5;
-  return 7;
+  if (node.type === "paper") return 18 + Math.min(7, Math.log1p(Number(node.citation_count) || 0) * 1.35);
+  if (node.type === "trial") return 13;
+  if (node.type === "author") return 8;
+  if (node.type === "outcome") return 11;
+  return 10;
 }
 
 function typeLabelColor(type) {
@@ -267,6 +289,15 @@ function drawNodeShape(context, node, x, y, radius) {
     context.lineTo(x + radius * 0.92, y + radius * 0.78);
     context.lineTo(x - radius * 0.92, y + radius * 0.78);
     context.closePath();
+  } else if (node.type === "outcome") {
+    for (let side = 0; side < 6; side++) {
+      const angle = -Math.PI / 2 + (side * 2 * Math.PI) / 6;
+      const px = x + Math.cos(angle) * radius;
+      const py = y + Math.sin(angle) * radius;
+      if (side === 0) context.moveTo(px, py);
+      else context.lineTo(px, py);
+    }
+    context.closePath();
   } else if (node.type === "condition") {
     for (let side = 0; side < 5; side++) {
       const angle = -Math.PI / 2 + (side * 2 * Math.PI) / 5;
@@ -285,7 +316,9 @@ function createGraph(initialData) {
   const wrapper = document.getElementById("graph-wrap");
   const container = document.getElementById("graph");
   const canvas = document.createElement("canvas");
-  canvas.setAttribute("aria-label", "Интерактивный 3D-граф. Перетаскивайте для вращения, нажмите на вершину для сведений.");
+  canvas.setAttribute("aria-label", "Интерактивный граф. WASD или стрелки перемещают вид; перетаскивание вращает; нажмите на вершину для сведений.");
+  canvas.tabIndex = 0;
+  canvas.setAttribute("aria-keyshortcuts", "W A S D ArrowUp ArrowDown ArrowLeft ArrowRight");
   canvas.style.cssText = "position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab";
   container.replaceChildren(canvas);
   const context = canvas.getContext("2d");
@@ -302,11 +335,14 @@ function createGraph(initialData) {
   let visibleNodes = [];
   let visibleLinks = [];
   let nodeById = new Map();
+  let adjacencyById = new Map();
   let allTypes = [];
   let allTerms = [];
   let termColorMap = {};
   let activeTypes = new Set();
   let activeTerms = new Set();
+  let showUnmatchedTrials = false;
+  let focusNodeId = null;
   let simulation = null;
   let linkForce = null;
   let refitTimer = null;
@@ -361,7 +397,7 @@ function createGraph(initialData) {
       extent = Math.max(extent, Math.hypot(node.x || 0, node.y || 0, node.z || 0));
     }
     const { width, height } = size();
-    zoom = Math.max(0.04, Math.min(8, Math.min(width, height) * 0.36 / Math.max(80, extent)));
+    zoom = Math.max(0.04, Math.min(8, Math.min(width, height) * 0.39 / Math.max(80, extent)));
     cameraDistance = Math.max(700, extent * 3.2);
     panX = 0;
     panY = 0;
@@ -370,16 +406,38 @@ function createGraph(initialData) {
 
   function updateVisibleCount() {
     const counter = document.getElementById("visible-count");
-    counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей`;
+    const hiddenUnmatched = allTerms.length && !showUnmatchedTrials
+      ? nodes.filter((node) => node.type === "trial" && !(node.query_terms || []).length).length
+      : 0;
+    const relevanceNote = hiddenUnmatched ? ` · скрыто без явного совпадения: ${hiddenUnmatched}` : "";
+    const focusNote = focusNodeId ? " · показано окружение выбранной вершины" : "";
+    counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей${relevanceNote}${focusNote}`;
+    const exitButton = document.getElementById("exit-focus");
+    const allGraphButton = document.getElementById("show-all-graph");
+    const cardFocusButton = document.getElementById("focus-neighborhood");
+    if (exitButton) exitButton.hidden = !focusNodeId;
+    if (allGraphButton) allGraphButton.disabled = !focusNodeId;
+    if (cardFocusButton && selectedNode) {
+      cardFocusButton.textContent = focusNodeId === selectedNode.id
+        ? "Вернуться к графу с фильтрами"
+        : "Показать окружение вершины";
+    }
   }
 
   function renderFilterControls(termColors) {
     const termGroup = document.getElementById("term-filter-group");
     const termContainer = document.getElementById("term-filters");
     const typeContainer = document.getElementById("type-filters");
+    const unmatchedControl = document.getElementById("include-unmatched");
     termContainer.replaceChildren();
     typeContainer.replaceChildren();
     termGroup.hidden = !allTerms.length;
+    unmatchedControl.checked = showUnmatchedTrials;
+    unmatchedControl.disabled = !allTerms.length;
+    unmatchedControl.onchange = () => {
+      showUnmatchedTrials = unmatchedControl.checked;
+      refreshVisibleGraph({ fit: true });
+    };
 
     function appendOption(container, label, color, checked, onChange, count = null) {
       const option = document.createElement("label");
@@ -415,23 +473,54 @@ function createGraph(initialData) {
     }
   }
 
-  function refreshVisibleGraph({ fit = false } = {}) {
-    const filteringTerms = allTerms.length > 0 && activeTerms.size < allTerms.length;
-    const allowedByTerm = new Set();
-    if (filteringTerms) {
-      for (const node of nodes) {
-        if ((node.query_terms || []).some((term) => activeTerms.has(term))) allowedByTerm.add(node.id);
-      }
-      for (const link of links) {
-        if ((link.query_terms || []).some((term) => activeTerms.has(term))) {
-          allowedByTerm.add(link.source.id);
-          allowedByTerm.add(link.target.id);
-        }
+  function walkGraph(seedIds, maxDepth = Infinity, canVisit = () => true) {
+    const reached = new Set(seedIds);
+    const queue = [...seedIds].map((id) => [id, 0]);
+    for (let index = 0; index < queue.length; index++) {
+      const [current, depth] = queue[index];
+      if (depth >= maxDepth) continue;
+      for (const nextId of adjacencyById.get(current) || []) {
+        if (reached.has(nextId) || !canVisit(nodeById.get(nextId))) continue;
+        reached.add(nextId);
+        queue.push([nextId, depth + 1]);
       }
     }
-    visibleNodes = nodes.filter((node) =>
-      activeTypes.has(node.type) && (!filteringTerms || allowedByTerm.has(node.id))
+    return reached;
+  }
+
+  function refreshVisibleGraph({ fit = false } = {}) {
+    const filteringTerms = allTerms.length > 0 && activeTerms.size < allTerms.length;
+    const termMatches = (node) => !filteringTerms || (node.query_terms || []).some((term) => activeTerms.has(term));
+    let unmatchedRelated = new Set();
+    if (allTerms.length && showUnmatchedTrials) {
+      const unmatchedSeeds = nodes.filter((node) => node.type === "trial" && !(node.query_terms || []).length).map((node) => node.id);
+      unmatchedRelated = walkGraph(
+        unmatchedSeeds,
+        Infinity,
+        (node) => node && (node.type !== "trial" || !(node.query_terms || []).length),
+      );
+    }
+    let candidates = nodes.filter((node) =>
+      activeTypes.has(node.type)
+      && (termMatches(node) || unmatchedRelated.has(node.id))
     );
+    if (allTerms.length && !showUnmatchedTrials) {
+      const matchedSeeds = nodes.filter((node) => node.type === "trial" && (node.query_terms || []).length && termMatches(node)).map((node) => node.id);
+      const relevantIds = walkGraph(
+        matchedSeeds,
+        Infinity,
+        (node) => node && termMatches(node) && (node.type !== "trial" || (node.query_terms || []).length > 0),
+      );
+      candidates = candidates.filter((node) => relevantIds.has(node.id));
+    }
+
+    let candidateIds = new Set(candidates.map((node) => node.id));
+    if (focusNodeId && !candidateIds.has(focusNodeId)) focusNodeId = null;
+    if (focusNodeId) {
+      candidateIds = walkGraph([focusNodeId], 2, (node) => node && candidateIds.has(node.id));
+      candidates = candidates.filter((node) => candidateIds.has(node.id));
+    }
+    visibleNodes = candidates;
     const visibleIds = new Set(visibleNodes.map((node) => node.id));
     if (selectedNode && !visibleIds.has(selectedNode.id)) {
       selectedNode = null;
@@ -442,8 +531,11 @@ function createGraph(initialData) {
     visibleLinks = links.filter((link) =>
       visibleIds.has(link.source.id)
       && visibleIds.has(link.target.id)
-      && (!filteringTerms || (link.query_terms || []).some((term) => activeTerms.has(term)))
+      && (!filteringTerms
+        || (link.query_terms || []).some((term) => activeTerms.has(term))
+        || (showUnmatchedTrials && unmatchedRelated.has(link.source.id) && unmatchedRelated.has(link.target.id)))
     );
+    if (selectedNode) renderDetails(selectedNode, visibleLinks);
     if (simulation && linkForce) {
       simulation.stop();
       linkForce.links(visibleLinks);
@@ -469,7 +561,9 @@ function createGraph(initialData) {
       `Активные поисковые термины: ${terms}`,
       `Активные типы вершин: ${typeNames}`,
       "",
-      "ПРИМЕЧАНИЕ: совпадение поискового термина определялось по тексту записи; цвет ребра — метка происхождения поисковой выборки, а не оценка качества или эффективности.",
+      "ПРИМЕЧАНИЕ: явное совпадение термина — лексический сигнал с указанными полями, не экспертная релевантность. Связи описывают происхождение/поля источника; числовой вероятности или оценки качества нет. Запись в реестре и зарегистрированный исход не доказывают пользу или вред.",
+      `Записи без явного совпадения включены: ${showUnmatchedTrials ? "да" : "нет"}`,
+      `Фокус графа: ${focusNodeId ? (nodeById.get(focusNodeId)?.label || focusNodeId) : "весь граф"}`,
       "",
       "ВЕРШИНЫ",
     ];
@@ -477,6 +571,9 @@ function createGraph(initialData) {
       lines.push(`\n[${TYPE_LABELS[node.type] || node.type}] ${node.label || "Без названия"}`);
       lines.push(`ID: ${node.id}`);
       if (node.query_terms?.length) lines.push(`Термины: ${node.query_terms.join("; ")}`);
+      if (node.query_match_fields && Object.keys(node.query_match_fields).length) {
+        lines.push(`Поля совпадения: ${Object.entries(node.query_match_fields).map(([term, fields]) => `${term}: ${fields.join(", ")}`).join("; ")}`);
+      }
       for (const detail of node.details || []) {
         if (detail?.value) lines.push(`${detail.label}: ${detail.value}`);
       }
@@ -486,7 +583,7 @@ function createGraph(initialData) {
     lines.push("\nСВЯЗИ");
     for (const link of visibleLinks) {
       lines.push(
-        `${link.source.label || link.source.id} -> ${link.target.label || link.target.id} | ${RELATION_LABELS[link.type] || link.type} | сила ${Math.round((Number(link.strength) || 0) * 100)}% | термин: ${(link.query_terms || []).join(", ") || "не определён"}`
+        `${link.source.label || link.source.id} -> ${link.target.label || link.target.id} | тип: ${RELATION_LABELS[link.type] || link.type} | основание: ${link.relation_basis || "не указано"} | термин: ${(link.query_terms || []).join(", ") || "не определён"}`
       );
     }
     const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
@@ -525,8 +622,11 @@ function createGraph(initialData) {
       scheduleDraw();
       return;
     }
-    renderDetails(node);
-    renderNodeCard(node, () => setSelected(null));
+    renderDetails(node, visibleLinks);
+    renderNodeCard(node, () => setSelected(null), () => {
+      focusNodeId = focusNodeId === node.id ? null : node.id;
+      refreshVisibleGraph({ fit: true });
+    });
     window.dispatchEvent(new CustomEvent("evidence-graph-node-selected", { detail: { nodeId: node.id } }));
     scheduleDraw();
   }
@@ -571,9 +671,11 @@ function createGraph(initialData) {
       context.moveTo(source.x, source.y);
       context.lineTo(target.x, target.y);
       context.strokeStyle = color;
-      context.globalAlpha = Math.max(0.35, Math.min(0.9, 0.72 + (source.perspective + target.perspective - 2) * 0.16));
-      context.lineWidth = strengthWidth(link) * Math.min(source.perspective, target.perspective);
+      context.globalAlpha = Math.max(0.58, Math.min(0.95, 0.76 + (source.perspective + target.perspective - 2) * 0.16));
+      context.lineWidth = Math.max(1.8, 2.6 * Math.min(source.perspective, target.perspective));
+      context.setLineDash(link.type === "author_name_unmatched" ? [6, 4] : []);
       context.stroke();
+      context.setLineDash([]);
       context.globalAlpha = 1;
       if (["trial_publication", "cites"].includes(link.type)) drawArrow(source, target, color);
     }
@@ -583,13 +685,13 @@ function createGraph(initialData) {
     const candidates = [];
     for (const entry of orderedNodes) {
       const { node, x, y, perspective } = entry;
-      const radius = Math.max(4.5, Math.min(22, nodeRadius(node) * zoom * perspective));
+      const radius = Math.max(7, Math.min(28, nodeRadius(node) * zoom * perspective));
       screenNodes.push({ node, x, y, hitRadius: Math.max(18, radius + 7) });
       drawNodeShape(context, node, x, y, radius);
       context.fillStyle = colorForNode(node);
       context.fill();
       context.strokeStyle = selectedNode?.id === node.id ? "#A4773D" : "#26383A";
-      context.lineWidth = selectedNode?.id === node.id ? 3.2 : 2;
+      context.lineWidth = selectedNode?.id === node.id ? 4.2 : 2.6;
       context.stroke();
       if (selectedNode?.id === node.id) positionNodeCard(x, y);
 
@@ -636,14 +738,15 @@ function createGraph(initialData) {
   function setData(raw) {
     if (simulation) simulation.stop();
     termColorMap = raw?.meta?.query_term_colors || {};
-    renderTermLegend(termColorMap);
+    renderRelationLegend();
     const rawNodes = Array.isArray(raw?.nodes) ? raw.nodes : [];
     const layoutTargets = {
-      trial: { x: -420, y: 0, z: 0, level: 0 },
+      trial: { x: -540, y: 0, z: 0, level: 0 },
       paper: { x: 0, y: 0, z: 0, level: 1 },
-      author: { x: 420, y: 0, z: 0, level: 2 },
-      intervention: { x: -130, y: -340, z: 0, level: 1 },
-      condition: { x: -130, y: 340, z: 0, level: 1 },
+      author: { x: 540, y: 0, z: 0, level: 2 },
+      intervention: { x: -160, y: -430, z: 0, level: 1 },
+      condition: { x: -160, y: 430, z: 0, level: 1 },
+      outcome: { x: 0, y: 0, z: 380, level: 2 },
     };
     nodes = rawNodes.map((node) => {
       const target = layoutTargets[node.type] || layoutTargets.paper;
@@ -655,10 +758,17 @@ function createGraph(initialData) {
       source: nodeById.get(typeof link.source === "object" ? link.source.id : link.source),
       target: nodeById.get(typeof link.target === "object" ? link.target.id : link.target),
     })).filter((link) => link.source && link.target);
+    adjacencyById = new Map(nodes.map((node) => [node.id, []]));
+    for (const link of links) {
+      adjacencyById.get(link.source.id)?.push(link.target.id);
+      adjacencyById.get(link.target.id)?.push(link.source.id);
+    }
     allTypes = [...new Set(nodes.map((node) => node.type))];
     allTerms = Object.keys(raw?.meta?.query_term_colors || {});
     activeTypes = new Set(allTypes);
     activeTerms = new Set(allTerms);
+    showUnmatchedTrials = Boolean(raw?.meta?.show_unmatched_default);
+    focusNodeId = null;
     renderFilterControls(raw?.meta?.query_term_colors || {});
     visibleNodes = nodes;
     visibleLinks = links;
@@ -667,15 +777,15 @@ function createGraph(initialData) {
     renderDetails(null);
     renderNodeCard(null);
     linkForce = forceLink(links).id((node) => node.id).distance((link) => {
-      if (link.type === "trial_publication") return 250;
-      if (["authored_by", "author_name_unmatched"].includes(link.type)) return 220;
-      if (["registered_intervention", "registered_condition"].includes(link.type)) return 245;
-      return 190;
+      if (link.type === "trial_publication") return 320;
+      if (["authored_by", "author_name_unmatched"].includes(link.type)) return 285;
+      if (["registered_intervention", "registered_condition", "reported_outcome"].includes(link.type)) return 315;
+      return 245;
     }).strength(0.24);
     const chargeForce = forceManyBody()
-      .strength(() => visibleNodes.length > 5000 ? -180 : visibleNodes.length > 1000 ? -260 : visibleNodes.length > 250 ? -360 : -500)
-      .theta(0.85)
-      .distanceMax(1600);
+      .strength(() => visibleNodes.length > 5000 ? -300 : visibleNodes.length > 1000 ? -430 : visibleNodes.length > 250 ? -620 : -760)
+      .theta(0.82)
+      .distanceMax(2200);
     simulation = forceSimulation(nodes, 3)
       .force("link", linkForce)
       .force("charge", chargeForce)
@@ -683,7 +793,7 @@ function createGraph(initialData) {
       .force("type-level-x", forceX((node) => node.layoutX).strength(0.075))
       .force("branch-y", forceY((node) => node.layoutY).strength(0.065))
       .force("depth-z", forceZ((node) => node.layoutZ).strength(0.045))
-      .force("collision", forceCollide((node) => nodeRadius(node) + 22).iterations(2))
+      .force("collision", forceCollide((node) => nodeRadius(node) + 34).iterations(3))
       .alphaDecay(nodes.length > 5000 ? 0.055 : 0.035)
       .velocityDecay(0.32)
       .on("tick", scheduleDraw);
@@ -691,7 +801,7 @@ function createGraph(initialData) {
     simulation.stop();
     for (let tick = 0; tick < warmupTicks; tick++) simulation.tick();
     simulation.alpha(0.7).restart();
-    updateVisibleCount();
+    refreshVisibleGraph();
     fitGraph();
   }
 
@@ -704,7 +814,21 @@ function createGraph(initialData) {
     event.preventDefault();
     zoomBy(event.deltaY < 0 ? 1.16 : 1 / 1.16);
   }, { passive: false });
+  canvas.addEventListener("keydown", (event) => {
+    const directions = {
+      w: [0, 1], s: [0, -1], a: [1, 0], d: [-1, 0],
+      arrowup: [0, 1], arrowdown: [0, -1], arrowleft: [1, 0], arrowright: [-1, 0],
+    };
+    const direction = directions[event.key.toLowerCase()];
+    if (!direction) return;
+    event.preventDefault();
+    const distance = event.shiftKey ? 100 : 52;
+    panX += direction[0] * distance;
+    panY += direction[1] * distance;
+    scheduleDraw();
+  });
   canvas.addEventListener("pointerdown", (event) => {
+    canvas.focus({ preventScroll: true });
     pointerStart = {
       x: event.clientX,
       y: event.clientY,
@@ -771,7 +895,17 @@ function createGraph(initialData) {
   bindControl("filter-reset", () => {
     activeTerms = new Set(allTerms);
     activeTypes = new Set(allTypes);
+    showUnmatchedTrials = false;
+    focusNodeId = null;
     renderFilterControls(termColorMap);
+    refreshVisibleGraph({ fit: true });
+  });
+  bindControl("show-all-graph", () => {
+    focusNodeId = null;
+    refreshVisibleGraph({ fit: true });
+  });
+  bindControl("exit-focus", () => {
+    focusNodeId = null;
     refreshVisibleGraph({ fit: true });
   });
   bindControl("export-graph", exportFilteredGraph);

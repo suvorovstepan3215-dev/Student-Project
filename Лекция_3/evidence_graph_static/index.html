@@ -18,10 +18,15 @@
     #visible-count { flex: 1; color: #6B756F; font-size: 10px; }
     .filter-actions { display: flex; gap: 6px; }
     .filter-actions button { min-height: 27px; padding: 4px 9px; border: 1px solid #C8D2CC; border-radius: 6px; background: #F8FAF8; color: #273D36; font-size: 10px; font-weight: 650; cursor: pointer; }
-    .filter-actions button:hover { background: #EEF3EF; border-color: #738E81; }
+    .filter-actions button:hover:not(:disabled) { background: #EEF3EF; border-color: #738E81; }
+    .filter-actions button:disabled { opacity: .48; cursor: not-allowed; }
+    .filter-actions button:disabled:hover { border-color: #C8D2CC; }
     .filter-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 9px 18px; }
     .filter-group { min-width: 0; margin: 0; padding: 0; border: 0; }
     .filter-group legend { margin-bottom: 4px; color: #5D6962; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+    .filter-group.relevance { grid-column: 1 / -1; }
+    .relevance-toggle { display: inline-flex; align-items: center; gap: 6px; color: #394940; font-size: 10px; cursor: pointer; }
+    .relevance-toggle input { accent-color: #B45B19; }
     .filter-options { display: flex; flex-wrap: nowrap; gap: 5px 12px; overflow-x: auto; padding: 1px 0 4px; }
     .filter-option { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #27342E; font-size: 10px; white-space: nowrap; cursor: pointer; }
     .filter-option input { width: 13px; height: 13px; margin: 0; accent-color: var(--filter-color, #315F50); }
@@ -30,6 +35,7 @@
     #graph-wrap { position: relative; min-width: 0; height: 100%; background: #F7F8F6; }
     #graph { position: absolute; z-index: 0; inset: 0; }
     #graph canvas { pointer-events: auto !important; }
+    #graph canvas:focus-visible { outline: 2px solid #0072CE; outline-offset: -4px; }
     .node-card { position: absolute; z-index: 30; pointer-events: auto; width: min(264px, calc(100% - 24px)); max-height: min(270px, calc(100% - 24px)); overflow: auto; padding: 12px 13px; border: 1px solid #DCE4E0; border-radius: 10px; background: rgba(255,255,255,.97); box-shadow: 0 12px 30px rgba(34,55,48,.16); color: #263832; backdrop-filter: blur(8px); }
     .node-card[hidden] { display: none; }
     .node-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -40,6 +46,8 @@
     .node-card .card-fact { color: #53615B; font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
     .node-card .card-fact strong { color: #354A46; }
     .node-card .card-link { display: inline-block; margin-top: 8px; color: #245C54; font-size: 10px; font-weight: 700; text-decoration: none; }
+    .node-card .card-action { margin: 1px 0 5px; padding: 5px 8px; border: 1px solid #CBD8D0; border-radius: 6px; background: #F2F7F3; color: #26584B; font-size: 10px; font-weight: 700; cursor: pointer; }
+    .node-card .card-action:hover { background: #E7F0E9; }
     .node-card-close { flex: 0 0 24px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: #F0F3F1; color: #52625B; cursor: pointer; font-size: 15px; line-height: 1; }
     .toolbar { position: absolute; z-index: 20; top: 10px; left: 10px; display: flex; gap: 5px; pointer-events: auto; }
     .webgl-note { position: absolute; z-index: 2; right: 10px; bottom: 10px; max-width: 290px; padding: 6px 8px; border: 1px solid #DCE4E0; border-radius: 6px; background: rgba(255,255,255,.94); color: #65716C; font-size: 10px; line-height: 1.35; pointer-events: none; }
@@ -58,7 +66,7 @@
     .primary-link { display: inline-block; margin-top: 13px; color: #245C54; font-size: 12px; font-weight: 650; text-decoration: none; }
     .primary-link:hover { text-decoration: underline; }
     .empty-state { padding: 9px 2px; color: #75817B; font-size: 12px; line-height: 1.5; }
-    .legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px 10px; padding: 11px 12px 6px; }
+    .legend { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px 10px; padding: 11px 12px 6px; }
     .legend-title { grid-column: 1 / -1; color: #58665F; font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
     .legend-item { display: flex; align-items: center; gap: 6px; min-width: 0; color: #53615B; font-size: 10px; line-height: 1.25; }
     .shape { width: 10px; height: 10px; flex: 0 0 10px; background: var(--c); }
@@ -67,11 +75,12 @@
     .shape.author { border-radius: 1px; }
     .shape.intervention { clip-path: polygon(50% 0,100% 100%,0 100%); }
     .shape.condition { clip-path: polygon(50% 0,95% 35%,78% 100%,22% 100%,5% 35%); }
+    .shape.outcome { clip-path: polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%); }
     .edge-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; padding: 4px 12px 8px; }
     .edge-legend-title { color: #58665F; font-size: 10px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
     .edge-item { display: inline-flex; align-items: center; gap: 6px; color: #53615B; font-size: 10px; line-height: 1.25; }
-    #term-legend[hidden] { display: none; }
-    .edge-line { position: relative; width: 19px; height: 2px; flex: 0 0 19px; background: var(--c); }
+    .edge-line { position: relative; width: 19px; height: 3px; flex: 0 0 19px; background: var(--c); }
+    .edge-line.dashed { background: repeating-linear-gradient(90deg, var(--c) 0 4px, transparent 4px 7px); }
     .edge-line.arrow::after { content: ""; position: absolute; right: -1px; top: -3px; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--c); }
     .provenance { margin: 2px 2px 0; color: #7A8580; font-size: 10px; line-height: 1.45; }
     @media (max-width: 760px) {
@@ -89,7 +98,7 @@
   <main id="app">
     <div class="topline">
       <div class="heading">Граф научных связей</div>
-      <div class="hint">Перетаскивайте, чтобы вращать · колесо — масштаб · правой кнопкой — перемещение</div>
+      <div class="hint">Щёлкните поле: WASD / стрелки — сдвиг · перетаскивание — вращение · колесо — масштаб</div>
     </div>
     <section class="graph-filters" aria-label="Фильтры графа">
       <div class="filter-header">
@@ -97,12 +106,14 @@
         <span id="visible-count" aria-live="polite">Загрузка данных…</span>
         <div class="filter-actions">
           <button id="filter-reset" type="button">Сбросить фильтры</button>
+          <button id="show-all-graph" type="button" disabled>Снять фокус</button>
           <button id="export-graph" type="button">Скачать граф .txt</button>
         </div>
       </div>
       <div class="filter-grid">
         <fieldset class="filter-group" id="term-filter-group"><legend>Поисковый термин</legend><div class="filter-options" id="term-filters"></div></fieldset>
         <fieldset class="filter-group"><legend>Тип вершины</legend><div class="filter-options" id="type-filters"></div></fieldset>
+        <fieldset class="filter-group relevance"><legend>Релевантность запросу</legend><label class="relevance-toggle"><input type="checkbox" id="include-unmatched" /> Включить записи без явного совпадения в тексте</label></fieldset>
       </div>
     </section>
     <div class="workspace">
@@ -111,6 +122,7 @@
           <button id="zoom-in" title="Приблизить" aria-label="Приблизить">+</button>
           <button id="zoom-out" title="Отдалить" aria-label="Отдалить">−</button>
           <button id="reset-view" title="Вписать граф" aria-label="Вписать граф">⌖</button>
+          <button id="exit-focus" title="Выйти из окружения вершины и показать граф с активными фильтрами" aria-label="Выйти из окружения вершины" hidden>↶</button>
         </div>
         <div id="graph"></div>
         <section class="node-card" id="node-card" aria-live="polite" aria-label="Информация о вершине" hidden></section>
@@ -124,15 +136,10 @@
       <div class="legend-item"><span class="shape author" style="--c:#5B4BB7"></span>Автор</div>
       <div class="legend-item"><span class="shape intervention" style="--c:#C33472"></span>Вмешательство</div>
       <div class="legend-item"><span class="shape condition" style="--c:#4E8700"></span>Состояние</div>
+      <div class="legend-item"><span class="shape outcome" style="--c:#0072CE"></span>Исход / результат</div>
     </div>
-    <div class="edge-legend">
-      <span class="edge-legend-title">Сила связи · толщина</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#303A35; height:5px"></span>Высокая · точная / подтверждённая</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#303A35; height:3.2px"></span>Средняя · поле реестра</span>
-      <span class="edge-item"><span class="edge-line" style="--c:#303A35; height:1.8px"></span>Ограниченная · личность не подтверждена</span>
-    </div>
-    <div class="edge-legend" id="term-legend" hidden></div>
-    <p class="provenance">Связь исследования с публикацией основана на номере NCT в PubMed; имена авторов взяты из записи и не объединяются по совпадению. Названия статей, имена авторов, препаратов и состояний сохраняются в исходном написании, чтобы не исказить данные источника; автоматические перевод и транслитерация не применяются. Вмешательства и состояния взяты из ClinicalTrials.gov. Граф не оценивает эффективность и качество доказательств.</p>
+    <div class="edge-legend" id="relation-legend" aria-label="Типы связей"></div>
+    <p class="provenance">Цвет ребра кодирует тип связи; основание показано в легенде и карточке вершины. Толщина не кодирует оценку уверенности. Совпавший поисковый термин — только текстовый сигнал. Состояния и вмешательства из ClinicalTrials.gov нормализуются консервативно; исходные обозначения сохранены в карточке. Извлечённые результаты показаны как сообщены в реестре: сервис не оценивает эффективность, риск систематической ошибки или качество доказательств.</p>
     <div id="evidence-graph-data" hidden></div>
   </main>
   <script src="./evidence_graph_bundle.js"></script>

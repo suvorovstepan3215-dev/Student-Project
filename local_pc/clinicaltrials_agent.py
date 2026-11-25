@@ -32,6 +32,59 @@ def _date(value) -> str:
     return ""
 
 
+def _outcome_items(results: dict) -> list[dict]:
+    """Extract primary outcomes and reported measurements without interpretation."""
+    module = (results.get("outcomeMeasuresModule") or {}) if isinstance(results, dict) else {}
+    output = []
+    for measure in module.get("outcomeMeasures") or []:
+        if not isinstance(measure, dict):
+            continue
+        title = str(measure.get("title") or "").strip()
+        if not title:
+            continue
+        analyses = []
+        for analysis in measure.get("analyses") or []:
+            if not isinstance(analysis, dict):
+                continue
+            parts = []
+            for key, label in (("paramType", "Тип показателя"), ("paramValue", "Значение"), ("dispersionType", "Разброс"), ("dispersionValue", "Значение разброса"), ("ciLowerLimit", "Нижняя граница ДИ"), ("ciUpperLimit", "Верхняя граница ДИ"), ("pValue", "p-value"), ("groupsDescription", "Группы")):
+                value = analysis.get(key)
+                if value not in (None, ""):
+                    parts.append(f"{label}: {value}")
+            if parts:
+                analyses.append("; ".join(parts))
+        measurements = []
+        for result_class in measure.get("classes") or []:
+            if not isinstance(result_class, dict):
+                continue
+            for category in result_class.get("categories") or []:
+                if not isinstance(category, dict):
+                    continue
+                for entry in category.get("measurements") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    parts = [str(category.get("title") or "").strip()]
+                    for key, label in (("value", "значение"), ("spread", "разброс"), ("lowerLimit", "нижняя граница"), ("upperLimit", "верхняя граница"), ("comment", "примечание")):
+                        value = entry.get(key)
+                        if value not in (None, ""):
+                            parts.append(f"{label}: {value}")
+                    if any(parts):
+                        measurements.append("; ".join(part for part in parts if part))
+        output.append({
+            "type": str(measure.get("type") or ""),
+            "title": title,
+            "description": str(measure.get("description") or "").strip(),
+            "time_frame": str(measure.get("timeFrame") or "").strip(),
+            "unit_of_measure": str(measure.get("unitOfMeasure") or "").strip(),
+            "reporting_status": str(measure.get("reportingStatus") or "").strip(),
+            "analyses": analyses[:10],
+            "measurements": measurements[:20],
+        })
+        if len(output) >= 20:
+            break
+    return output
+
+
 def _to_item(study: dict) -> dict:
     protocol = study.get("protocolSection") or {}
     identification = protocol.get("identificationModule") or {}
@@ -40,6 +93,9 @@ def _to_item(study: dict) -> dict:
     conditions = protocol.get("conditionsModule") or {}
     design = protocol.get("designModule") or {}
     interventions = protocol.get("armsInterventionsModule") or {}
+    results_section = study.get("resultsSection") or {}
+    outcome_measures = _outcome_items(results_section)
+    enrollment = design.get("enrollmentInfo") or {}
     nct_id = str(identification.get("nctId") or "").strip()
     first_posted = _date((status.get("studyFirstPostDateStruct") or {}).get("date"))
     conditions_text = ", ".join(str(item).strip() for item in conditions.get("conditions") or [] if item)
@@ -73,7 +129,10 @@ def _to_item(study: dict) -> dict:
         ],
         "interventions": treatment_names,
         "primary_completion_date": _date((status.get("primaryCompletionDateStruct") or {}).get("date")),
-        "has_results": study.get("hasResults") is True,
+        "enrollment_count": enrollment.get("count"),
+        "enrollment_type": str(enrollment.get("type") or ""),
+        "has_results": study.get("hasResults") is True or bool(outcome_measures),
+        "outcome_measures": outcome_measures,
     }
 
 
