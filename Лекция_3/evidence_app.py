@@ -5,7 +5,7 @@ from datetime import date
 import streamlit as st
 
 import translator
-from evidence_graph import build_evidence_graph
+from evidence_graph import build_demo_evidence_graph, build_evidence_graph
 from evidence_graph_component import evidence_graph
 from evidence_labels import (
     article_type_ru,
@@ -46,7 +46,9 @@ h1 { font-size: 2.35rem !important; }
 [data-testid="stTabs"] button[aria-selected="true"] { color: #245C54; }
 [data-testid="stVerticalBlockBorderWrapper"] { background: #FFFFFF; border: 1px solid #DCE4E0; }
 [data-testid="stMetric"] { background: #FFFFFF; border: 1px solid #DCE4E0; padding: 0.8rem; }
-button[kind="primary"] { background: #245C54 !important; border-color: #245C54 !important; }
+button[kind="primary"] { background: #3F7A63 !important; border-color: #3F7A63 !important; color: #FFFFFF !important; font-weight: 650 !important; }
+button[kind="primary"]:hover { background: #356A55 !important; border-color: #356A55 !important; }
+button[kind="primary"]:focus-visible { outline: 3px solid #9BCBB4 !important; outline-offset: 2px; }
 </style>
 """,
     unsafe_allow_html=True,
@@ -97,6 +99,8 @@ literature_tab, medication_tab, radar_tab = st.tabs(
 
 with literature_tab:
     st.subheader("Найдите публикации по теме")
+    if st.button("Подставить пример запроса", key="fill_literature_example"):
+        st.session_state["literature_terms"] = "сахарный диабет 2 типа\nType 2 diabetes\nагонист рецептора GLP-1\nGLP-1 receptor agonist"
     raw_terms = st.text_area(
         "Термины или фразы — по одному на строку",
         placeholder="сахарный диабет 2 типа\nType 2 diabetes\nагонист рецептора GLP-1\nGLP-1 receptor agonist",
@@ -131,6 +135,8 @@ with medication_tab:
         "подтвердить безопасность комбинации. Отсутствие найденных публикаций не означает, что "
         "взаимодействия или противопоказания отсутствуют."
     )
+    if st.button("Подставить пример веществ", key="fill_medication_example"):
+        st.session_state["medication_names"] = "metformin, warfarin"
     raw_medicines = st.text_input(
         "Действующие вещества (МНН), через запятую",
         placeholder="например: metformin, warfarin",
@@ -168,6 +174,8 @@ with radar_tab:
         "Если PubMed не содержит ссылки на номер NCT, публикация может не попасть в эту карту. "
         "Сообщение «связанных записей не найдено» не означает, что публикаций не существует."
     )
+    if st.button("Подставить пример темы", key="fill_radar_example"):
+        st.session_state["radar_terms"] = "сахарный диабет 2 типа\nType 2 diabetes\nметформин\nmetformin"
     radar_terms_text = st.text_area(
         "Тема, заболевание или действующее вещество — по одному термину на строку",
         placeholder="сахарный диабет 2 типа\nType 2 diabetes\nагонист рецептора GLP-1\nGLP-1 receptor agonist",
@@ -193,6 +201,15 @@ with radar_tab:
             st.error(str(exc))
         except Exception:
             st.error("Не удалось построить карту. Проверьте подключение и доступность источников, затем повторите запрос.")
+    current_radar = st.session_state.get("evidence_radar")
+    if current_radar is None or not current_radar.trials:
+        st.markdown("#### Демонстрация графа")
+        st.info("Ниже показаны только вымышленные учебные данные для проверки графа. Это не настоящие исследования, авторы, препараты или медицинские результаты.")
+        evidence_graph(
+            build_demo_evidence_graph(),
+            height=760,
+            key="evidence_graph_demo",
+        )
 
 brief = st.session_state.get("evidence_brief")
 if brief is not None:

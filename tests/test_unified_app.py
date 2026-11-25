@@ -12,6 +12,11 @@ def test_unified_entry_renders_evidence_navigator_and_declares_modules():
     assert any("Навигатор по доказательствам" in item.value for item in app.title)
     assert "Карта научных связей" in [tab.label for tab in app.tabs]
     assert "транслитерация" in app.text_area[0].help.lower()
+    assert any(button.label == "Подставить пример запроса" for button in app.button)
+    assert any(button.label == "Подставить пример темы" for button in app.button)
+    assert any("Демонстрация графа" in item.value for item in app.markdown)
+    sampled = app.button(key="fill_radar_example").click().run(timeout=60)
+    assert sampled.text_area(key="radar_terms").value.startswith("сахарный диабет 2 типа")
     assert len(app.multiselect[0].options) == 9
     assert len(app.multiselect[0].value) == 7
     source = (ROOT / "app.py").read_text(encoding="utf-8")

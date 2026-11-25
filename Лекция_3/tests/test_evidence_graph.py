@@ -5,7 +5,7 @@ from types import SimpleNamespace
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT))
 
-from evidence_graph import build_evidence_graph  # noqa: E402
+from evidence_graph import build_demo_evidence_graph, build_evidence_graph  # noqa: E402
 
 
 def test_graph_builds_source_grounded_entity_types_and_relations():
@@ -82,3 +82,18 @@ def test_graph_rejects_non_nct_trials_and_respects_publication_cap():
     assert types.count("trial") == 2
     assert types.count("paper") == 1
     assert all(not node["id"].endswith("not-an-id") for node in graph["nodes"])
+
+
+def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():
+    graph = build_demo_evidence_graph()
+    assert len(graph["nodes"]) == 5
+    assert len(graph["links"]) == 4
+    assert {node["type"] for node in graph["nodes"]} == {
+        "trial",
+        "paper",
+        "author",
+        "intervention",
+        "condition",
+    }
+    assert all("Демонстрационные данные" in str(node) for node in graph["nodes"])
+    assert not any(node.get("url") for node in graph["nodes"])

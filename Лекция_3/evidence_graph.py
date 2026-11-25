@@ -127,6 +127,66 @@ def _author_nodes(paper: dict, paper_id: str, nodes: dict[str, dict], links: dic
         _add_link(links, paper_id, author_id, "author_name_unmatched")
 
 
+def build_demo_evidence_graph() -> dict:
+    """Собрать учебный граф с вымышленными данными для проверки интерфейса."""
+    nodes = [
+        {
+            "id": "demo-trial",
+            "type": "trial",
+            "label": "Пример клинического исследования",
+            "color": NODE_COLORS["trial"],
+            "value": 3.5,
+            "summary": "Учебная вершина для проверки вращения, масштаба и карточки сведений.",
+            "details": _details(Источник="Демонстрационные данные", Статус="Не реальное исследование"),
+        },
+        {
+            "id": "demo-paper",
+            "type": "paper",
+            "label": "Пример научной публикации",
+            "color": NODE_COLORS["paper"],
+            "value": 2.1,
+            "summary": "Эта публикация вымышлена и не является медицинским доказательством.",
+            "details": _details(Источник="Демонстрационные данные", Ограничение="Не реальная статья"),
+        },
+        {
+            "id": "demo-author",
+            "type": "author",
+            "label": "Автор (пример)",
+            "color": NODE_COLORS["author"],
+            "value": 1.1,
+            "identity_note": "Вымышленная вершина для демонстрации графа.",
+            "details": _details(Источник="Демонстрационные данные"),
+        },
+        {
+            "id": "demo-intervention",
+            "type": "intervention",
+            "label": "Препарат (пример)",
+            "color": NODE_COLORS["intervention"],
+            "value": 1.8,
+            "details": _details(Источник="Демонстрационные данные", Примечание="Не реальный препарат"),
+        },
+        {
+            "id": "demo-condition",
+            "type": "condition",
+            "label": "Изучаемое состояние (пример)",
+            "color": NODE_COLORS["condition"],
+            "value": 1.6,
+            "details": _details(Источник="Демонстрационные данные"),
+        },
+    ]
+    links = [
+        {"source": "demo-trial", "target": "demo-paper", "type": "trial_publication", "color": LINK_COLORS["trial_publication"]},
+        {"source": "demo-paper", "target": "demo-author", "type": "author_name_unmatched", "color": LINK_COLORS["author_name_unmatched"]},
+        {"source": "demo-trial", "target": "demo-intervention", "type": "registered_intervention", "color": LINK_COLORS["registered_intervention"]},
+        {"source": "demo-trial", "target": "demo-condition", "type": "registered_condition", "color": LINK_COLORS["registered_condition"]},
+    ]
+    return {
+        "nodes": nodes,
+        "links": links,
+        "meta": {"trial_count": 1, "paper_count": 1, "node_count": len(nodes), "link_count": len(links), "max_papers": MAX_PAPERS, "truncated_papers": 0},
+    }
+
+
 def build_evidence_graph(radar, *, max_papers: int = MAX_PAPERS) -> dict:
     """Вернуть узлы и связи в формате JSON, сохранив происхождение каждой связи."""
     max_papers = max(1, min(int(max_papers), MAX_PAPERS))
