@@ -15,6 +15,7 @@ const NODE_COLORS = {
   author: "#5B4BB7",
   intervention: "#C33472",
   condition: "#4E8700",
+  outcome: "#0072CE",
 };
 const TYPE_LABELS = {
   trial: "Клиническое исследование",
@@ -192,6 +193,7 @@ function renderNodeCard(node, onDismiss, onFocus) {
   card.appendChild(title);
   const focusButton = document.createElement("button");
   focusButton.className = "card-action";
+  focusButton.id = "focus-neighborhood";
   focusButton.type = "button";
   focusButton.textContent = "Показать окружение вершины";
   focusButton.addEventListener("click", onFocus);
@@ -271,6 +273,7 @@ function typeLabelColor(type) {
     author: "#2F2670",
     intervention: "#6A1B40",
     condition: "#315300",
+    outcome: "#004B87",
   }[type] || "#111827";
 }
 
@@ -343,6 +346,7 @@ function createGraph(initialData) {
   let activeTerms = new Set();
   let showUnmatchedTrials = false;
   let focusNodeId = null;
+  let searchQuery = "";
   let simulation = null;
   let linkForce = null;
   let refitTimer = null;
@@ -411,7 +415,19 @@ function createGraph(initialData) {
       : 0;
     const relevanceNote = hiddenUnmatched ? ` · скрыто без явного совпадения: ${hiddenUnmatched}` : "";
     const focusNote = focusNodeId ? " · показано окружение выбранной вершины" : "";
-    counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей${relevanceNote}${focusNote}`;
+    const searchNote = searchQuery.trim() ? ` · поиск: “${searchQuery.trim()}”` : "";
+    counter.textContent = `Показано ${visibleNodes.length} из ${nodes.length} вершин · ${visibleLinks.length} из ${links.length} связей${relevanceNote}${focusNote}${searchNote}`;
+    const stats = document.getElementById("graph-stats");
+    if (stats) {
+      const counts = visibleNodes.reduce((acc, node) => {
+        acc[node.type] = (acc[node.type] || 0) + 1;
+        return acc;
+      }, {});
+      const parts = ["trial", "paper", "author", "intervention", "condition", "outcome"]
+        .filter((type) => counts[type])
+        .map((type) => `${TYPE_LABELS[type]}: ${counts[type]}`);
+      stats.textContent = parts.length ? `Видимые вершины по типам: ${parts.join(" · ")}` : "Нет вершин под текущими фильтрами.";
+    }
     const exitButton = document.getElementById("exit-focus");
     const allGraphButton = document.getElementById("show-all-graph");
     const cardFocusButton = document.getElementById("focus-neighborhood");
@@ -514,6 +530,22 @@ function createGraph(initialData) {
       candidates = candidates.filter((node) => relevantIds.has(node.id));
     }
 
+    const query = searchQuery.trim().toLowerCase();
+    if (query) {
+      const tokens = query.split(/\s+/).filter(Boolean);
+      candidates = candidates.filter((node) => {
+        const haystack = [
+          node.id,
+          node.label,
+          node.summary,
+          node.url,
+          ...(node.query_terms || []),
+          ...((node.details || []).flatMap((entry) => [entry?.label, entry?.value])),
+        ].filter(Boolean).join(" ").toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
+      });
+    }
+
     let candidateIds = new Set(candidates.map((node) => node.id));
     if (focusNodeId && !candidateIds.has(focusNodeId)) focusNodeId = null;
     if (focusNodeId) {
@@ -540,7 +572,10 @@ function createGraph(initialData) {
       simulation.stop();
       linkForce.links(visibleLinks);
       simulation.nodes(visibleNodes);
-      if (visibleNodes.length) simulation.alpha(0.85).restart();
+      if (visibleNodes.length) {
+        const alpha = visibleNodes.length > 3000 ? 0.35 : visibleNodes.length > 1000 ? 0.55 : 0.85;
+        simulation.alpha(alpha).restart();
+      }
       if (fit) {
         if (refitTimer) window.clearTimeout(refitTimer);
         refitTimer = window.setTimeout(fitGraph, 300);
@@ -553,6 +588,16 @@ function createGraph(initialData) {
   function exportFilteredGraph() {
     const typeNames = [...activeTypes].map((type) => TYPE_LABELS[type] || type).join(", ") || "нет";
     const terms = [...activeTerms].join(", ") || "нет";
+    const countsByType = visibleNodes.reduce((acc, node) => {
+      const label = TYPE_LABELS[node.type] || node.type;
+      acc[label] = (acc[label] || 0) + 1;
+      return acc;
+    }, {});
+    const relationCounts = visibleLinks.reduce((acc, link) => {
+      const label = RELATION_LABELS[link.type] || link.type;
+      acc[label] = (acc[label] || 0) + 1;
+      return acc;
+    }, {});
     const lines = [
       "ГРАФ НАУЧНЫХ СВЯЗЕЙ — ВЫГРУЗКА ДЛЯ АНАЛИЗА",
       `Создано: ${new Date().toISOString()}`,
@@ -560,10 +605,17 @@ function createGraph(initialData) {
       `Связи: ${visibleLinks.length} из ${links.length}`,
       `Активные поисковые термины: ${terms}`,
       `Активные типы вершин: ${typeNames}`,
-      "",
-      "ПРИМЕЧАНИЕ: явное совпадение термина — лексический сигнал с указанными полями, не экспертная релевантность. Связи описывают происхождение/поля источника; числовой вероятности или оценки качества нет. Запись в реестре и зарегистрированный исход не доказывают пользу или вред.",
+      `Поисковый фильтр: ${searchQuery.trim() || "нет"}`,
       `Записи без явного совпадения включены: ${showUnmatchedTrials ? "да" : "нет"}`,
       `Фокус графа: ${focusNodeId ? (nodeById.get(focusNodeId)?.label || focusNodeId) : "весь граф"}`,
+      "",
+      "СВОДКА ПО ВИДИМЫМ ВЕРШИНАМ",
+      ...Object.entries(countsByType).sort((a, b) => b[1] - a[1]).map(([label, count]) => `- ${label}: ${count}`),
+      "",
+      "СВОДКА ПО СВЯЗЯМ",
+      ...Object.entries(relationCounts).sort((a, b) => b[1] - a[1]).map(([label, count]) => `- ${label}: ${count}`),
+      "",
+      "ПРИМЕЧАНИЕ: явное совпадение термина — лексический сигнал с указанными полями, не экспертная релевантность. Связи описывают происхождение/поля источника; числовой вероятности или оценки качества нет. Запись в реестре и зарегистрированный исход не доказывают пользу или вред. Перед клинической интерпретацией откройте первоисточник.",
       "",
       "ВЕРШИНЫ",
     ];
@@ -662,22 +714,33 @@ function createGraph(initialData) {
       entry.x >= -48 && entry.x <= width + 48 && entry.y >= -48 && entry.y <= height + 48
     );
     const visibleIds = new Set(visible.map((entry) => entry.node.id));
+    const activeFocusNode = selectedNode || hoverNode;
+    const highlightIds = new Set();
+    if (activeFocusNode) {
+      highlightIds.add(activeFocusNode.id);
+      for (const nextId of adjacencyById.get(activeFocusNode.id) || []) highlightIds.add(nextId);
+    }
+    const dimmed = highlightIds.size > 0;
+
     for (const link of visibleLinks) {
       const source = projected.get(link.source.id);
       const target = projected.get(link.target.id);
       if (!source || !target || (!visibleIds.has(source.node.id) && !visibleIds.has(target.node.id))) continue;
       const color = colorForLink(link);
+      const linkHighlighted = !dimmed || (highlightIds.has(source.node.id) && highlightIds.has(target.node.id));
       context.beginPath();
       context.moveTo(source.x, source.y);
       context.lineTo(target.x, target.y);
       context.strokeStyle = color;
-      context.globalAlpha = Math.max(0.58, Math.min(0.95, 0.76 + (source.perspective + target.perspective - 2) * 0.16));
-      context.lineWidth = Math.max(1.8, 2.6 * Math.min(source.perspective, target.perspective));
+      context.globalAlpha = linkHighlighted
+        ? Math.max(0.58, Math.min(0.95, 0.76 + (source.perspective + target.perspective - 2) * 0.16))
+        : 0.08;
+      context.lineWidth = Math.max(1.2, (linkHighlighted ? 2.6 : 1.4) * Math.min(source.perspective, target.perspective));
       context.setLineDash(link.type === "author_name_unmatched" ? [6, 4] : []);
       context.stroke();
       context.setLineDash([]);
       context.globalAlpha = 1;
-      if (["trial_publication", "cites"].includes(link.type)) drawArrow(source, target, color);
+      if (linkHighlighted && ["trial_publication", "cites"].includes(link.type)) drawArrow(source, target, color);
     }
 
     const orderedNodes = visible.sort((a, b) => a.depth - b.depth);
@@ -687,20 +750,23 @@ function createGraph(initialData) {
       const { node, x, y, perspective } = entry;
       const radius = Math.max(7, Math.min(28, nodeRadius(node) * zoom * perspective));
       screenNodes.push({ node, x, y, hitRadius: Math.max(18, radius + 7) });
+      const isSelected = selectedNode?.id === node.id;
+      const isHovered = hoverNode?.id === node.id;
+      const isHighlighted = !dimmed || highlightIds.has(node.id);
+      context.globalAlpha = isHighlighted ? 1 : 0.18;
       drawNodeShape(context, node, x, y, radius);
       context.fillStyle = colorForNode(node);
       context.fill();
-      context.strokeStyle = selectedNode?.id === node.id ? "#A4773D" : "#26383A";
-      context.lineWidth = selectedNode?.id === node.id ? 4.2 : 2.6;
+      context.strokeStyle = isSelected ? "#A4773D" : (isHovered ? "#245C54" : "#26383A");
+      context.lineWidth = isSelected ? 4.2 : (isHovered ? 3.4 : 2.6);
       context.stroke();
-      if (selectedNode?.id === node.id) positionNodeCard(x, y);
+      context.globalAlpha = 1;
+      if (isSelected) positionNodeCard(x, y);
 
-      const isSelected = selectedNode?.id === node.id;
-      const isHovered = hoverNode?.id === node.id;
-      if (visibleNodes.length <= 45 || zoom >= 0.42 || isSelected || isHovered) {
+      if (visibleNodes.length <= 45 || zoom >= 0.42 || isSelected || isHovered || isHighlighted) {
         const centerDistance = Math.hypot(x - (width / 2 + panX), y - (height / 2 + panY));
         const typePriority = node.type === "paper" ? 80 : node.type === "trial" ? 65 : 35;
-        const priority = (isSelected ? 100000 : 0) + (isHovered ? 50000 : 0) + typePriority - centerDistance * 0.08;
+        const priority = (isSelected ? 100000 : 0) + (isHovered ? 50000 : 0) + (isHighlighted ? 5000 : 0) + typePriority - centerDistance * 0.08;
         candidates.push({ node, x, y, radius, priority, isSelected, isHovered });
       }
     }
@@ -769,6 +835,9 @@ function createGraph(initialData) {
     activeTerms = new Set(allTerms);
     showUnmatchedTrials = Boolean(raw?.meta?.show_unmatched_default);
     focusNodeId = null;
+    searchQuery = "";
+    const searchInput = document.getElementById("node-search");
+    if (searchInput) searchInput.value = "";
     renderFilterControls(raw?.meta?.query_term_colors || {});
     visibleNodes = nodes;
     visibleLinks = links;
@@ -793,14 +862,15 @@ function createGraph(initialData) {
       .force("type-level-x", forceX((node) => node.layoutX).strength(0.075))
       .force("branch-y", forceY((node) => node.layoutY).strength(0.065))
       .force("depth-z", forceZ((node) => node.layoutZ).strength(0.045))
-      .force("collision", forceCollide((node) => nodeRadius(node) + 34).iterations(3))
-      .alphaDecay(nodes.length > 5000 ? 0.055 : 0.035)
-      .velocityDecay(0.32)
+      .force("collision", forceCollide((node) => nodeRadius(node) + 34).iterations(nodes.length > 1500 ? 1 : 3))
+      .alphaDecay(nodes.length > 5000 ? 0.06 : nodes.length > 1500 ? 0.045 : 0.035)
+      .alphaMin(nodes.length > 3000 ? 0.02 : nodes.length > 800 ? 0.008 : 0.001)
+      .velocityDecay(0.34)
       .on("tick", scheduleDraw);
     const warmupTicks = Math.max(12, Math.min(60, Math.floor(36000 / Math.max(1, nodes.length))));
     simulation.stop();
     for (let tick = 0; tick < warmupTicks; tick++) simulation.tick();
-    simulation.alpha(0.7).restart();
+    simulation.alpha(nodes.length > 3000 ? 0.25 : nodes.length > 1000 ? 0.45 : 0.7).restart();
     refreshVisibleGraph();
     fitGraph();
   }
@@ -897,7 +967,27 @@ function createGraph(initialData) {
     activeTypes = new Set(allTypes);
     showUnmatchedTrials = false;
     focusNodeId = null;
+    searchQuery = "";
+    const searchInput = document.getElementById("node-search");
+    if (searchInput) searchInput.value = "";
     renderFilterControls(termColorMap);
+    refreshVisibleGraph({ fit: true });
+  });
+  const searchInput = document.getElementById("node-search");
+  if (searchInput) {
+    let searchTimer = null;
+    searchInput.addEventListener("input", () => {
+      window.clearTimeout(searchTimer);
+      searchTimer = window.setTimeout(() => {
+        searchQuery = searchInput.value || "";
+        refreshVisibleGraph({ fit: true });
+      }, 180);
+    });
+  }
+  bindControl("node-search-clear", () => {
+    searchQuery = "";
+    const input = document.getElementById("node-search");
+    if (input) input.value = "";
     refreshVisibleGraph({ fit: true });
   });
   bindControl("show-all-graph", () => {

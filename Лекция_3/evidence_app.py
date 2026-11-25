@@ -390,11 +390,25 @@ if full_radar is not None:
         if not display_radar.trials and unmatched_links:
             st.info("Для сводки и списка сейчас включён строгий режим: явные совпадения не найдены. Полный граф ниже начнёт с неподтверждённых записей скрытыми; включите их внутри графа или переключателем выше.")
         st.markdown("#### Сводка перед графом")
-        summary_columns = st.columns(3)
-        summary_columns[0].metric("Завершено (статус реестра)", sum(count for status, count in summary_meta["trial_status_counts"].items() if status == "COMPLETED"))
-        summary_columns[1].metric("Исходы из результатов реестра", summary_meta["outcome_count"])
-        summary_columns[2].metric("Проверено ссылок NCT → PubMed", summary_meta["trials_with_linked_publications"])
-        st.caption("Завершённый статус не означает, что результаты опубликованы. Исходы ниже — дословно извлечённые поля реестра, без синтеза эффективности.")
+        completed_count = sum(count for status, count in summary_meta["trial_status_counts"].items() if status == "COMPLETED")
+        no_pub_count = max(0, summary_meta["trial_count"] - summary_meta["trials_with_linked_publications"])
+        summary_columns = st.columns(4)
+        summary_columns[0].metric("Завершено (статус реестра)", completed_count)
+        summary_columns[1].metric("С результатами в реестре", summary_meta["registry_results_count"])
+        summary_columns[2].metric("Со связью NCT → PubMed", summary_meta["trials_with_linked_publications"])
+        summary_columns[3].metric("Без найденной связи по NCT", no_pub_count)
+        st.caption(
+            "Сводка описывает найденные записи, а не качество доказательств. "
+            "«Нет связи по NCT» означает только отсутствие найденной связи в PubMed по этому идентификатору."
+        )
+        with st.expander("Как читать карту врачу/исследователю", expanded=False):
+            st.markdown(
+                "- **Сначала** проверьте исследования с явным совпадением термина, статусом и разделом результатов в реестре.\n"
+                "- **Затем** откройте связанные публикации PubMed и сравните реестровую запись с текстом статьи.\n"
+                "- **Проверьте** дизайн, популяцию, вмешательство, исходы, даты и первоисточник.\n"
+                "- **Не трактуйте** узел/ребро как доказательство эффективности, безопасности или клиническую рекомендацию.\n"
+                "- Используйте поиск по карте, фильтры и фокус на окружении вершины, чтобы быстро находить упоминания сущностей."
+            )
         top_columns = st.columns(2)
         for column, title, entries in (
             (top_columns[0], "Частые состояния в записях", summary_meta["top_conditions"]),
@@ -407,8 +421,17 @@ if full_radar is not None:
                         st.write(f"{entry['label']} · {entry['count']} записей")
                 else:
                     st.caption("Нет данных")
+        status_items = sorted(summary_meta["trial_status_counts"].items(), key=lambda item: (-item[1], item[0]))
+        if status_items:
+            with st.expander("Статусы исследований в текущей выборке"):
+                for status_code, count in status_items:
+                    st.write(f"{trial_status_ru(status_code)}: {count}")
         st.markdown("#### Интерактивный граф")
-        st.caption("Щёлкните поле графа: WASD или стрелки перемещают вид, перетаскивание вращает граф, колесо меняет масштаб, правая кнопка или Shift + перетаскивание — сдвигают вид. Названия появляются при приближении или наведении, клик открывает сведения. Цвет ребра показывает тип связи; его основание дано в легенде и выгрузке, числовой оценки уверенности нет.")
+        st.caption(
+            "Щёлкните поле графа: WASD или стрелки перемещают вид, перетаскивание вращает граф, колесо меняет масштаб, "
+            "правая кнопка или Shift + перетаскивание — сдвигают вид. Поиск по карте фильтрует вершины по NCT, PMID, названию, препарату или автору. "
+            "Клик открывает карточку; кнопка окружения показывает связанные вершины. Цвет ребра показывает тип связи; числовой оценки уверенности нет."
+        )
         evidence_graph(graph_data, height=920, key="evidence_graph_component")
         st.caption(
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
@@ -420,6 +443,25 @@ if full_radar is not None:
             st.caption(
                 f"Граф ограничивает число публикаций значением {graph_data['meta']['max_papers']}; подробный список ниже содержит все найденные исследования."
             )
+        with st.expander("Краткий текстовый отчёт для копирования"):
+            report_lines = [
+                "Навигационный отчёт по карте научных связей",
+                f"Запрос: {', '.join(full_radar.query_terms)}",
+                f"Исследований в выборке: {summary_meta['trial_count']}",
+                f"С явным совпадением: {summary_meta['matched_trial_count']}",
+                f"С результатами в реестре: {summary_meta['registry_results_count']}",
+                f"Со связью NCT → PubMed: {summary_meta['trials_with_linked_publications']}",
+                f"Исходов из раздела результатов: {summary_meta['outcome_count']}",
+                "",
+                "Частые состояния:",
+                *[f"- {entry['label']}: {entry['count']}" for entry in summary_meta["top_conditions"][:8]],
+                "",
+                "Частые вмешательства:",
+                *[f"- {entry['label']}: {entry['count']}" for entry in summary_meta["top_interventions"][:8]],
+                "",
+                "Примечание: отчёт описывает найденные записи и связи. Это не клиническая рекомендация и не оценка эффективности/безопасности.",
+            ]
+            st.text_area("Отчёт", "\n".join(report_lines), height=260)
     displayed_trials = display_radar.trials[:100]
     for index, link in enumerate(displayed_trials, start=1):
         trial = link.trial
@@ -447,18 +489,56 @@ if full_radar is not None:
             if trial.get("url"):
                 st.link_button("Открыть запись ClinicalTrials.gov", trial["url"])
             trial_facts = []
+            if trial.get("sponsor"):
+                sponsor_text = str(trial["sponsor"])
+                if trial.get("sponsor_class"):
+                    sponsor_text += f" ({trial['sponsor_class']})"
+                trial_facts.append(f"Спонсор: {sponsor_text}")
             if trial.get("published"):
                 trial_facts.append(f"Первое размещение: {trial['published']}")
+            if trial.get("study_start_date"):
+                trial_facts.append(f"Начало: {trial['study_start_date']}")
             if trial.get("primary_completion_date"):
                 trial_facts.append(f"Окончание основного этапа: {trial['primary_completion_date']}")
-            if trial.get("interventions"):
-                trial_facts.append(f"Вмешательства: {trial['interventions']}")
             if trial.get("enrollment_count") is not None:
-                trial_facts.append(f"Размер выборки при регистрации: {trial['enrollment_count']} ({trial.get('enrollment_type') or 'тип не указан'})")
+                trial_facts.append(f"Выборка: {trial['enrollment_count']} ({trial.get('enrollment_type') or 'тип не указан'})")
+            countries = trial.get("countries") or []
+            if countries:
+                countries_text = ", ".join(str(c) for c in countries[:6])
+                if len(countries) > 6:
+                    countries_text += f" (+{len(countries) - 6})"
+                trial_facts.append(f"Страны: {countries_text}")
+            if trial.get("location_count"):
+                trial_facts.append(f"Площадок: {trial['location_count']}")
             if trial.get("has_results"):
                 trial_facts.append("В реестре есть раздел результатов; наличие не означает подтверждение пользы")
             if trial_facts:
                 st.write(" · ".join(trial_facts))
+            eligibility = trial.get("eligibility") or {}
+            eligibility_bits = []
+            if eligibility.get("sex"):
+                eligibility_bits.append(f"пол: {eligibility['sex']}")
+            if eligibility.get("minimum_age") or eligibility.get("maximum_age"):
+                eligibility_bits.append(f"возраст: {eligibility.get('minimum_age') or '?'}–{eligibility.get('maximum_age') or '?'}")
+            if eligibility.get("healthy_volunteers") is True:
+                eligibility_bits.append("здоровые добровольцы: да")
+            elif eligibility.get("healthy_volunteers") is False:
+                eligibility_bits.append("здоровые добровольцы: нет")
+            if eligibility_bits:
+                st.caption("Критерии включения (кратко): " + "; ".join(eligibility_bits))
+            if trial.get("interventions"):
+                st.caption(f"Вмешательства: {trial['interventions']}")
+            primary_outcomes = trial.get("primary_outcomes") or []
+            if primary_outcomes:
+                with st.expander(f"Первичные исходы по протоколу · {len(primary_outcomes)}"):
+                    for outcome in primary_outcomes:
+                        if not isinstance(outcome, dict):
+                            continue
+                        st.markdown(f"**{outcome.get('measure') or 'Исход'}**")
+                        if outcome.get("time_frame"):
+                            st.caption(f"Срок: {outcome['time_frame']}")
+                        if outcome.get("description"):
+                            st.write(outcome["description"])
             if trial.get("summary"):
                 st.markdown("**Краткое описание записи**")
                 st.write(trial["summary"])

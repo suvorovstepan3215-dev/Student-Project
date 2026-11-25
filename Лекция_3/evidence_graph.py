@@ -8,7 +8,7 @@ import re
 from collections import Counter
 from typing import Any
 
-from evidence_labels import intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
+from evidence_labels import article_type_ru, intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
 from evidence_relevance import match_query_terms, normalize_match_text
 
 NODE_COLORS = {
@@ -309,6 +309,33 @@ def build_evidence_graph(
         outcome_match_summary = "; ".join(
             str(item.get("title") or "") for item in result_measures[:5] if isinstance(item, dict)
         )
+        eligibility = trial.get("eligibility") or {}
+        eligibility_parts = []
+        sex = _text(eligibility.get("sex"), 40)
+        if sex:
+            eligibility_parts.append(f"пол: {sex}")
+        min_age = _text(eligibility.get("minimum_age"), 40)
+        max_age = _text(eligibility.get("maximum_age"), 40)
+        if min_age or max_age:
+            eligibility_parts.append(f"возраст: {min_age or '?'}–{max_age or '?'}")
+        healthy = eligibility.get("healthy_volunteers")
+        if healthy is True:
+            eligibility_parts.append("здоровые добровольцы: да")
+        elif healthy is False:
+            eligibility_parts.append("здоровые добровольцы: нет")
+        countries = trial.get("countries") or []
+        countries_text = ", ".join(_text(country, 60) for country in countries[:8])
+        if len(countries) > 8:
+            countries_text += f" (+{len(countries) - 8})"
+        primary_outcomes = trial.get("primary_outcomes") or []
+        primary_outcome_titles = "; ".join(
+            _text(item.get("measure"), 180) for item in primary_outcomes[:3] if isinstance(item, dict) and item.get("measure")
+        )
+        sponsor = _text(trial.get("sponsor"), 180)
+        sponsor_class = _text(trial.get("sponsor_class"), 80)
+        sponsor_text = sponsor
+        if sponsor and sponsor_class:
+            sponsor_text = f"{sponsor} ({sponsor_class})"
         if not _add_node(
             nodes,
             {
@@ -330,11 +357,19 @@ def build_evidence_graph(
                     Фаза=study_phase_ru(trial.get("study_phases")),
                     Тип=study_type_ru(trial.get("study_type")),
                     **{
+                        "Спонсор / организатор": sponsor_text,
                         "Первое размещение": trial.get("published"),
+                        "Дата начала": trial.get("study_start_date"),
                         "Основной этап завершён": trial.get("primary_completion_date"),
+                        "Дата завершения": trial.get("completion_date"),
                         "Размер выборки (регистрация)": trial.get("enrollment_count"),
+                        "Тип набора": trial.get("enrollment_type"),
+                        "Критерии включения (кратко)": "; ".join(eligibility_parts),
+                        "Страны / центры": (f"{countries_text}" + (f" · площадок: {trial.get('location_count')}" if trial.get("location_count") else "")) if (countries_text or trial.get("location_count")) else "",
+                        "Первичные исходы по протоколу": primary_outcome_titles,
                         "Первичные исходы в реестре": outcome_match_summary,
                         "Результаты в реестре": "Да" if trial.get("has_results") else "Нет / не указано",
+                        "Навигация": "Проверьте дизайн, популяцию, исходы и первоисточник перед интерпретацией.",
                     },
                 ),
             },
@@ -456,6 +491,10 @@ def build_evidence_graph(
             openalex_id = _text(paper.get("openalex_work_id"), 200)
             if openalex_id:
                 paper_node_by_openalex_id[openalex_id.rsplit("/", 1)[-1]] = paper_id
+            article_types = [article_type_ru(value) for value in (paper.get("article_types") or []) if _text(value, 120)]
+            authors_short = _text(paper.get("authors"), 260)
+            if not authors_short:
+                authors_short = ", ".join(_text(a, 80) for a in (paper.get("authors_list") or [])[:6])
             if not _add_node(
                 nodes,
                 {
@@ -473,8 +512,11 @@ def build_evidence_graph(
                         DOI=paper.get("doi"),
                         Дата=paper.get("published"),
                         Журнал=paper.get("venue"),
+                        Авторы=authors_short,
+                        **{"Тип публикации": ", ".join(article_types[:4])},
                         Цитирования=(str(citation_count) if citation_count is not None else "нет метрики в источнике"),
                         **{"Источник числа цитирований": "OpenAlex" if citation_count is not None else "не получено"},
+                        Навигация="Откройте первоисточник и оцените дизайн, популяцию и ограничения исследования.",
                     ),
                     "citation_count": citation_count,
                     "openalex_work_id": openalex_id,
