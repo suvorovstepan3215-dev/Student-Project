@@ -15,7 +15,16 @@ from evidence_labels import (
     study_type_ru,
     trial_status_ru,
 )
-from evidence_navigator import DEFAULT_SOURCES, parse_medicines, parse_terms, search_evidence
+from evidence_navigator import (
+    DEFAULT_SOURCES,
+    annotate_evidence_matches,
+    compare_drugs,
+    not_checked_summary,
+    parse_medicines,
+    parse_terms,
+    search_drug_profile,
+    search_evidence,
+)
 from evidence_radar import search_trial_publications
 from evidence_relevance import match_query_terms
 from scraper import SOURCE_NAMES
@@ -95,8 +104,8 @@ if date_from > date_to:
     st.error("Начальная дата должна быть не позже конечной даты.")
     st.stop()
 
-literature_tab, medication_tab, radar_tab = st.tabs(
-    ["Поиск публикаций", "Лекарственная литература", "Карта научных связей"]
+literature_tab, medication_tab, drug_card_tab, compare_tab, radar_tab = st.tabs(
+    ["Поиск публикаций", "Лекарственная литература", "Карточка препарата", "Сравнение", "Карта научных связей"]
 )
 
 with literature_tab:
@@ -165,6 +174,241 @@ with medication_tab:
             st.error(str(exc))
         except Exception:
             st.error("Не удалось выполнить поиск. Проверьте подключение и доступность источников, затем повторите запрос.")
+
+with drug_card_tab:
+    st.subheader("Карточка препарата: применения и упоминания")
+    st.write(
+        "Навигационный режим: собирает, где препарат/МНН упоминается в реестрах исследований, "
+        "каталоге клинических рекомендаций и научной литературе. Это не проверка показаний, "
+        "не проверка взаимодействий и не клиническая рекомендация."
+    )
+    drug_name = st.text_input(
+        "МНН или название препарата",
+        placeholder="metformin",
+        key="drug_card_name",
+        help="Лучше вводить МНН латиницей. Можно добавить синонимы/русский вариант ниже.",
+    )
+    drug_synonyms_raw = st.text_area(
+        "Синонимы / альтернативные названия (по одному на строку)",
+        placeholder="метформин\nGlucophage",
+        key="drug_card_synonyms",
+        height=90,
+    )
+    drug_rows = st.slider("Максимум записей на слой", 5, 20, 10, key="drug_card_rows")
+    if st.button("Собрать карточку препарата", type="primary", key="run_drug_card"):
+        try:
+            synonyms = [line.strip() for line in drug_synonyms_raw.splitlines() if line.strip()]
+            with st.spinner("Собираю карточку препарата по слоям источников…"):
+                st.session_state["drug_profile"] = search_drug_profile(
+                    drug_name=drug_name,
+                    synonyms=synonyms,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=drug_rows,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось собрать карточку препарата. Проверьте доступность источников и попробуйте снова.")
+
+    profile = st.session_state.get("drug_profile")
+    if profile:
+        st.divider()
+        st.markdown(f"### {profile['drug_name']}")
+        st.caption("Слои разделены по типу доказательности/источника. Пересечение слоёв не означает клиническое подтверждение.")
+        layer_labels = {
+            "official_indications": ("Официальные показания", "зарегистрировано / инструкция"),
+            "studies": ("Изучалось в исследованиях", "реестр ClinicalTrials.gov"),
+            "guidelines": ("Упоминается в КР / каталоге", "каталог КР Минздрава"),
+            "literature": ("Упоминается в литературе", "PubMed / Europe PMC / OpenAlex / Crossref"),
+            "safety_mentions": ("Упоминания безопасности", "поиск упоминаний, не проверка взаимодействий"),
+        }
+        summary_cols = st.columns(5)
+        for col, (key, (label, _)) in zip(summary_cols, layer_labels.items()):
+            layer = profile["layers"].get(key, {})
+            count = len(layer.get("items", []))
+            col.metric(label, count if key != "official_indications" else "внешняя проверка")
+        with st.expander("Что не проверялось в карточке препарата"):
+            for note in profile.get("not_checked", []):
+                st.write(f"- {note}")
+
+        for key, (label, subtitle) in layer_labels.items():
+            layer = profile["layers"].get(key, {})
+            items = layer.get("items", [])
+            with st.container(border=True):
+                st.markdown(f"#### {label}")
+                st.caption(f"{subtitle} · {layer.get('note', '')}")
+                if layer.get("errors"):
+                    for err in layer["errors"]:
+                        st.warning(f"{SOURCE_NAMES.get(err.get('source',''), err.get('source','Источник'))}: {err.get('message','ошибка')}")
+                if layer.get("warnings"):
+                    for warn in layer["warnings"][:5]:
+                        st.caption(f"Предупреждение: {warn.get('message','')}")
+                if key == "official_indications":
+                    st.info("В этой версии нет автоматического извлечения показаний из инструкции/ГРЛС. Используйте официальные источники ниже и сверяйте дату редакции инструкции.")
+                    for link in layer.get("external_links", []):
+                        st.link_button(link["label"], link["url"])
+                elif not items:
+                    if layer.get("errors"):
+                        st.info("Данные слоя неполные из-за ошибок источников; это не означает отсутствие упоминаний.")
+                    else:
+                        st.info("Упоминаний в этом слое не найдено в выбранном диапазоне/источниках.")
+                else:
+                    for idx, item in enumerate(items[:15], start=1):
+                        title = item.get("title") or "Запись без названия"
+                        st.markdown(f"**{idx}. {title}**")
+                        meta = [SOURCE_NAMES.get(item.get("source"), item.get("source", "Источник"))]
+                        if item.get("published"):
+                            meta.append(str(item["published"]))
+                        if item.get("trial_id"):
+                            meta.append(f"NCT: {item['trial_id']}")
+                        if item.get("doi"):
+                            meta.append(f"DOI: {item['doi']}")
+                        if item.get("icd_codes"):
+                            meta.append(f"МКБ-10: {item['icd_codes']}")
+                        st.caption(" · ".join(meta))
+                        if item.get("match_explanation"):
+                            st.caption(f"Почему найдено: {item['match_explanation']}")
+                        if item.get("provenance_notice"):
+                            st.caption(item["provenance_notice"])
+                        if item.get("study_status"):
+                            st.caption(f"Статус реестра: {trial_status_ru(item['study_status'])}")
+                        if item.get("url"):
+                            st.link_button("Открыть первоисточник", item["url"])
+                        summary = str(item.get("summary") or item.get("abstract") or "").strip()
+                        if summary:
+                            st.write(summary[:700] + ("…" if len(summary) > 700 else ""))
+                        st.divider()
+
+        report_lines = [
+            "Карточка препарата — навигационный отчёт",
+            f"Препарат: {profile['drug_name']}",
+            f"Термины: {', '.join(profile['query_terms'])}",
+            f"Период: {date_from.isoformat()} — {date_to.isoformat()}",
+            "",
+        ]
+        for key, (label, _) in layer_labels.items():
+            layer = profile["layers"].get(key, {})
+            report_lines.append(f"[{label}]")
+            report_lines.append(layer.get("note", ""))
+            if key == "official_indications":
+                report_lines.append("Автоматическое извлечение не подключено; проверьте ГРЛС/инструкцию.")
+            for item in layer.get("items", [])[:10]:
+                report_lines.append(f"- {item.get('title','Без названия')} | {item.get('url','')} | {item.get('match_explanation','')}")
+            if not layer.get("items") and key != "official_indications":
+                report_lines.append("- Упоминаний не найдено / слой неполный.")
+            report_lines.append("")
+        report_lines.append("Ограничения:")
+        report_lines.extend([f"- {n}" for n in profile.get("not_checked", [])])
+        with st.expander("Текстовый отчёт карточки для копирования"):
+            st.text_area("Отчёт карточки", "\n".join(report_lines), height=280, key="drug_card_report")
+
+with compare_tab:
+    st.subheader("Сравнение двух препаратов/вмешательств")
+    st.write(
+        "Навигационное сравнение ландшафтов данных: где упоминаются, в каких исследованиях/КР/публикациях. "
+        "Это не сравнение эффективности и не рекомендация по выбору терапии."
+    )
+    col_a, col_b = st.columns(2)
+    with col_a:
+        drug_a = st.text_input("Препарат A (МНН)", placeholder="metformin", key="compare_a")
+    with col_b:
+        drug_b = st.text_input("Препарат B (МНН)", placeholder="semaglutide", key="compare_b")
+    compare_rows = st.slider("Максимум записей на слой", 5, 15, 8, key="compare_rows")
+    if st.button("Сравнить", type="primary", key="run_compare"):
+        try:
+            with st.spinner("Собираю навигационное сравнение…"):
+                st.session_state["drug_comparison"] = compare_drugs(
+                    drug_a=drug_a, drug_b=drug_b,
+                    date_from=date_from, date_to=date_to, rows=compare_rows,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось выполнить сравнение. Проверьте доступность источников.")
+
+    comparison = st.session_state.get("drug_comparison")
+    if comparison:
+        st.divider()
+        pa, pb = comparison["profile_a"], comparison["profile_b"]
+        st.markdown(f"### {comparison['drug_a']}  vs  {comparison['drug_b']}")
+        with st.expander("Что не проверялось при сравнении"):
+            for note in comparison.get("not_checked", []):
+                st.write(f"- {note}")
+        layer_labels = {
+            "official_indications": "Официальные показания",
+            "studies": "Исследования",
+            "guidelines": "КР / каталог",
+            "literature": "Литература",
+            "safety_mentions": "Упоминания безопасности",
+        }
+        # Summary table
+        rows = []
+        for key, label in layer_labels.items():
+            ca = len(pa["layers"].get(key, {}).get("items", []))
+            cb = len(pb["layers"].get(key, {}).get("items", []))
+            if key == "official_indications":
+                ca, cb = "внешняя проверка", "внешняя проверка"
+            rows.append({"Слой": label, comparison["drug_a"]: ca, comparison["drug_b"]: cb})
+        st.table(rows)
+        st.caption("Числа показывают количество найденных записей в навигационных слоях, не качество доказательств и не превосходство препарата.")
+
+        detail_cols = st.columns(2)
+        for col, p, name in ((detail_cols[0], pa, comparison["drug_a"]), (detail_cols[1], pb, comparison["drug_b"])):
+            with col:
+                st.markdown(f"#### {name}")
+                for key, label in layer_labels.items():
+                    layer = p["layers"].get(key, {})
+                    items = layer.get("items", [])
+                    with st.expander(f"{label} · {len(items) if key != 'official_indications' else 'внешняя проверка'}"):
+                        st.caption(layer.get("note", ""))
+                        if key == "official_indications":
+                            for link in layer.get("external_links", []):
+                                st.link_button(link["label"], link["url"], key=f"cmp_{name}_{key}_{link['label']}")
+                        else:
+                            for item in items[:8]:
+                                st.write(f"- [{item.get('title','Без названия')}]({item.get('url')})" if item.get("url") else f"- {item.get('title','Без названия')}")
+                                if item.get("match_explanation"):
+                                    st.caption(f"  Почему найдено: {item['match_explanation']}")
+
+        # Combined graph from studies
+        st.markdown("#### Сравнительный граф по исследованиям")
+        st.caption("Граф строится по исследованиям ClinicalTrials.gov, найденным для обоих препаратов. Цвет термина показывает, к какому запросу относится совпадение. Это навигация по реестру, не сравнение эффективности.")
+        try:
+            from evidence_radar import search_trial_publications
+            combined_radar = search_trial_publications(
+                terms=[comparison["drug_a"], comparison["drug_b"]],
+                date_from=date_from,
+                date_to=date_to,
+                trial_limit=min(20, int(compare_rows) * 2),
+                publications_per_trial=5,
+                pubmed_check_limit=20,
+            )
+            if combined_radar.trials:
+                cmp_graph = build_evidence_graph(combined_radar)
+                evidence_graph(cmp_graph, height=720, key="compare_graph")
+                st.caption(f"Вершин: {cmp_graph['meta']['node_count']} · связей: {cmp_graph['meta']['link_count']}")
+            else:
+                st.info("Для сравнительного графа не найдено исследований в выбранном диапазоне.")
+        except Exception:
+            st.warning("Не удалось построить сравнительный граф. Проверьте доступность ClinicalTrials.gov/PubMed.")
+
+        report_lines = [
+            "Сравнительный навигационный отчёт",
+            f"A: {comparison['drug_a']}",
+            f"B: {comparison['drug_b']}",
+            f"Период: {date_from.isoformat()} — {date_to.isoformat()}",
+            "",
+        ]
+        for key, label in layer_labels.items():
+            ca = len(pa["layers"].get(key, {}).get("items", []))
+            cb = len(pb["layers"].get(key, {}).get("items", []))
+            report_lines.append(f"{label}: {comparison['drug_a']}={ca}, {comparison['drug_b']}={cb}")
+        report_lines.append("")
+        report_lines.append("Ограничения:")
+        report_lines.extend([f"- {n}" for n in comparison.get("not_checked", [])])
+        with st.expander("Текстовый отчёт сравнения"):
+            st.text_area("Отчёт сравнения", "\n".join(report_lines), height=220, key="compare_report")
 
 with radar_tab:
     st.subheader("Клинические исследования и связанные публикации")
@@ -271,7 +515,13 @@ if brief is not None:
         metric_columns[1].metric("Источников ответили", f"{ok_sources}/{len(brief.source_statuses)}")
         metric_columns[2].metric("С ошибкой", error_sources)
         st.caption("Выдержки сформированы локально; совпадающие записи объединены по идентификаторам.")
-        for index, item in enumerate(brief.items, start=1):
+        annotated_items = annotate_evidence_matches(list(brief.items), list(getattr(brief, "query_terms", []) or []))
+        with st.expander("Что проверялось и чего не проверялось"):
+            st.markdown("**Проверялось:** выбранные источники, текстовые поля заголовка/аннотации/метаданных, явные совпадения терминов.")
+            st.markdown("**Не проверялось:**")
+            for note in not_checked_summary(mode=brief.mode, selected_sources=list(brief.source_statuses.keys()), query_terms=list(getattr(brief, "query_terms", []) or [])):
+                st.write(f"- {note}")
+        for index, item in enumerate(annotated_items, start=1):
             title = item.get("title") or "Публикация без названия"
             with st.container(border=True):
                 st.text(f"{index}. {title}")
@@ -299,6 +549,8 @@ if brief is not None:
                 if evidence_sources:
                     indexed_elsewhere = ", ".join(SOURCE_NAMES.get(sid, sid) for sid in evidence_sources)
                     st.caption(f"Дубликаты/совпадения метаданных также найдены в: {indexed_elsewhere}")
+                if item.get("match_explanation"):
+                    st.caption(f"Почему найдено: {item['match_explanation']}")
                 if item.get("study_status"):
                     st.caption(f"Статус записи исследования: {trial_status_ru(item['study_status'])} · реестровая запись не является публикацией результатов")
                 summary = str(item.get("summary") or "").strip()
