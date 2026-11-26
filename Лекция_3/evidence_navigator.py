@@ -12,9 +12,15 @@ from datetime import date
 from typing import Callable
 
 import clinicaltrials_agent
-from main import process_items
+from drug_entity import expand_drug_terms, resolve_drug_entity
 from scraper import SOURCES, clean_sources
 from validation import clean_topics
+
+
+def _default_search_runner():
+    from main import process_items
+
+    return process_items
 
 MEDICATION_SAFETY_TERMS = (
     "drug interaction",
@@ -153,7 +159,7 @@ def search_evidence(
     date_to: date,
     rows: int = 15,
     sources: list[str] | None = None,
-    search_runner: Callable = process_items,
+    search_runner: Callable | None = None,
 ) -> EvidenceBrief:
     """Run a bounded, local-extractive, source-linked evidence workflow."""
     if mode not in {"literature", "medication_safety"}:
@@ -192,6 +198,8 @@ def search_evidence(
             warnings=list(getattr(fetched, "warnings", [])),
             source_statuses={"clinicaltrials": "ok"},
         )
+    if search_runner is None:
+        search_runner = _default_search_runner()
     result = search_runner(
         topics=topics,
         sources=selected_sources,
@@ -294,14 +302,17 @@ def search_drug_profile(
     date_from: date,
     date_to: date,
     rows: int = 12,
-    search_runner: Callable = process_items,
+    search_runner: Callable | None = None,
 ) -> dict:
     """Build a navigation card for a drug/substance across evidence layers."""
     names = clean_topics([drug_name, *(synonyms or [])])
     if not names:
         raise ValueError("Введите название препарата или МНН.")
-    primary = names[0]
-    query_terms = list(dict.fromkeys(names))
+    entity = resolve_drug_entity(names[0])
+    expanded = expand_drug_terms(names[0], limit=6)
+    user_terms = [name for name in names[1:] if name]
+    query_terms = list(dict.fromkeys([*expanded, *user_terms]))[:8]
+    primary = entity.get("canonical_mnn") or names[0]
 
     studies = search_evidence(
         mode="literature",
@@ -343,6 +354,7 @@ def search_drug_profile(
     return {
         "drug_name": primary,
         "query_terms": query_terms,
+        "entity": entity,
         "layers": {
             "official_indications": {
                 "layer": "official_indications",
@@ -373,7 +385,7 @@ def compare_drugs(
     date_from: date,
     date_to: date,
     rows: int = 12,
-    search_runner: Callable = process_items,
+    search_runner: Callable | None = None,
 ) -> dict:
     """Compare two substances as navigation landscapes, not treatment advice."""
     names_a = clean_topics([drug_a])

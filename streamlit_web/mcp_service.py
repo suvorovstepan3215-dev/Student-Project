@@ -7,6 +7,10 @@ external source contents and availability can change between identical calls.
 from datetime import date
 from typing import Optional
 
+from drug_entity import expand_drug_terms, resolve_drug_entity as _resolve_drug_entity, search_drug_dictionary
+from evidence_graph import build_evidence_graph
+from evidence_navigator import annotate_evidence_matches, not_checked_summary
+from evidence_radar import search_trial_publications
 from scraper import SOURCE_NAMES, SOURCES, clean_sources, fetch_source, get_new_items
 from summarizer import summarize_with_details
 from utils import load_config, resolve_date_range
@@ -125,3 +129,185 @@ def summarize_text(text: str, max_sentences: int = 3) -> dict:
         "notice": result.notice,
         "max_sentences": max_sentences,
     }
+
+
+def resolve_drug_entity(name: str) -> dict:
+    """Resolve a drug name/synonym to a curated entity record."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("Поле «name» должно содержать непустой текст.")
+    entity = _resolve_drug_entity(name.strip())
+    entity["search_terms"] = expand_drug_terms(name.strip(), limit=6)
+    entity["dictionary_matches"] = search_drug_dictionary(name.strip(), limit=5)
+    return entity
+
+
+def _snippet_around(text: str, query_terms: list[str], *, window: int = 180) -> str:
+    haystack = str(text or "")
+    lower = haystack.casefold()
+    for term in query_terms:
+        needle = str(term or "").casefold().strip()
+        if not needle:
+            continue
+        idx = lower.find(needle)
+        if idx >= 0:
+            start = max(0, idx - window // 3)
+            end = min(len(haystack), idx + len(needle) + window)
+            snippet = haystack[start:end].strip()
+            if start > 0:
+                snippet = "…" + snippet
+            if end < len(haystack):
+                snippet = snippet + "…"
+            return snippet
+    return haystack[:window].strip() + ("…" if len(haystack) > window else "")
+
+
+def search_guideline_mentions(
+    query: list[str],
+    rows: int = 20,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    icd: Optional[str] = None,
+) -> dict:
+    """Search clinical guideline catalog mentions with provenance and snippets."""
+    topics = clean_topics(query)
+    bounded_int(rows, "rows", 1, 100)
+    start, end = resolve_dates(date_from, date_to)
+    search_terms = list(topics)
+    if icd and str(icd).strip():
+        search_terms.append(str(icd).strip())
+    items = fetch_source("minzdrav", search_terms, rows, start, end)
+    mentions = []
+    for raw in items:
+        item = dict(raw)
+        text = " ".join([str(item.get("title") or ""), str(item.get("abstract") or ""), str(item.get("icd_codes") or "")])
+        matched = [term for term in topics if term.casefold() in text.casefold()]
+        mention = {
+            "source": item.get("source", "minzdrav"),
+            "identifier": item.get("identifier"),
+            "title": item.get("title"),
+            "url": item.get("url"),
+            "published": item.get("published"),
+            "date_precision": item.get("date_precision"),
+            "provenance": item.get("provenance"),
+            "provenance_notice": item.get("provenance_notice"),
+            "content_kind": item.get("content_kind"),
+            "full_text_available": bool(item.get("full_text_available")),
+            "icd_codes": item.get("icd_codes"),
+            "age_category": item.get("age_category"),
+            "version": item.get("version"),
+            "official_id": item.get("official_id"),
+            "matched_terms": matched,
+            "match_fields": ["Название/метаданные карточки КР"] if matched else [],
+            "fragment": _snippet_around(text, topics),
+            "fragment_type": "metadata_snippet",
+            "as_of": end.isoformat(),
+        }
+        mentions.append(mention)
+    return {
+        "query": topics,
+        "icd": str(icd).strip() if icd else "",
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "count": len(mentions),
+        "items": mentions,
+        "not_checked": not_checked_summary(mode="literature", selected_sources=["minzdrav"], query_terms=topics),
+        **items.diagnostics(),
+    }
+
+
+def build_evidence_subgraph(
+    query: list[str],
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    trial_limit: int = 20,
+    publications_per_trial: int = 5,
+    pubmed_check_limit: int = 20,
+    focus: Optional[str] = None,
+    depth: int = 1,
+) -> dict:
+    """Build a bounded evidence subgraph for an agent or UI."""
+    topics = clean_topics(query)
+    bounded_int(trial_limit, "trial_limit", 1, 100)
+    bounded_int(publications_per_trial, "publications_per_trial", 1, 20)
+    bounded_int(pubmed_check_limit, "pubmed_check_limit", 0, 100)
+    bounded_int(depth, "depth", 1, 3)
+    start, end = resolve_dates(date_from, date_to)
+    radar = search_trial_publications(
+        terms=topics,
+        date_from=start,
+        date_to=end,
+        trial_limit=trial_limit,
+        publications_per_trial=publications_per_trial,
+        pubmed_check_limit=pubmed_check_limit,
+    )
+    graph = build_evidence_graph(radar)
+    focus_text = str(focus or "").strip().casefold()
+    if focus_text:
+        nodes = graph.get("nodes", [])
+        focus_ids = {n["id"] for n in nodes if focus_text in str(n.get("label", "")).casefold() or focus_text in str(n.get("id", "")).casefold()}
+        if focus_ids:
+            adjacency = {}
+            for link in graph.get("links", []):
+                adjacency.setdefault(link["source"], set()).add(link["target"])
+                adjacency.setdefault(link["target"], set()).add(link["source"])
+            seen = set(focus_ids)
+            frontier = set(focus_ids)
+            for _ in range(depth):
+                next_frontier = set()
+                for node_id in frontier:
+                    for nb in adjacency.get(node_id, set()):
+                        if nb not in seen:
+                            seen.add(nb)
+                            next_frontier.add(nb)
+                frontier = next_frontier
+            graph["nodes"] = [n for n in graph.get("nodes", []) if n["id"] in seen]
+            node_ids = {n["id"] for n in graph["nodes"]}
+            graph["links"] = [l for l in graph.get("links", []) if l["source"] in node_ids and l["target"] in node_ids]
+            graph["meta"]["focus"] = focus
+            graph["meta"]["focus_depth"] = depth
+            graph["meta"]["focus_node_count"] = len(focus_ids)
+    graph["meta"]["query"] = topics
+    graph["meta"]["not_clinical_advice"] = True
+    graph["meta"]["provenance_note"] = "Каждая связь имеет relation_basis; отсутствие связи не означает отсутствие доказательств."
+    return {
+        "query": topics,
+        "date_from": start.isoformat(),
+        "date_to": end.isoformat(),
+        "graph": graph,
+        "not_checked": not_checked_summary(mode="literature", selected_sources=["clinicaltrials", "pubmed"], query_terms=topics),
+    }
+
+
+def get_entity_neighbors(graph: dict, node_id: str = "", query: str = "", depth: int = 1) -> dict:
+    """Return neighbors of a node in a previously built subgraph."""
+    bounded_int(depth, "depth", 1, 3)
+    nodes = list((graph or {}).get("nodes", []))
+    links = list((graph or {}).get("links", []))
+    node_by_id = {n.get("id"): n for n in nodes if n.get("id")}
+    focus_ids = set()
+    if node_id and node_id in node_by_id:
+        focus_ids.add(node_id)
+    q = str(query or "").strip().casefold()
+    if q:
+        for n in nodes:
+            if q in str(n.get("label", "")).casefold() or q in str(n.get("id", "")).casefold():
+                focus_ids.add(n["id"])
+    if not focus_ids:
+        return {"focus_ids": [], "nodes": [], "links": [], "note": "Фокусная вершина не найдена."}
+    adjacency = {}
+    for link in links:
+        adjacency.setdefault(link["source"], set()).add(link["target"])
+        adjacency.setdefault(link["target"], set()).add(link["source"])
+    seen = set(focus_ids)
+    frontier = set(focus_ids)
+    for _ in range(depth):
+        next_frontier = set()
+        for nid in frontier:
+            for nb in adjacency.get(nid, set()):
+                if nb not in seen:
+                    seen.add(nb)
+                    next_frontier.add(nb)
+        frontier = next_frontier
+    sub_nodes = [node_by_id[nid] for nid in seen if nid in node_by_id]
+    sub_links = [l for l in links if l.get("source") in seen and l.get("target") in seen]
+    return {"focus_ids": sorted(focus_ids), "depth": depth, "nodes": sub_nodes, "links": sub_links}

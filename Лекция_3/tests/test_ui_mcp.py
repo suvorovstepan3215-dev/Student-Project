@@ -23,6 +23,10 @@ EXPECTED_TOOLS = {
     "search_habr",
     "search_minzdrav",
     "summarize_text",
+    "resolve_drug_entity",
+    "search_guideline_mentions",
+    "build_evidence_subgraph",
+    "get_entity_neighbors",
 }
 
 

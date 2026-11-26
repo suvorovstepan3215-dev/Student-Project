@@ -215,6 +215,19 @@ with drug_card_tab:
     if profile:
         st.divider()
         st.markdown(f"### {profile['drug_name']}")
+        entity = profile.get("entity") or {}
+        if entity:
+            status = "Найдено в курируемом словаре" if entity.get("resolved") else "Не найдено в курируемом словаре"
+            st.caption(f"Нормализация сущности: {status} · источник: {entity.get('provenance','')}")
+            cols = st.columns(4)
+            cols[0].metric("МНН (лат.)", entity.get("canonical_mnn") or "—")
+            cols[1].metric("МНН (рус.)", entity.get("canonical_mnn_ru") or "—")
+            cols[2].metric("ATC", entity.get("atc") or "—")
+            cols[3].metric("Класс", entity.get("drug_class") or "—")
+            if entity.get("synonyms"):
+                st.caption("Синонимы/варианты поиска: " + ", ".join(entity["synonyms"][:12]))
+            for note in entity.get("notes", []):
+                st.caption(f"Примечание: {note}")
         st.caption("Слои разделены по типу доказательности/источника. Пересечение слоёв не означает клиническое подтверждение.")
         layer_labels = {
             "official_indications": ("Официальные показания", "зарегистрировано / инструкция"),
@@ -332,6 +345,13 @@ with compare_tab:
         st.divider()
         pa, pb = comparison["profile_a"], comparison["profile_b"]
         st.markdown(f"### {comparison['drug_a']}  vs  {comparison['drug_b']}")
+        ent_cols = st.columns(2)
+        for col, p, name in ((ent_cols[0], pa, comparison["drug_a"]), (ent_cols[1], pb, comparison["drug_b"])):
+            with col:
+                ent = p.get("entity") or {}
+                st.caption(f"{name}: {ent.get('canonical_mnn_ru') or ent.get('canonical_mnn') or name} · {ent.get('atc') or 'ATC н/д'} · {ent.get('drug_class') or 'класс н/д'}")
+                if ent.get("synonyms"):
+                    st.caption("Синонимы: " + ", ".join(ent["synonyms"][:8]))
         with st.expander("Что не проверялось при сравнении"):
             for note in comparison.get("not_checked", []):
                 st.write(f"- {note}")
