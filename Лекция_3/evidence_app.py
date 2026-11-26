@@ -1,5 +1,6 @@
 """Интерфейс Streamlit для навигатора по медицинским доказательствам."""
 
+import os
 from dataclasses import replace
 from datetime import date
 
@@ -25,6 +26,7 @@ from evidence_navigator import (
     search_drug_profile,
     search_evidence,
 )
+from evidence_rag import answer_with_rag
 from evidence_radar import search_trial_publications
 from evidence_relevance import match_query_terms
 from scraper import SOURCE_NAMES
@@ -104,8 +106,8 @@ if date_from > date_to:
     st.error("Начальная дата должна быть не позже конечной даты.")
     st.stop()
 
-literature_tab, medication_tab, drug_card_tab, compare_tab, radar_tab = st.tabs(
-    ["Поиск публикаций", "Лекарственная литература", "Карточка препарата", "Сравнение", "Карта научных связей"]
+literature_tab, medication_tab, drug_card_tab, compare_tab, rag_tab, radar_tab = st.tabs(
+    ["Поиск публикаций", "Лекарственная литература", "Карточка препарата", "Сравнение", "ИИ-помощник (RAG)", "Карта научных связей"]
 )
 
 with literature_tab:
@@ -429,6 +431,85 @@ with compare_tab:
         report_lines.extend([f"- {n}" for n in comparison.get("not_checked", [])])
         with st.expander("Текстовый отчёт сравнения"):
             st.text_area("Отчёт сравнения", "\n".join(report_lines), height=220, key="compare_report")
+
+with rag_tab:
+    st.subheader("ИИ-помощник по источникам (RAG)")
+    st.write(
+        "Помощник ищет релевантные источники в проекте (литература + каталог КР), формирует контекст с цитатами "
+        "и, если настроен LLM по API-ключу, составляет навигационный ответ. Это не клиническая рекомендация."
+    )
+    st.info(
+        "Ключ API можно задать через переменные окружения OPENAI_API_KEY / LLM_API_KEY (и опционально LLM_BASE_URL, LLM_MODEL) "
+        "или ввести ниже только для текущей сессии. Ключ не записывается в репозиторий и не сохраняется в config.yaml."
+    )
+    with st.expander("Настройка LLM для текущей сессии"):
+        session_api_key = st.text_input("API key (только сессия)", type="password", key="rag_api_key")
+        session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"), key="rag_base_url")
+        session_model = st.text_input("Model", value=os.getenv("LLM_MODEL", "gpt-4o-mini"), key="rag_model")
+        session_llm_config = {
+            "api_key": session_api_key.strip(),
+            "base_url": session_base_url.strip(),
+            "model": session_model.strip(),
+        }
+        if session_api_key:
+            st.caption("Ключ введён для текущей сессии Streamlit и будет использован только в этом запуске.")
+
+    rag_question = st.text_area(
+        "Вопрос для навигации по источникам",
+        placeholder="Где в литературе и клинических рекомендациях упоминается метформин при сахарном диабете 2 типа?",
+        key="rag_question",
+        height=100,
+    )
+    rag_rows = st.slider("Максимум источников на поиск", 3, 10, 6, key="rag_rows")
+    if st.button("Найти и ответить", type="primary", key="run_rag"):
+        try:
+            with st.spinner("Ищу источники и формирую ответ…"):
+                st.session_state["rag_result"] = answer_with_rag(
+                    rag_question,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=rag_rows,
+                    session_llm_config=session_llm_config if (session_llm_config.get("api_key") or os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")) else None,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось выполнить RAG-запрос. Проверьте источники и настройки LLM.")
+
+    rag = st.session_state.get("rag_result")
+    if rag:
+        st.divider()
+        if rag.get("entities"):
+            st.caption("Распознанные сущности из словаря: " + ", ".join(f"{e.get('canonical_mnn')} ({e.get('canonical_mnn_ru','')})" for e in rag["entities"]))
+        if rag.get("llm_error"):
+            st.warning(rag["llm_error"])
+        st.markdown("### Ответ")
+        st.write(rag.get("answer") or "Ответ пуст.")
+        if rag.get("model"):
+            st.caption(f"Модель: {rag['model']}")
+        if rag.get("citations"):
+            st.markdown("### Цитируемые источники")
+            for c in rag["citations"]:
+                title = c.get("title") or "Без названия"
+                url = c.get("url")
+                label = f"[{c['n']}] {title}"
+                if url:
+                    st.markdown(f"- [{label}]({url})  \n  {SOURCE_NAMES.get(c.get('source',''), c.get('source',''))} · {c.get('published','')} ")
+                else:
+                    st.markdown(f"- {label}  \n  {SOURCE_NAMES.get(c.get('source',''), c.get('source',''))} · {c.get('published','')}")
+                if c.get("snippet"):
+                    st.caption(c["snippet"])
+        if rag.get("warnings"):
+            with st.expander("Предупреждения поиска"):
+                for w in rag["warnings"]:
+                    st.write(f"- {w}")
+        if rag.get("errors"):
+            with st.expander("Ошибки поиска"):
+                for e in rag["errors"]:
+                    st.write(f"- {e}")
+        with st.expander("Что не проверялось"):
+            for n in rag.get("not_checked", []):
+                st.write(f"- {n}")
 
 with radar_tab:
     st.subheader("Клинические исследования и связанные публикации")
