@@ -194,3 +194,18 @@ def test_zero_result_run_explains_what_was_searched(monkeypatch):
     assert any("Распознано в вопросе" in item.value for item in app.caption)
     assert any("Ни один источник не вернул записей" in item.value for item in app.info)
     assert any("запросом ушли в источники" in item.label for item in app.expander)
+
+
+def test_second_search_toggle_is_available_and_offline_run_skips_it(monkeypatch):
+    """Второй поиск — отдельная галочка, и в офлайн-демо модель не вызывается."""
+    monkeypatch.setenv("GIGACHAT_API_KEY", "demo")
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    assert app.checkbox(key="rag_model_queries").value is True
+
+    app.checkbox(key="rag_offline").set_value(True).run(timeout=60)
+    app.button(key="fill_rag_demo").click().run(timeout=60)
+    app.button(key="run_rag").click().run(timeout=120)
+    assert not app.exception, [error.message for error in app.exception]
+    result = app.session_state["rag_result"]
+    assert result["query_synth"]["ok"] is False
+    assert result["fragments"]

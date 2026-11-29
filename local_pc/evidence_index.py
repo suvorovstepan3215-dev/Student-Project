@@ -26,6 +26,49 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-ZА-ЯЁ0-9«(])")
 MIN_CHUNK_CHARS = 80
 MAX_CHUNK_CHARS = 700
 
+# Статусы редакции: только они управляют тем, попадает ли фрагмент в контекст.
+# Раньше полем `status` считался любой одноимённый ключ, а конвейер поиска
+# кладёт туда человеческую подпись («Резюме готово; почта выключена»). Из-за
+# этого в индекс не попадал НИ ОДИН фрагмент: врач видел «Записей найдено 54,
+# фрагментов в индексе 0» и пустой ответ при непустой выдаче.
+ACTIVE_STATUSES = {"active", "активна", "действует", "действующая"}
+RETIRED_STATUSES = {
+    "retired",
+    "superseded",
+    "archived",
+    "outdated",
+    "withdrawn",
+    "архив",
+    "архивная",
+    "устарела",
+    "устаревшая",
+    "отозвана",
+    "заменена",
+}
+
+
+def edition_status(item: dict[str, Any]) -> str:
+    """Статус редакции записи, а не состояние обработки.
+
+    ``status`` — перегруженное поле: конвейер пишет в него «Резюме готово…», а
+    индекс ждёт «active/retired». Считаем статусом редакции только известное
+    значение; всё остальное означает «статус не указан» и запись активна.
+    """
+    candidates = (
+        item.get("edition_status"),
+        item.get("status"),
+        item.get("registry_status"),
+    )
+    for value in candidates:
+        text = str(value or "").strip().casefold()
+        if text in ACTIVE_STATUSES or text in RETIRED_STATUSES:
+            return text
+    return "active"
+
+
+def is_active_record(item: dict[str, Any]) -> bool:
+    return edition_status(item) not in RETIRED_STATUSES
+
 
 def tokens(text: str) -> list[str]:
     """Language-agnostic normalization: lowercase, first 6 characters of each word.
@@ -107,7 +150,7 @@ def chunk_document(
     published = str(item.get("published") or "").strip()
     version = str(item.get("version") or item.get("edition") or published).strip()
     provenance = str(item.get("provenance") or item.get("provenance_notice") or "").strip()
-    status = str(item.get("status") or "active").strip() or "active"
+    status = edition_status(item)
 
     sentences = _split_sentences(body)
     groups: list[str] = []
@@ -221,7 +264,7 @@ class HybridIndex:
     # ---------- combined ----------
     def active_ids(self) -> set[str]:
         """Retired/superseded fragments never enter the context."""
-        return {c.id for c in self.chunks if str(c.status).casefold() in {"active", ""}}
+        return {c.id for c in self.chunks if is_active_record({"status": c.status})}
 
     def search(
         self,
@@ -311,7 +354,7 @@ def build_index(items: Iterable[dict[str, Any]], *, include_retired: bool = Fals
     chunks: list[Chunk] = []
     for item in items:
         for chunk in chunk_document(item):
-            if not include_retired and str(chunk.status).casefold() not in {"active", ""}:
+            if not include_retired and not is_active_record({"status": chunk.status}):
                 continue
             chunks.append(chunk)
     return HybridIndex(chunks)

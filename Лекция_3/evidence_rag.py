@@ -24,6 +24,8 @@ from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
 
 MAX_CONTEXT_CHARS = 6000
+# Предел длины вопроса для второго поиска: тот же, что у поля ввода.
+QUESTION_CHAR_LIMIT = 1000
 MAX_CITED_FRAGMENTS = 8
 MIN_FRAGMENT_CHARS = 40
 
@@ -223,6 +225,145 @@ def filter_by_concepts(
     }
 
 
+# ---------------------------------------------------------------- второй поиск
+# Первый поиск строится из курируемого словаря: он предсказуем и проверяем, но
+# знает только те слова, которые в него внесли. Врач пишет «влияние метформина
+# на сердечно-сосудистые исходы» — словарь даёт metformin и cardiovascular
+# outcomes, а PubMed ждёт скорее «metformin cardiovascular outcomes randomized
+# trial». Поэтому есть второй поиск: модель переформулирует вопрос в поисковые
+# запросы на английском, мы их разбираем и отбрасываем всё подозрительное.
+QUERY_SYNTH_SYSTEM = (
+    "Ты помогаешь врачу искать в PubMed и открытых базах. "
+    "Преврати вопрос на русском в 3–5 коротких поисковых запроса на английском. "
+    "Правила: только медицинские термины и МНН латиницей; никаких дозировок и назначений; "
+    "без нумерации и пояснений; по одному запросу в строке, не длиннее 100 символов. "
+    "Если в вопросе нет медицинской темы, ответь одним словом NONE."
+)
+QUERY_SYNTH_MAX_TOKENS = 160
+# Пределы на то, что вернёт модель. Запрос уходит в чужой сервис, поэтому всё, что
+# похоже на попытку подмешать синтаксис источника, отбрасывается.
+MAX_SYNTH_TERMS = 6
+MAX_SYNTH_TERM_CHARS = 100
+_SYNTH_FORBIDDEN = set('"[]{}()<>|=+&!^*~:;\\')
+
+
+def _sanitize_synth_term(value: str) -> str:
+    """Привести строку модели к безопасному поисковому термину.
+
+    Кавычки и скобки отбрасываются: ими можно дописать в запрос что угодно,
+    включая чужую логику поиска. Всё, что осталось, ограничено по длине и
+    проверено на наличие букв.
+    """
+    text = str(value or "").strip().strip("-•*\t ")
+    text = text.split(" — ")[0].split(" - ")[0]
+    text = "".join(char for char in text if char not in _SYNTH_FORBIDDEN)
+    # Нумерация списка («1.» или «2)») — оформление ответа, а не часть запроса.
+    text = re.sub(r"^\s*\d{1,2}\s*[.)]\s*", "", text)
+    text = re.sub(r"^\s*\d{1,2}\s+(?=[A-Za-zА-Яа-я])", "", text)
+    text = re.sub(r"\s+", " ", text).strip(" .,;")
+    if len(text) > MAX_SYNTH_TERM_CHARS:
+        text = text[:MAX_SYNTH_TERM_CHARS].rsplit(" ", 1)[0]
+    words = text.split()
+    if not words:
+        return ""
+    # Строка из служебных слов поиска («OR 11») — не медицинский запрос:
+    # так выглядит попытка подмешать синтаксис источника.
+    boolean_words = {"or", "and", "not", "xor", "select", "drop", "union"}
+    meaningful = [word for word in words if word.casefold().strip("()") not in boolean_words]
+    if not meaningful or not any(char.isalpha() for char in "".join(meaningful)):
+        return ""
+    return text
+
+
+def parse_synth_terms(answer: str) -> list[str]:
+    """Разобрать ответ модели в список запросов. Ничего не додумываем."""
+    text = str(answer or "").strip()
+    if not text or text.strip().casefold().startswith("none"):
+        return []
+    terms: list[str] = []
+    for line in text.splitlines():
+        candidate = _sanitize_synth_term(line)
+        if candidate and candidate.casefold() not in {item.casefold() for item in terms}:
+            terms.append(candidate)
+        if len(terms) >= MAX_SYNTH_TERMS:
+            break
+    return terms
+
+
+def synthesize_query_terms(
+    question: str, *, session_llm_config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Второй поиск: английские запросы, сформулированные моделью.
+
+    Возвращает ``{terms, ok, error, model}`` и никогда не бросает исключение:
+    второй поиск — надстройка, а не условие работы. Данные пациентов не
+    отправляются: уходит только вопрос, который врач и так ввёл.
+    """
+    prompt = str(question or "").strip()
+    if not prompt:
+        return {"terms": [], "ok": False, "error": "Пустой вопрос.", "model": ""}
+    try:
+        reply = chat_completion(
+            [
+                {"role": "system", "content": QUERY_SYNTH_SYSTEM},
+                {"role": "user", "content": prompt[:QUESTION_CHAR_LIMIT]},
+            ],
+            session_config=session_llm_config,
+            temperature=0.0,
+            max_tokens=QUERY_SYNTH_MAX_TOKENS,
+            timeout=30,
+        )
+    except LLMNotConfigured as exc:
+        return {"terms": [], "ok": False, "error": str(exc), "kind": "config", "model": ""}
+    except LLMPolicyError as exc:
+        return {"terms": [], "ok": False, "error": str(exc), "kind": "config", "model": ""}
+    except LLMUnavailable as exc:
+        return {"terms": [], "ok": False, "error": str(exc), "kind": "api", "model": ""}
+    except Exception as exc:  # noqa: BLE001 - сеть: надстройка не должна ломать основной поиск
+        return {"terms": [], "ok": False, "error": f"Модель недоступна: {type(exc).__name__}",
+                "kind": "network", "model": ""}
+    terms = parse_synth_terms(reply.get("text", ""))
+    if not terms:
+        return {
+            "terms": [],
+            "ok": False,
+            "error": "Модель не вернула пригодных английских запросов.",
+            "kind": "empty",
+            "model": reply.get("model", ""),
+        }
+    return {"terms": terms, "ok": True, "error": "", "kind": "ok", "model": reply.get("model", "")}
+
+
+def _record_key(record: dict[str, Any]) -> str:
+    """Ключ дедупликации: идентификатор, иначе URL, иначе название."""
+    for field_name in ("identifier", "url", "title"):
+        value = str(record.get(field_name) or "").strip().casefold()
+        if value:
+            return f"{field_name}:{value}"
+    return ""
+
+
+def _count_new(first: Sequence[dict[str, Any]], second: Sequence[dict[str, Any]]) -> int:
+    """Сколько записей второй поиск добавил к первому (а не повторил)."""
+    known = {_record_key(record) for record in first if _record_key(record)}
+    fresh = {_record_key(record) for record in second if _record_key(record)}
+    return len(fresh - known)
+
+
+def _dedupe_records(records: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Убрать повторы между двумя поисками, сохранив порядок первого."""
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    for record in records:
+        key = _record_key(record)
+        if key and key in seen:
+            continue
+        if key:
+            seen.add(key)
+        unique.append(dict(record))
+    return unique
+
+
 def _collect_literature(terms: list[str], date_from: date, date_to: date, rows: int) -> dict[str, Any]:
     """Literature layer. Never raises: a dead source must not kill the answer."""
     try:
@@ -289,12 +430,19 @@ def retrieve_fragments(
     budget: int = MAX_CONTEXT_CHARS,
     search_runner: Any = None,
     offline: bool = False,
+    session_llm_config: dict[str, Any] | None = None,
+    use_model_queries: bool = True,
 ) -> dict[str, Any]:
     """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments.
 
     ``offline=True`` берёт синтетический корпус вместо внешних источников: нужен,
     чтобы показать весь контур (поиск → фрагменты → модель → проверка ссылок)
     на машине без интернета или когда источники недоступны.
+
+    ``use_model_queries=True`` добавляет второй поиск: модель формулирует
+    английские запросы, и мы ищем ещё раз. Первый (словарный) поиск остаётся
+    основным: если модель недоступна или выключена, результат просто будет
+    таким, каким он был раньше.
     """
     question = str(question or "").strip()
     if not question:
@@ -306,18 +454,32 @@ def retrieve_fragments(
     term_classes = resolve_term_class(question)
     terms = build_query_terms(question, entities)
 
+    synth: dict[str, Any] = {"terms": [], "ok": False, "error": "", "kind": "off"}
+    if not offline and use_model_queries and session_llm_config:
+        synth = synthesize_query_terms(question, session_llm_config=session_llm_config)
+
     if offline:
         records = _demo_records()
         literature = {"items": records, "errors": [], "warnings": [], "source_statuses": {"demo": "ok"}}
         guidelines = {"items": [], "errors": [], "warnings": [], "source_statuses": {}}
+        second_literature: dict[str, Any] | None = None
     else:
         literature = _collect_literature(terms, date_from, date_to, int(rows))
         guidelines = _collect_guidelines(terms, date_from, date_to, int(rows))
         records = [*literature["items"], *guidelines["items"]]
+        second_literature = None
+        if synth["ok"]:
+            # Второй прогон по запросам модели. Тот же бюджет записей на источник:
+            # это дополнительный охват, а не попытка «добрать» до нужного числа.
+            second_literature = _collect_literature(synth["terms"], date_from, date_to, int(rows))
+            records = [*records, *second_literature["items"]]
+            synth = {**synth, "found": len(second_literature["items"])}
+            synth["new_records"] = _count_new(literature["items"], second_literature["items"])
 
     concepts = concept_groups(question, entities)
     filtered = filter_by_concepts(records, concepts)
-    records = list(filtered["records"])
+    records = _dedupe_records(filtered["records"])
+    filtered = {**filtered, "dropped": filtered["dropped"] + (len(filtered["records"]) - len(records))}
 
     index = build_index(records)
     selected = index.select(question, top=MAX_CITED_FRAGMENTS * 2, budget=budget)
@@ -327,8 +489,15 @@ def retrieve_fragments(
 
     errors = [*literature["errors"], *guidelines["errors"]]
     warnings = [*literature["warnings"], *guidelines["warnings"]]
+    if second_literature is not None:
+        errors.extend(second_literature["errors"])
+        warnings.extend(second_literature["warnings"])
 
-    support = support_score(fragments, terms)
+    # Опора считается по всем терминам обоих поисков: если английские запросы
+    # модели нашли то, чего не нашёл словарь, это должно улучшать покрытие, а не
+    # ухудшать его из-за терминов, которых в источнике нет.
+    support_terms = [*terms, *(synth["terms"] if synth.get("ok") else [])]
+    support = support_score(fragments, support_terms)
     refused = support < REFUSAL_THRESHOLD
 
     return {
@@ -345,11 +514,25 @@ def retrieve_fragments(
         "entities": entities,
         "term_classes": [{"id": c["id"], "label": c["label"]} for c in term_classes],
         "records_found": len(records),
+        "query_synth": synth,
         "records_dropped": filtered["dropped"],
         "filter_relaxed": filtered["relaxed"],
         "concepts": {key: list(value) for key, value in concepts.items()},
         "chunks_indexed": len(index.chunks),
         "fragments": fragments,
+        # Записи, из которых нечего цитировать: без аннотации остаётся только
+        # название. Интерфейс показывает их списком, чтобы «нет фрагментов» не
+        # выглядело как «ничего не нашлось».
+        "found_records": [
+            {
+                "title": str(record.get("title") or ""),
+                "url": str(record.get("url") or ""),
+                "source": str(record.get("source") or ""),
+                "published": str(record.get("published") or ""),
+                "venue": str(record.get("venue") or ""),
+            }
+            for record in records
+        ][:40],
         "warnings": [w for w in warnings if w][:8],
         "errors": [e for e in errors if e][:8],
         "source_statuses": {**literature.get("source_statuses", {}), **guidelines.get("source_statuses", {})},
@@ -524,10 +707,21 @@ def answer_with_rag(
     session_llm_config: dict[str, Any] | None = None,
     use_llm: bool = True,
     offline: bool = False,
+    use_model_queries: bool = True,
 ) -> dict[str, Any]:
-    """Retrieve, optionally generate, then verify citations — always return both."""
+    """Retrieve, optionally generate, then verify citations — always return both.
+
+    ``use_model_queries`` включает второй поиск: модель формулирует английские
+    запросы, и по ним делается дополнительный проход по источникам.
+    """
     retrieved = retrieve_fragments(
-        question, date_from=date_from, date_to=date_to, rows=rows, offline=offline
+        question,
+        date_from=date_from,
+        date_to=date_to,
+        rows=rows,
+        offline=offline,
+        session_llm_config=session_llm_config,
+        use_model_queries=use_model_queries,
     )
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {
@@ -546,6 +740,14 @@ def answer_with_rag(
             "Во фрагментах нет ответа: по этому запросу релевантные источники не найдены. "
             "Уточните формулировку, добавьте МНН или английский эквивалент, расширьте диапазон дат."
         )
+        if result.get("records_found"):
+            # Записи есть, а цитируемых фрагментов нет — это другой диагноз, и его
+            # нужно назвать, иначе всё выглядит как «ничего не нашлось».
+            result["answer"] = (
+                f"Источники вернули {result['records_found']} записей, но ни одна не дала цитируемого "
+                "текста: у записей нет аннотации, а из одного названия фрагмент не собрать. "
+                "Ниже — список найденных записей со ссылками; откройте первоисточник."
+            )
         # «Не найдено» — проверяемое утверждение о выдаче, а не медицинский тезис.
         annotate_answer(result, fragments)
         result["answer_trusted"] = True
