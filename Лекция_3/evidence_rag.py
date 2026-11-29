@@ -18,7 +18,7 @@ from datetime import date
 from typing import Any, Sequence
 
 from claim_check import verify_answer
-from drug_entity import CURATED_DRUGS, expand_class_terms, resolve_drug_entity, resolve_term_class
+from drug_entity import CURATED_DRUGS, resolve_drug_entity, resolve_term_class
 from evidence_index import _query_terms, build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
@@ -58,44 +58,169 @@ def detect_drug_entities(question: str, limit: int = 3) -> list[dict[str, Any]]:
     seen: set[str] = set()
     for entry in CURATED_DRUGS:
         names = [entry.get("mnn", ""), entry.get("mnn_ru", ""), *entry.get("synonyms", [])]
+        matched = False
         for name in names:
             normalized = str(name).casefold().replace("ё", "е").strip()
             if len(normalized) < 4:
                 continue
-            if re.search(rf"(?<!\w){re.escape(normalized)}(?!\w)", haystack, flags=re.UNICODE):
-                mnn = entry.get("mnn")
-                if mnn and mnn not in seen:
-                    seen.add(mnn)
-                    found.append(resolve_drug_entity(mnn))
+            # Ищем и падежные формы: «влияние метформина» — обычная формулировка
+            # вопроса, и без этого препарат просто не распознавался.
+            if any(
+                re.search(rf"(?<!\w){re.escape(form)}(?!\w)", haystack, flags=re.UNICODE)
+                for form in _drug_forms(normalized)
+            ):
+                matched = True
                 break
+        if matched:
+            mnn = entry.get("mnn")
+            if mnn and mnn not in seen:
+                seen.add(mnn)
+                found.append(resolve_drug_entity(mnn))
         if len(found) >= limit:
             break
     return found
 
 
+def _drug_forms(normalized: str) -> list[str]:
+    """Формы названия препарата: как есть плюс русские падежные окончания."""
+    forms = [normalized]
+    if re.fullmatch(r"[а-я\- ]+", normalized):
+        stem = normalized
+        for ending in ("ами", "ями", "ов", "ев", "ой", "ей", "ом", "ем", "ах", "ях",
+                       "а", "я", "у", "ю", "е", "и", "ы"):
+            if normalized.endswith(ending) and len(normalized) - len(ending) >= 4:
+                stem = normalized[: -len(ending)]
+                break
+        for ending in ("", "а", "я", "у", "ю", "ом", "ем", "е", "и", "ы"):
+            candidate = stem + ending
+            if candidate not in forms:
+                forms.append(candidate)
+    return forms
+
+
 def build_query_terms(question: str, entities: Sequence[dict[str, Any]]) -> list[str]:
     """Turn a doctor's phrase into bounded search terms.
 
-    A raw sentence makes a poor query: it carries filler words and rarely matches
-    an indexed fragment. We keep the question (trimmed), add canonical drug names
-    in both languages, and drop duplicates.
+    Раньше весь вопрос целиком уходил в PubMed как одна фраза: «Что известно о
+    влиянии метформина на сердечно-сосудистые исходы при диабете 2 типа?».
+    В базе, где аннотации английские, такое совпадение невозможно — отсюда
+    честные, но бесполезные «0 записей». Поэтому запрос собирается из понятий:
+    препарат (МНН латиницей и по-русски) плюс тема (диабет, сердечно-сосудистые
+    исходы) в английской форме, под которой они реально индексируются.
+    Свободный текст вопроса остаётся последним вариантом, когда ничего не
+    распознано.
     """
     terms: list[str] = []
-    cleaned = re.sub(r"\s+", " ", str(question or "")).strip()
-    if cleaned:
-        terms.append(cleaned[:160])
+
+    def add(value: str) -> None:
+        text = str(value or "").strip()
+        if text and text.casefold() not in {item.casefold() for item in terms}:
+            terms.append(text)
+
+    for entity in entities:
+        # Английская форма важнее: литература индексируется по-английски.
+        add(entity.get("canonical_mnn"))
+        add(entity.get("canonical_mnn_ru"))
+    for entry in resolve_term_class(question):
+        for value in entry.get("en", [])[:2]:
+            add(value)
+        for value in entry.get("ru", [])[:1]:
+            add(value)
+    if not terms:
+        # Ничего не распознали: ищем по содержательной части вопроса, обрезанной
+        # до разумной длины, а не по всей фразе с «что известно о».
+        cleaned = re.sub(r"\s+", " ", str(question or "")).strip()
+        cleaned = re.sub(
+            r"^(что|как|какие|какой|почему|где|когда|расскажи)\s+(известно\s+)?(о|об|про)?\s*",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        if cleaned:
+            add(cleaned[:120])
+    return terms[:8]
+
+
+def concept_groups(question: str, entities: Sequence[dict[str, Any]]) -> dict[str, list[str]]:
+    """Что обязательно должно встретиться в найденной записи.
+
+    Источники соединяют темы через OR, поэтому по запросу «метформин +
+    сердечно-сосудистые исходы» возвращаются и работы только про метформин, и
+    только про исходы. Здесь два набора: препарат и тема. Запись проходит, если
+    в ней есть препарат и хотя бы одна тема.
+    """
+    drugs: list[str] = []
     for entity in entities:
         for value in (entity.get("canonical_mnn"), entity.get("canonical_mnn_ru")):
             text = str(value or "").strip()
-            if text and text.casefold() not in {t.casefold() for t in terms}:
-                terms.append(text)
-    # Классы препаратов и термины вне МНН: «агонисты рецепторов ГПП-1» без этого
-    # не находит англоязычную литературу, и помощник отвечает «нет данных» там,
-    # где данные есть. Это ложноотрицательный ответ, а не мелкое неудобство.
-    for value in expand_class_terms(cleaned):
-        if value and value.casefold() not in {t.casefold() for t in terms}:
-            terms.append(value)
-    return terms[:8]
+            if text and text.casefold() not in {item.casefold() for item in drugs}:
+                drugs.append(text)
+    topics: list[str] = []
+    for entry in resolve_term_class(question):
+        for value in entry.get("en", [])[:2]:
+            if value and value.casefold() not in {item.casefold() for item in topics}:
+                topics.append(value)
+        for value in entry.get("ru", [])[:1]:
+            if value and value.casefold() not in {item.casefold() for item in topics}:
+                topics.append(value)
+    return {"drugs": drugs, "topics": topics}
+
+
+def _record_text(record: dict[str, Any]) -> str:
+    return " ".join(
+        str(record.get(key) or "")
+        for key in ("title", "abstract", "summary", "conditions", "interventions")
+    ).casefold().replace("ё", "е")
+
+
+def _mentions_any(record: dict[str, Any], values: Sequence[str]) -> bool:
+    haystack = _record_text(record)
+    for value in values:
+        needle = str(value or "").casefold().replace("ё", "е").strip()
+        if not needle:
+            continue
+        # Многословную тему проверяем по словам: «type 2 diabetes» в аннотации
+        # может стоять как «diabetes mellitus, type 2».
+        words = [part for part in re.split(r"[\s\-]+", needle) if len(part) >= 3]
+        if needle in haystack or (words and all(word in haystack for word in words)):
+            return True
+    return False
+
+
+def filter_by_concepts(
+    records: Sequence[dict[str, Any]], concepts: dict[str, list[str]]
+) -> dict[str, Any]:
+    """Оставить записи, где есть препарат и хотя бы одна тема вопроса.
+
+    Это локальная проверка по словам, а не оценка качества исследования: она
+    отсекает очевидно чужие записи (например, про витамин D), но не судит о
+    дизайне и выводах. Если строгий фильтр не оставил ничего, возвращаем всё,
+    что нашли, и говорим об этом — пустой экран скрыл бы работу источников.
+    """
+    drugs = concepts.get("drugs") or []
+    topics = concepts.get("topics") or []
+    if not records or (not drugs and not topics):
+        return {"records": list(records), "kept": len(records), "dropped": 0, "relaxed": False}
+    strict = [
+        record
+        for record in records
+        if (not drugs or _mentions_any(record, drugs)) and (not topics or _mentions_any(record, topics))
+    ]
+    if strict:
+        return {
+            "records": strict,
+            "kept": len(strict),
+            "dropped": len(records) - len(strict),
+            "relaxed": False,
+        }
+    relaxed = [record for record in records if not drugs or _mentions_any(record, drugs)]
+    kept = relaxed or list(records)
+    return {
+        "records": kept,
+        "kept": len(kept),
+        "dropped": len(records) - len(kept),
+        "relaxed": True,
+    }
 
 
 def _collect_literature(terms: list[str], date_from: date, date_to: date, rows: int) -> dict[str, Any]:
@@ -190,6 +315,10 @@ def retrieve_fragments(
         guidelines = _collect_guidelines(terms, date_from, date_to, int(rows))
         records = [*literature["items"], *guidelines["items"]]
 
+    concepts = concept_groups(question, entities)
+    filtered = filter_by_concepts(records, concepts)
+    records = list(filtered["records"])
+
     index = build_index(records)
     selected = index.select(question, top=MAX_CITED_FRAGMENTS * 2, budget=budget)
     fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:MAX_CITED_FRAGMENTS]
@@ -216,6 +345,9 @@ def retrieve_fragments(
         "entities": entities,
         "term_classes": [{"id": c["id"], "label": c["label"]} for c in term_classes],
         "records_found": len(records),
+        "records_dropped": filtered["dropped"],
+        "filter_relaxed": filtered["relaxed"],
+        "concepts": {key: list(value) for key, value in concepts.items()},
         "chunks_indexed": len(index.chunks),
         "fragments": fragments,
         "warnings": [w for w in warnings if w][:8],

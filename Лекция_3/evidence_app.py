@@ -1013,6 +1013,38 @@ with rag_tab:
         check = rag.get("citation_check") or {}
         metric_cols[3].metric("Ссылки верны", "да" if check.get("ok") else "нет")
 
+        # Что именно ушло в источники. Раньше при нулевой выдаче нельзя было
+        # понять причину: неверный запрос или действительно нет публикаций.
+        concepts = rag.get("concepts") or {}
+        raq_terms = rag.get("query_terms") or []
+        if concepts.get("drugs") or concepts.get("topics"):
+            parts = []
+            if concepts.get("drugs"):
+                parts.append("препарат: " + ", ".join(concepts["drugs"][:3]))
+            if concepts.get("topics"):
+                parts.append("тема: " + ", ".join(concepts["topics"][:4]))
+            st.caption("Распознано в вопросе — " + " · ".join(parts))
+        if raq_terms:
+            with st.expander("С каким запросом ушли в источники"):
+                st.caption(
+                    "Источники ищут по этим строкам (OR внутри источника). Английские формы "
+                    "нужны потому, что аннотации в PubMed и OpenAlex англоязычные."
+                )
+                for term in raq_terms:
+                    st.write(f"- `{term}`")
+        if rag.get("records_found") == 0:
+            st.info(
+                "Ни один источник не вернул записей. Частые причины по порядку: 1) слишком узкий "
+                "диапазон дат — попробуйте расширить; 2) тема сформулирована по-русски без "
+                "английского эквивалента; 3) в выбранных источниках по этому запросу правда нет "
+                "публикаций. Ниже видно, какие строки ушли в запрос."
+            )
+        elif rag.get("records_dropped"):
+            st.caption(
+                f"Отброшено как не относящееся к вопросу: {rag['records_dropped']} "
+                f"из {rag['records_found'] + rag['records_dropped']}."
+                + (" Фильтр ослаблен: записей по теме не нашлось." if rag.get("filter_relaxed") else "")
+            )
         if rag.get("entities"):
             st.caption(
                 "Распознанные препараты из словаря: "
