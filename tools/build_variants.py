@@ -37,7 +37,7 @@ COMMON_REQUIREMENTS = (
 PROFILES = {
     "streamlit_web": {
         "source": (
-            "main.py", "notifier.py", "streamlit_app.py", "translator.py",
+            "main.py", "notifier.py", "streamlit_app.py", "translator.py", "translate_ui.py",
             "mcp_service.py", "fulltext_enrich.py",
             "diagr/agents.html", "diagr/agents.png", "diagr/presentation.html",
         ),

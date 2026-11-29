@@ -15,3 +15,4 @@ H13,ложное «источники согласны» или ложный к�
 H14,граф цитирований молча пуст из-за разного написания id,4,test_identifier_normalization; test_edge_appears_for_known_reference,да
 H15,передача задачи без следа в трассе,4,test_every_step_is_a_trace_event; test_failing_check_blocks_and_forbids_export_even_after_signature,да
 H16,утечка текста вопроса в трассу,3,test_trace_records_handoff_note_without_question_text,да
+H17,перевод во внешний сервис без ведома врача или ключ на чужом адресе,4,test_yandex_is_used_first_when_configured; test_missing_yandex_key_is_named_not_silently_skipped; test_local_translator_client_only_talks_to_loopback_translate; attack:a28,да

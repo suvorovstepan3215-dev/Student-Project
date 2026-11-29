@@ -26,6 +26,7 @@
 | H14 | Граф цитирований молча пуст из-за разного написания id | 2 | 2 | 4 | нормализация DOI/PMID/OpenAlex; тест на конкретное ребро | `test_identifier_normalization`, `test_edge_appears_for_known_reference` |
 | H15 | Передача задачи между агентами без следа в трассе | 2 | 2 | 4 | один шаг = одно событие; отказ и вердикт проверяющего пишутся | `test_every_step_is_a_trace_event`, `test_failing_check_blocks_and_forbids_export_even_after_signature` |
 | H16 | Текст вопроса врача попадает в трассу | 1 | 3 | 3 | в трассе только SHA-256 и длина вопроса | `test_trace_records_handoff_note_without_question_text` |
+| H17 | Перевод отправляет текст во внешний сервис (или ключ — на чужой адрес) без ведома врача | 2 | 2 | 4 | порядок Яндекс → локальный → Google; подпись под переводом называет провайдера и факт выхода наружу; ключ только в памяти сессии; локальный адрес — только loopback | `test_yandex_is_used_first_when_configured`, `test_missing_yandex_key_is_named_not_silently_skipped`, `test_local_translator_client_only_talks_to_loopback_translate`, `attack:a28` |
 
 ## Остаточный риск после новых проверок
 

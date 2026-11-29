@@ -78,7 +78,12 @@ def test_ui_default_has_no_secret_endpoint_controls_or_shared_file_actions():
     assert not app.exception
     assert app.multiselect[0].value == ["europepmc", "openalex", "minzdrav"]
     assert len(app.multiselect[0].options) == 9
-    assert not app.text_input  # No endpoint, env-variable name or API-key form.
+    # Панель перевода — единственное место, где пользователь вводит ключ, и это
+    # ключ сервиса перевода, а не endpoint модели. Всё остальное по-прежнему запрещено.
+    assert all(widget.key.startswith("tracker_translate_") for widget in app.text_input), [
+        widget.key for widget in app.text_input
+    ]
+    assert not [widget for widget in app.text_input if "base_url" in (widget.key or "") or "endpoint" in (widget.key or "")]
     labels = {button.label for button in app.button}
     assert "Сохранить в config.yaml" not in labels and "🗑 Очистить историю" not in labels
     assert app.radio[0].options == ["Локальный LSA (без LLM)"]
@@ -178,12 +183,29 @@ def test_translate_button_translates_and_hides_summary(monkeypatch):
     import translator
 
     _canned_process(monkeypatch)
-    monkeypatch.setattr(translator, "translate_text", lambda text, target: "Короткое резюме про диабет.")
+    monkeypatch.setattr(
+        translator,
+        "translate_with_provider",
+        lambda text, target, source_lang="auto", session=None: {
+            "text": "Короткое резюме про диабет.",
+            "provider": "yandex",
+            "provider_label": "Яндекс Переводчик",
+            "external": True,
+            "attempts": [{"provider": "yandex", "ok": True, "reason": "успех"}],
+            "truncated": False,
+            "chars": len(text),
+        },
+    )
     app = AppTest.from_file(str(PROJECT / "streamlit_app.py"), default_timeout=15).run()
     next(b for b in app.button if b.label == "Запустить поиск сейчас").click().run()
     assert not app.exception
     translate = next(b for b in app.button if b.label.startswith("Перевести резюме"))
-    assert translate.label == "Перевести резюме на русский"
+    # Без ключа Яндекса подпись честно называет провайдера, который сработает.
+    assert translate.label in {
+        "Перевести резюме (на русский, Яндекс Переводчик)",
+        "Перевести резюме (на русский, Google Translate)",
+        "Перевести резюме (на русский, локальный переводчик (LibreTranslate))",
+    }
     translate.click().run()
     assert not app.exception
     assert any("Короткое резюме про диабет." in info.value for info in app.info)
@@ -198,15 +220,15 @@ def test_translate_button_failure_shows_warning_and_keeps_original(monkeypatch):
 
     _canned_process(monkeypatch)
 
-    def failing(text, target):
+    def failing(text, target, source_lang="auto", session=None):
         raise translator.TranslatorUnavailable("Сервис перевода недоступен.")
 
-    monkeypatch.setattr(translator, "translate_text", failing)
+    monkeypatch.setattr(translator, "translate_with_provider", failing)
     app = AppTest.from_file(str(PROJECT / "streamlit_app.py"), default_timeout=15).run()
     next(b for b in app.button if b.label == "Запустить поиск сейчас").click().run()
     next(b for b in app.button if b.label.startswith("Перевести резюме")).click().run()
     assert not app.exception
-    assert any("Не удалось перевести" in warning.value for warning in app.warning)
+    assert any("Перевод недоступен" in warning.value for warning in app.warning)
 
 
 def test_presentation_tab_is_available(monkeypatch):

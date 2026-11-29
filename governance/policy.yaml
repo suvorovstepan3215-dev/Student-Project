@@ -17,6 +17,8 @@ agents:
       read_guideline_catalog: allow  # метаданные карточки КР
       build_3d_graph: allow          # локальная визуализация
       resolve_drug_entity: allow     # локальный словарь
+      translate_source_text: ask      # текст покидает контур; только по кнопке врача
+      translate_local: allow          # локальный переводчик: текст остаётся на машине
       export_report: ask             # отчёт уходит из приложения — подтверждение
       send_email: ask                # внешняя отправка
       write_patient_record: deny     # запись в карту не наше полномочие
@@ -63,6 +65,7 @@ human_in_the_loop:
   - export_report
   - send_email
   - call_remote_model
+  - translate_source_text   # перевод во внешний сервис — только по нажатию кнопки
 
 # Запрещено всем агентам без исключений.
 global_deny:

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import translate_ui
 import translator
 from agent_protocol import describe_chain, run_case
 from citation_graph import build_citation_graph, hub_summary, shared_foundation
@@ -42,6 +43,7 @@ from evidence_radar import search_trial_publications
 from evidence_rag import answer_with_rag
 from evidence_relevance import match_query_terms
 from graph_agents import build_agent_graph
+from llm_client import LOCAL_PRESETS as LLM_LOCAL_PRESETS
 from llm_client import describe_config
 from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
@@ -98,7 +100,11 @@ st.markdown(
     'проверять по оригинальному источнику.</div>',
     unsafe_allow_html=True,
 )
-st.caption("Google Translate доступен по кнопке у каждой выдержки: только тогда её текст уходит на внешний сервис Google; исходный текст остаётся показан.")
+st.caption(
+    "Английский текст переводится по кнопке: по умолчанию Яндекс Переводчик, затем локальный "
+    "переводчик, затем Google. Текст уходит наружу только в момент нажатия, исходный текст "
+    "остаётся показан. Настройка — в сайдбаре, раздел «Перевод английских текстов»."
+)
 
 with st.sidebar:
     st.subheader("Параметры поиска")
@@ -119,6 +125,8 @@ with st.sidebar:
     with st.expander("Качество и типы источников"):
         for source_id in selected_sources:
             st.write(f"**{SOURCE_NAMES[source_id]}:** {SOURCE_NOTES.get(source_id, '')}")
+    st.divider()
+    translate_ui.settings_panel(key_prefix="evidence_translate")
 
 if date_from > date_to:
     st.error("Начальная дата должна быть не позже конечной даты.")
@@ -305,6 +313,17 @@ with literature_tab:
         key="literature_terms",
         max_chars=2100,
     )
+    if raw_terms.strip():
+        translate_ui.add_translated_term(
+            raw_terms,
+            key="literature_terms",
+            target_state_key="literature_terms",
+            label="Добавить английские варианты терминов",
+        )
+        st.caption(
+            "Английские базы (PubMed, Europe PMC, OpenAlex) индексируются по-английски: "
+            "перевод термина добавляет его в поле выше отдельной строкой, исходные строки сохраняются."
+        )
     if st.button("Найти материалы", type="primary", key="run_literature"):
         st.session_state.pop("evidence_brief", None)
         st.session_state.pop("evidence_radar", None)
@@ -476,7 +495,13 @@ with drug_card_tab:
                             st.link_button("Открыть первоисточник", item["url"])
                         summary = str(item.get("summary") or item.get("abstract") or "").strip()
                         if summary:
-                            st.write(summary[:700] + ("…" if len(summary) > 700 else ""))
+                            snippet = summary[:700] + ("…" if len(summary) > 700 else "")
+                            st.write(snippet)
+                            translate_ui.translate_block(
+                                snippet,
+                                key=f"card_{key}_{idx}",
+                                label="Перевести фрагмент",
+                            )
                         st.divider()
 
         report_lines = [
@@ -572,10 +597,20 @@ with compare_tab:
                             for link in layer.get("external_links", []):
                                 st.link_button(link["label"], link["url"], key=f"cmp_{name}_{key}_{link['label']}")
                         else:
+                            listed_titles = []
                             for item in items[:8]:
                                 st.write(f"- [{item.get('title','Без названия')}]({item.get('url')})" if item.get("url") else f"- {item.get('title','Без названия')}")
                                 if item.get("match_explanation"):
                                     st.caption(f"  Почему найдено: {item['match_explanation']}")
+                                if item.get("title"):
+                                    listed_titles.append(str(item["title"]))
+                            joined_titles = "\n".join(listed_titles)
+                            if joined_titles and not translator.mostly_cyrillic(joined_titles):
+                                translate_ui.translate_block(
+                                    joined_titles,
+                                    key=f"cmp_{name}_{key}",
+                                    label="Перевести названия",
+                                )
 
         # Combined graph from studies
         st.markdown("#### Сравнительный граф по исследованиям")
@@ -629,24 +664,64 @@ with rag_tab:
     )
     llm_status = describe_config(st.session_state.get("rag_provider_config"))
     with st.expander("Настройка модели", expanded=not llm_status.get("configured")):
-        provider_options = {"local": "Локальная модель (Ollama / vLLM / llama.cpp)", "remote": "Удалённая по API-ключу"}
+        provider_options = {
+            "local": "Локальная модель (Ollama / Atomic Chat / vLLM / llama.cpp)",
+            "remote": "Удалённая по API-ключу (OpenAI-совместимый сервис)",
+            "yandex": "Яндекс GPT (Yandex AI Studio)",
+        }
+        current_provider = llm_status.get("provider", "local")
         selected_provider = st.radio(
             "Провайдер",
             list(provider_options),
-            index=0 if llm_status.get("provider", "local") == "local" else 1,
+            index=list(provider_options).index(current_provider) if current_provider in provider_options else 0,
             format_func=lambda key: provider_options[key],
             key="rag_provider",
             horizontal=False,
         )
-        default_base = "http://localhost:11434/v1" if selected_provider == "local" else "https://api.openai.com/v1"
-        default_model = "qwen2.5:7b" if selected_provider == "local" else "gpt-4o-mini"
+        preset_name = st.selectbox(
+            "Локальный сервер",
+            list(LLM_LOCAL_PRESETS),
+            format_func=lambda name: LLM_LOCAL_PRESETS[name]["label"],
+            key="rag_local_preset",
+            help="Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1. "
+            "Адрес всё равно проверяется политикой: наружу он не выйдет.",
+        )
+        preset = LLM_LOCAL_PRESETS[preset_name]
+        if selected_provider == "local":
+            default_base, default_model = preset["base_url"], preset["model"]
+        elif selected_provider == "yandex":
+            default_base, default_model = "https://llm.api.cloud.yandex.net/v1", ""
+        else:
+            default_base, default_model = "https://api.openai.com/v1", "gpt-4o-mini"
         col_url, col_model = st.columns(2)
         with col_url:
             session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", default_base), key="rag_base_url")
         with col_model:
-            session_model = st.text_input("Model", value=os.getenv("LLM_MODEL", default_model), key="rag_model")
+            session_model = st.text_input(
+                "Model",
+                value=os.getenv("LLM_MODEL", default_model),
+                key="rag_model",
+                placeholder="gpt://<folder-id>/yandexgpt-lite/latest" if selected_provider == "yandex" else "",
+            )
         session_api_key = ""
         allow_remote = False
+        auth_scheme = "bearer"
+        if selected_provider == "yandex":
+            session_api_key = st.text_input(
+                "API-ключ Яндекса (только эта сессия)",
+                type="password",
+                key="rag_yandex_key",
+                help="Yandex Cloud → сервисный аккаунт → API-ключ. Либо YANDEX_GPT_KEY в окружении.",
+            )
+            allow_remote = st.checkbox(
+                "Разрешить отправку фрагментов в Яндекс GPT",
+                value=True,
+                key="rag_allow_remote_yandex",
+                help="Модель вне контура, но сервис российский: данные не уходят за границу. "
+                     "Данные пациентов по-прежнему вводить нельзя.",
+            )
+            auth_scheme = "api_key"
+            st.caption("Заголовок авторизации: `Api-Key` (Яндекс не принимает Bearer). Модель: `gpt://<folder-id>/yandexgpt-lite/latest`.")
         if selected_provider == "remote":
             session_api_key = st.text_input("API key (только эта сессия)", type="password", key="rag_api_key")
             allow_remote = st.checkbox(
@@ -657,22 +732,34 @@ with rag_tab:
                      "Включайте осознанно и не вводите данные пациентов.",
             )
             st.caption("Ключ живёт только в памяти этой сессии: он не пишется в config.yaml, логи и git.")
-        else:
-            st.caption("Локальная модель: текст источников не покидает машину. Запустите, например, `ollama serve`.")
+        elif selected_provider == "local":
+            st.caption(
+                "Локальная модель: текст источников не покидает машину. "
+                "Atomic Chat: откройте приложение, загрузите модель (например, Qwen) и оставьте сервер включённым."
+            )
         session_llm_config = {
             "provider": selected_provider,
             "api_key": session_api_key.strip(),
             "base_url": session_base_url.strip(),
             "model": session_model.strip(),
+            "auth_scheme": auth_scheme,
             "allow_remote": allow_remote,
         }
     st.session_state["rag_provider_config"] = session_llm_config
-    st.caption(
-        f"Провайдер: {'локальный' if llm_status.get('provider') == 'local' else 'удалённый'} · "
-        f"модель: {llm_status.get('model') or '—'} · "
-        f"{'в контуре' if llm_status.get('in_perimeter') else 'вне контура'} · "
-        f"{'настроено' if llm_status.get('configured') else 'не настроено'}"
-    )
+    if llm_status.get("configured"):
+        where = "в контуре" if llm_status.get("in_perimeter") else "вне контура"
+        scheme = llm_status.get("auth_scheme", "bearer")
+        st.caption(
+            f"Провайдер: {where} · модель: {llm_status.get('model') or '—'} · "
+            f"авторизация: {'Api-Key' if scheme == 'api_key' else 'Bearer'} · настроено"
+        )
+        if not llm_status.get("in_perimeter"):
+            st.caption(
+                "Модель вне контура: фрагменты источников покидают машину. Данные пациентов "
+                "вводить нельзя, ответы всё равно проверяются кодом по фрагментам."
+            )
+    else:
+        st.caption(f"Модель не настроена: {llm_status.get('reason', 'проверьте адрес, модель и ключ')}")
 
     rag_question = st.text_area(
         "Вопрос для навигации по источникам",
@@ -761,6 +848,15 @@ with rag_tab:
                 label = f"[{citation['n']}] {title}"
                 meta = f"{SOURCE_NAMES.get(citation.get('source', ''), citation.get('source', ''))} · {citation.get('published', '')}"
                 st.markdown(f"- [{label}]({url})  \n  {meta}" if url else f"- {label}  \n  {meta}")
+        if rag.get("citations"):
+            titles = "\n".join(str(citation.get("title") or "") for citation in rag["citations"] if citation.get("title"))
+            if titles and not translator.mostly_cyrillic(titles):
+                with st.expander("Перевести названия источников"):
+                    translate_ui.translate_block(
+                        titles,
+                        key="rag_citation_titles",
+                        label="Перевести названия",
+                    )
         if rag.get("warnings"):
             with st.expander("Предупреждения поиска"):
                 for warning in rag["warnings"]:
@@ -1235,24 +1331,11 @@ if brief is not None:
                         st.caption("Описание библиографических метаданных, не резюме полного текста.")
                     else:
                         st.caption("Краткая экстрактивная выдержка; проверьте контекст и выводы в оригинале.")
-                        target = "ru" if not translator.mostly_cyrillic(summary) else "en"
-                        target_label = "русский" if target == "ru" else "английский"
-                        translation_key = f"evidence_translation:{item.get('identifier', index)}"
-                        translated = st.session_state.get(translation_key)
-                        if translated:
-                            st.info(translated)
-                            st.caption("При переводе текст выдержки отправляется в Google Translate. Оригинал остаётся выше.")
-                            if st.button("Скрыть перевод", key=f"hide_{index}_{item.get('identifier', index)}"):
-                                st.session_state.pop(translation_key, None)
-                                st.rerun()
-                        elif st.button(f"Перевести на {target_label}", key=f"translate_{index}_{item.get('identifier', index)}"):
-                            with st.spinner("Переводим выдержку…"):
-                                try:
-                                    st.session_state[translation_key] = translator.translate_text(summary, target)
-                                except translator.TranslatorUnavailable:
-                                    st.warning("Google Translate недоступен; оригинальный текст выше не изменён.")
-                                else:
-                                    st.rerun()
+                        translate_ui.translate_block(
+                            summary,
+                            key=f"lit_{index}_{item.get('identifier', index)}",
+                            label="Перевести выдержку",
+                        )
                 elif item.get("abstract"):
                     with st.expander("Показать доступную аннотацию"):
                         st.text(item["abstract"])
@@ -1470,6 +1553,11 @@ if full_radar is not None:
                 st.markdown("**Краткое описание записи**")
                 st.write(trial["summary"])
                 st.caption("Экстрактивная выдержка из реестрового описания, не интерпретация результатов.")
+                translate_ui.translate_block(
+                    str(trial["summary"]),
+                    key=f"trial_{trial.get('trial_id', index)}",
+                    label="Перевести описание",
+                )
             outcomes = trial.get("outcome_measures") or []
             if outcomes:
                 with st.expander(f"Исходы и результаты реестра · {len(outcomes)}"):
@@ -1501,27 +1589,11 @@ if full_radar is not None:
                         abstract = str(paper.get("abstract") or "").strip()
                         if abstract:
                             st.text(abstract)
-                            target = "ru" if not translator.mostly_cyrillic(abstract) else "en"
-                            target_label = "русский" if target == "ru" else "английский"
-                            translation_key = f"radar_translation:{trial.get('trial_id')}:{paper.get('pmid', paper.get('identifier'))}"
-                            translated = st.session_state.get(translation_key)
-                            if translated:
-                                st.info(translated)
-                                note = "Текст отправлен в Google Translate; исходная аннотация показана выше."
-                                if len(abstract) > translator.MAX_INPUT_CHARS:
-                                    note += " Переведены первые 2000 символов."
-                                st.caption(note)
-                            elif st.button(
-                                f"Перевести аннотацию на {target_label}",
-                                key=f"translate_radar_{trial.get('trial_id')}_{paper.get('pmid', index)}",
-                            ):
-                                with st.spinner("Переводим аннотацию…"):
-                                    try:
-                                        st.session_state[translation_key] = translator.translate_text(abstract, target)
-                                    except translator.TranslatorUnavailable:
-                                        st.warning("Google Translate недоступен; оригинальная аннотация выше не изменена.")
-                                    else:
-                                        st.rerun()
+                            translate_ui.translate_block(
+                                abstract,
+                                key=f"radar_{trial.get('trial_id')}_{paper.get('pmid', index)}",
+                                label="Перевести аннотацию",
+                            )
     if len(radar.trials) > len(displayed_trials):
         st.caption(
             f"Подробно показаны первые {len(displayed_trials)} из {len(radar.trials)} исследований; все найденные записи учтены в графе и доступны в ClinicalTrials.gov."

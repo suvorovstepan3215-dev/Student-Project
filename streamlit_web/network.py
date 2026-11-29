@@ -6,12 +6,13 @@ also prevents DNS rebinding between URL validation and the actual connection.
 Redirects are handled explicitly; environment proxies and .netrc are not used.
 """
 
+import ipaddress
 import os
 import socket
 import ssl
 import threading
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests as _requests
 from requests.adapters import HTTPAdapter
@@ -24,7 +25,22 @@ from urllib3.util.connection import create_connection
 from security import UnsafeURL, is_public_address, normalize_model_base, normalize_url, same_origin
 
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
+
+# Локальный переводчик — единственный сервис, которому разрешён loopback.
+# Почему отдельный шлюз, а не «разрешить частные адреса везде»: тогда любой
+# источник мог бы обратиться во внутреннюю сеть. Здесь адрес приходит только из
+# настройки администратора и обязан быть loopback (проверяется ещё в translator.py).
 MAX_REDIRECTS = 5
+LOCAL_TRANSLATOR_PATHS = ("/translate",)
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host in {"localhost", "::1"}:
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
 
 
 class ResponseTooLarge(_requests.RequestException):
@@ -240,6 +256,24 @@ def _read_body(response, deadline):
         yield chunk
 
 
+class _LocalTranslatorHTTPClient(_HTTPClient):
+    """POST только на loopback-переводчик и только на путь перевода."""
+
+    def post(self, url, **kwargs):
+        if not kwargs.pop("allow_private", False):
+            raise UnsafeURL("Локальный переводчик требует явного allow_private.")
+        if any(key in kwargs for key in ("verify", "proxies", "auth", "cert", "stream", "allow_redirects")):
+            raise UnsafeURL("Изменение сетевой политики запроса запрещено.")
+        parsed = urlsplit(normalize_url(url, allow_private=True))
+        if not _is_loopback_host(parsed.hostname or ""):
+            raise UnsafeURL("Локальный переводчик допускается только на loopback-адресе.")
+        if parsed.path.rstrip("/") not in {path.rstrip("/") for path in LOCAL_TRANSLATOR_PATHS}:
+            raise UnsafeURL("Локальный переводчик вызывается только по пути /translate.")
+        return self._request("POST", url, allow_private=True, **kwargs)
+
+
 public_requests = _HTTPClient()
 # Only summarizer.py uses this client, after matching the server-owned preset.
 model_requests = _HTTPClient(model=True)
+# Only translator.py uses this client: POST to a loopback LibreTranslate.
+local_translator_requests = _LocalTranslatorHTTPClient()

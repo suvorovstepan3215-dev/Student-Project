@@ -9,7 +9,7 @@ import streamlit.components.v1 as components
 
 import fulltext_enrich
 import mcp_service
-import translator
+import translate_ui
 from main import process_items
 from scraper import SOURCE_NAMES
 from summarizer import llm_unavailable_message, normalize_engine, resolve_llm
@@ -140,6 +140,8 @@ if "seen_ids" not in st.session_state:
 
 with st.sidebar:
     st.header("Настройки поиска")
+    translate_ui.settings_panel(key_prefix="tracker_translate")
+    st.divider()
     topics_text = st.text_area(
         "Темы (по одной в строке)",
         value="\n".join(cfg.get("topics", [])),
@@ -398,35 +400,11 @@ with tab_search:
                             summary_text = (item.get("summary") or "").strip()
                             if summary_text and method != "metadata_only":
                                 # Перевод — только по кнопке; текст уходит на внешний сервер (см. translator.py).
-                                target = "ru" if not translator.mostly_cyrillic(summary_text) else "en"
-                                direction = "на русский" if target == "ru" else "на английский"
-                                translation_key = f"tr:{item['identifier']}"
-                                translated = st.session_state.get(translation_key)
-                                if not translated and st.button(
-                                    f"Перевести резюме {direction}", key=f"btn:{item['identifier']}"
-                                ):
-                                    with st.spinner("Переводим резюме…"):
-                                        try:
-                                            translated = translator.translate_text(summary_text, target)
-                                        except Exception:
-                                            translated = None
-                                            st.warning(
-                                                "Не удалось перевести: сервис перевода недоступен. Оригинал показан выше."
-                                            )
-                                        else:
-                                            st.session_state[translation_key] = translated
-                                if translated and st.button("Скрыть перевод", key=f"hidetr:{item['identifier']}"):
-                                    st.session_state[translation_key] = None
-                                    translated = None
-                                if translated:
-                                    st.info(translated)
-                                    note = (
-                                        "Перевод выполнен внешним сервисом Google Translate (неофициальный endpoint); "
-                                        "текст резюме отправлен на серверы Google. Оригинал показан выше."
-                                    )
-                                    if len(summary_text) > translator.MAX_INPUT_CHARS:
-                                        note += " Переведены первые 2000 символов."
-                                    st.caption(note)
+                                translate_ui.translate_block(
+                                    summary_text,
+                                    key=f"summary_{item.get('identifier')}",
+                                    label="Перевести резюме",
+                                )
                             st.caption("Метод: " + METHOD_LABELS.get(method, method))
                             if item.get("summary_notice"):
                                 st.caption(item["summary_notice"])

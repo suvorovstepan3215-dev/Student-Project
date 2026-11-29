@@ -33,7 +33,7 @@ from pubmed_summarizer import summarize_abstract  # noqa: E402
 TRACKER_DIR = APP_DIR.parent / "Лекция_3"
 if str(TRACKER_DIR) not in sys.path:
     sys.path.append(str(TRACKER_DIR))
-from translator import TranslatorUnavailable, translate_text  # noqa: E402
+from translate_ui import settings_panel, translate_block  # noqa: E402
 
 st.set_page_config(page_title="Клинические калькуляторы по MCP", layout="wide")
 
@@ -853,20 +853,13 @@ def _render_article_card(
             abstract = abstract_override
         if isinstance(abstract, str) and abstract.strip():
             translation_key = str(article.get("pmid") or article.get("pmcId") or f"article-{ordinal}")
-            translations = st.session_state.setdefault("pubmed_translations", {})
-            translated = translations.get(translation_key)
-            if translated:
-                st.markdown("**Перевод аннотации на русский**")
-                st.text(translated)
-                if st.button("Скрыть перевод", key=f"pubmed_hide_{translation_key}"):
-                    translations.pop(translation_key, None)
-            else:
-                if st.button("Перевести аннотацию на русский", key=f"pubmed_translate_{translation_key}"):
-                    try:
-                        translations[translation_key] = translate_text(abstract, "ru")
-                    except (TranslatorUnavailable, ValueError) as exc:
-                        st.warning(f"Не удалось перевести аннотацию: {exc}")
-            st.caption("Перевод выполняется сторонним онлайн-сервисом только после нажатия; переводится только аннотация, не клинические данные.")
+            translate_block(
+                abstract,
+                key=f"pubmed_{translation_key}",
+                label="Перевести аннотацию",
+                target="ru",
+                caption="Перевод выполняется только после нажатия; переводится только аннотация, не клинические данные.",
+            )
             summary = summarize_abstract(abstract, max_sentences=2)
             if summary.text:
                 st.markdown("**Краткое описание из аннотации**")
@@ -1178,6 +1171,8 @@ def _filter_tools(tools: list[dict[str, Any]], search_text: str) -> list[dict[st
 
 with st.sidebar:
     st.header("Навигация")
+    with st.expander("Перевод английских текстов", expanded=False):
+        settings_panel(key_prefix="calc_translate")
     app_section = st.radio(
         "Раздел",
         options=["Калькуляторы", "Прочее"],
