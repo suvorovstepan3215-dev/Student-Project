@@ -41,11 +41,13 @@ from evidence_navigator import (
     search_evidence,
 )
 from evidence_radar import search_trial_publications
-from evidence_rag import answer_with_rag
+from evidence_rag import DEMO_RAG_QUESTION, answer_with_rag
 from evidence_relevance import match_query_terms
 from graph_agents import build_agent_graph
 from llm_client import GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL, GIGACHAT_MODELS, describe_config
 from llm_client import LOCAL_PRESETS as LLM_LOCAL_PRESETS
+from llm_client import SMOKE_QUESTION as LLM_SMOKE_QUESTION
+from llm_client import model_smoke_test as llm_smoke_test
 from llm_client import ping as llm_ping
 from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
@@ -389,6 +391,9 @@ with drug_card_tab:
         "каталоге клинических рекомендаций и научной литературе. Это не проверка показаний, "
         "не проверка взаимодействий и не клиническая рекомендация."
     )
+    if st.button("Подставить пример препарата", key="fill_drug_card_example"):
+        st.session_state["drug_card_name"] = "metformin"
+        st.session_state["drug_card_synonyms"] = "метформин\nGlucophage"
     drug_name = st.text_input(
         "МНН или название препарата",
         placeholder="metformin",
@@ -535,6 +540,9 @@ with compare_tab:
         "Навигационное сравнение ландшафтов данных: где упоминаются, в каких исследованиях/КР/публикациях. "
         "Это не сравнение эффективности и не рекомендация по выбору терапии."
     )
+    if st.button("Подставить пример сравнения", key="fill_compare_example"):
+        st.session_state["compare_a"] = "metformin"
+        st.session_state["compare_b"] = "semaglutide"
     col_a, col_b = st.columns(2)
     with col_a:
         drug_a = st.text_input("Препарат A (МНН)", placeholder="metformin", key="compare_a")
@@ -673,6 +681,11 @@ with rag_tab:
             "remote": "Другой сервис по API-ключу (OpenAI-совместимый)",
         }
         current_provider = llm_status.get("provider", "local")
+        # Если ключ GigaChat уже в окружении, человек сделал явный выбор — не
+        # заставляем его переключать провайдера вручную при каждом запуске.
+        if not st.session_state.get("rag_provider") and os.getenv("GIGACHAT_API_KEY") and not os.getenv("LLM_PROVIDER"):
+            current_provider = "gigachat"
+            st.session_state["rag_provider"] = "gigachat"
         selected_provider = st.radio(
             "Провайдер",
             list(provider_options),
@@ -715,9 +728,23 @@ with rag_tab:
             # LLM_BASE_URL от Atomic Chat/Ollama не должен подставляться в GigaChat:
             # иначе поле выглядит заполненным, а ключ уходит в localhost.
             env_base = ""
+        # Возврат к адресу GigaChat делается через флаг: значение виджета нельзя
+        # присвоить, когда виджет уже создан, а удалить — можно.
+        if st.session_state.pop("rag_base_url_fix_requested", False):
+            st.session_state.pop("rag_base_url", None)
         col_url, col_model = st.columns(2)
         with col_url:
-            session_base_url = st.text_input("Base URL", value=env_base or default_base, key="rag_base_url")
+            session_base_url = st.text_input(
+                "Base URL",
+                value=env_base or default_base,
+                key="rag_base_url",
+                help=f"Адрес API. Для GigaChat по умолчанию {GIGACHAT_BASE_URL}.",
+            )
+            if selected_provider == "gigachat" and session_base_url.strip().rstrip("/") != GIGACHAT_BASE_URL:
+                st.caption(f"По умолчанию: {GIGACHAT_BASE_URL}")
+                if st.button("Вернуть адрес GigaChat", key="rag_fix_gigachat_url"):
+                    st.session_state["rag_base_url_fix_requested"] = True
+                    st.rerun()
         with col_model:
             if selected_provider == "gigachat":
                 session_model = st.selectbox(
@@ -739,6 +766,10 @@ with rag_tab:
         allow_remote = False
         auth_scheme = "bearer"
         if selected_provider == "gigachat":
+            # Ключ из окружения показываем в поле как готовый к работе: иначе
+            # пустое поле перекрывало GIGACHAT_API_KEY пустой строкой.
+            if "rag_gigachat_key" not in st.session_state and os.getenv("GIGACHAT_API_KEY"):
+                st.session_state["rag_gigachat_key"] = os.getenv("GIGACHAT_API_KEY", "")
             session_api_key = st.text_input(
                 "Ключ API GigaChat (только эта сессия)",
                 type="password",
@@ -759,6 +790,8 @@ with rag_tab:
                 "вернёт 429 или 503, и это будет написано в ответе."
             )
         if selected_provider == "yandex":
+            if "rag_yandex_key" not in st.session_state and os.getenv("YANDEX_GPT_KEY"):
+                st.session_state["rag_yandex_key"] = os.getenv("YANDEX_GPT_KEY", "")
             session_api_key = st.text_input(
                 "API-ключ Яндекса (только эта сессия)",
                 type="password",
@@ -874,12 +907,53 @@ with rag_tab:
     else:
         st.caption(f"Модель не настроена: {llm_status.get('reason', 'проверьте адрес, модель и ключ')}")
 
+    with st.expander("Проверка модели", expanded=False):
+        st.caption(
+            "Два разных шага: «Проверить подключение» спрашивает у сервиса список моделей "
+            "(не тратит токены), «Тест ответа» отправляет один короткий вопрос — так видно, "
+            "что модель реально отвечает. Данные пациентов не отправляются."
+        )
+        check_col, test_col = st.columns(2)
+        if check_col.button("Проверить подключение", key="rag_ping_2"):
+            st.session_state["rag_ping_result"] = llm_ping(session_llm_config)
+        if test_col.button("Тест ответа модели", key="rag_smoke", type="primary"):
+            st.session_state["rag_smoke_result"] = llm_smoke_test(session_llm_config)
+        ping_result = st.session_state.get("rag_ping_result")
+        if ping_result:
+            st.success(ping_result["reason"]) if ping_result.get("ok") else st.error(ping_result["reason"])
+        smoke = st.session_state.get("rag_smoke_result")
+        if smoke:
+            if smoke.get("ok"):
+                st.success(f"Модель ответила за {smoke['latency_ms']} мс · {smoke['model'] or 'модель не названа'}")
+                st.info(smoke["answer"])
+                st.caption(f"Отправленный вопрос: «{LLM_SMOKE_QUESTION}»")
+            else:
+                st.error(f"Модель не ответила: {smoke['error']}")
+                if smoke.get("kind") == "network":
+                    st.info("Это сетевая проблема: до сервиса не дошло ни одного запроса. Проверьте адрес и сеть.")
+
+    demo_col, question_label = st.columns([1, 3])
+    if demo_col.button("Демо-вопрос (без сети)", key="fill_rag_demo"):
+        st.session_state["rag_question"] = DEMO_RAG_QUESTION
+        st.session_state["rag_offline"] = True
+        st.rerun()
+    rag_offline = question_label.checkbox(
+        "Офлайн-режим: искать только в синтетическом корпусе",
+        key="rag_offline",
+        help="Нужен на защите и в самолёте: внешние источники не запрашиваются, "
+        "используется evalsets/demo_corpus.json (26 синтетических записей).",
+    )
+    question_label.caption(
+        "Демо-вопрос отвечает по встроенному набору синтетических источников: сеть и модель не нужны. "
+        "Обычный вопрос ищет по внешним источникам."
+    )
     rag_question = st.text_area(
         "Вопрос для навигации по источникам",
         placeholder="Где в литературе и клинических рекомендациях обсуждается оценка функции почек перед началом терапии метформином?",
         key="rag_question",
         height=100,
         max_chars=1000,
+        help="Нажмите «Демо-вопрос», если нужно показать работу без интернета.",
     )
     col_rows, col_engine = st.columns(2)
     with col_rows:
@@ -901,6 +975,7 @@ with rag_tab:
                     rows=rag_rows,
                     session_llm_config=session_llm_config,
                     use_llm=rag_use_llm,
+                    offline=rag_offline,
                 )
         except ValueError as exc:
             st.error(str(exc))
@@ -1009,6 +1084,8 @@ with contradictions_tab:
             "Пока показаны только синтетические записи для демонстрации. "
             "Выполните поиск или постройте карту исследований — найденные записи добавятся сюда."
         )
+    if st.button("Подставить пример темы расхождений", key="fill_contradiction_example"):
+        st.session_state["contradiction_topic"] = "метформин сердечно-сосудистые исходы"
     topics_text = st.text_input(
         "Тема (необязательно): оставить только релевантные расхождения",
         placeholder="метформин сердечно-сосудистые исходы",

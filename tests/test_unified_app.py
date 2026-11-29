@@ -85,3 +85,56 @@ def test_gigachat_panel_ignores_foreign_env_base_url(monkeypatch):
     assert any("вне контура" in caption.value for caption in app.caption if caption.value.startswith("Провайдер"))
     # Список «Локальный сервер» не должен показываться для облачного провайдера.
     assert not [widget for widget in app.selectbox if widget.key == "rag_local_preset"]
+
+
+def test_gigachat_url_is_the_default_not_a_fallback(monkeypatch):
+    """Пользователь просил адрес GigaChat по умолчанию, а не как аварийный вариант."""
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    if app.radio(key="rag_provider").value != "gigachat":
+        app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
+    assert not app.exception, [error.message for error in app.exception]
+
+    # Кнопка возвращает адрес, если врач его случайно стёр или перепутал.
+    app.text_input(key="rag_base_url").set_value("http://localhost:1337/v1").run(timeout=60)
+    app.button(key="rag_fix_gigachat_url").click().run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
+
+
+def test_example_buttons_fill_inputs_for_every_tab():
+    """Демонстрация должна запускаться в один клик, а не вводом с клавиатуры."""
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    for button_key in (
+        "fill_radar_example",
+        "fill_literature_example",
+        "fill_medication_example",
+        "fill_drug_card_example",
+        "fill_compare_example",
+        "fill_contradiction_example",
+    ):
+        assert any(button.key == button_key for button in app.button), button_key
+    app.button(key="fill_drug_card_example").click().run(timeout=60)
+    assert app.text_input(key="drug_card_name").value == "metformin"
+    assert "метформин" in app.text_area(key="drug_card_synonyms").value
+    app.button(key="fill_compare_example").click().run(timeout=60)
+    assert app.text_input(key="compare_b").value == "semaglutide"
+    app.button(key="fill_contradiction_example").click().run(timeout=60)
+    assert "метформин" in app.text_input(key="contradiction_topic").value
+    assert not app.exception, [error.message for error in app.exception]
+
+
+def test_offline_demo_question_runs_without_network_or_key(monkeypatch):
+    """«Демо-вопрос» должен показать весь контур на машине без интернета."""
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    monkeypatch.delenv("GIGACHAT_API_KEY", raising=False)
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    app.checkbox(key="rag_offline").set_value(True).run(timeout=60)
+    app.button(key="fill_rag_demo").click().run(timeout=60)
+    assert app.text_area(key="rag_question").value.startswith("Что известно о влиянии метформина")
+    app.button(key="run_rag").click().run(timeout=120)
+    assert not app.exception, [error.message for error in app.exception]
+    result = app.session_state["rag_result"]
+    assert result["offline"] is True
+    assert result["fragments"]
