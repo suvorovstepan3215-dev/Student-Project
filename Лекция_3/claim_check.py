@@ -441,10 +441,44 @@ def check_sentence(
     )
 
 
+SECTION_WORDS = (
+    "ограничения",
+    "что не проверялось",
+    "что можно сделать",
+    "как читать",
+    "примечание",
+    "итог",
+)
+
+
+def _is_section_label(sentence: str) -> bool:
+    """«Ограничения:» в начале абзаца — это заголовок раздела, а не утверждение.
+
+    Модель часто заканчивает ответ абзацем «Ограничения: во фрагментах нет…».
+    По правилам ссылка обязана стоять в том же предложении, поэтому такая
+    честная оговорка попадала в список «утверждений из памяти». Заголовок
+    отбрасываем, содержание следующей фразы проверяется как обычно.
+    """
+    head = str(sentence or "").strip()
+    separated = re.match(r"^([А-ЯЁA-Z][^:]{2,30}):\s+", head)
+    if separated:
+        label = separated.group(1).strip().casefold().replace("ё", "е")
+        return any(label.startswith(word) for word in SECTION_WORDS)
+    label = head.rstrip(": ").casefold().replace("ё", "е")
+    return bool(label) and any(label == word for word in SECTION_WORDS)
+
+
 def verify_answer(answer: str, fragments: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Проверить весь ответ. Возвращает вердикты и сводку."""
     sentences = [s.strip() for s in _split_sentences(answer) if s.strip()]
-    verdicts = [check_sentence(sentence, fragments) for sentence in sentences]
+    verdicts = [
+        check_sentence(sentence, fragments)
+        for sentence in sentences
+        if sentence.strip(" :") and not _is_section_label(sentence)
+    ]
+    # Пустой после отсева заголовков ответ не должен делить на ноль.
+    if not verdicts:
+        verdicts = [check_sentence(sentence, fragments) for sentence in sentences[:1]]
     counts: dict[str, int] = {}
     for verdict in verdicts:
         counts[verdict.verdict] = counts.get(verdict.verdict, 0) + 1

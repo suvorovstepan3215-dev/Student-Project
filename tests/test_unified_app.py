@@ -138,3 +138,31 @@ def test_offline_demo_question_runs_without_network_or_key(monkeypatch):
     result = app.session_state["rag_result"]
     assert result["offline"] is True
     assert result["fragments"]
+
+
+def test_localhost_base_url_does_not_survive_a_switch_to_gigachat(monkeypatch):
+    """Главная жалоба: «localhost:1337 у GigaChat всё ещё ставится».
+
+    Адрес — свойство провайдера. Переключение с локальной модели на GigaChat и
+    обратно не должно оставлять в поле чужой сервер, даже если LLM_BASE_URL
+    прописан в окружении.
+    """
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:1337/v1")
+    monkeypatch.delenv("GIGACHAT_API_KEY", raising=False)
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+
+    app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
+    # Проигнорированную переменную окружения называем вслух, а не молча.
+    assert any("LLM_BASE_URL" in item.value for item in app.caption)
+
+    app.radio(key="rag_provider").set_value("yandex").run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "https://llm.api.cloud.yandex.net/v1"
+
+    app.radio(key="rag_provider").set_value("local").run(timeout=60)
+    app.selectbox(key="rag_local_preset").set_value("ollama").run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "http://localhost:11434/v1"
+
+    app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
+    assert not app.exception, [error.message for error in app.exception]

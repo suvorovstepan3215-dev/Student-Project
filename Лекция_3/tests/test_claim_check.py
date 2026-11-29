@@ -153,3 +153,37 @@ def test_plain_negation_without_benefit_claim_is_fine():
 
 def test_hedge_text_has_no_direction():
     assert CC.direction_of_any_language("trial evidence is limited and inconsistent") == "unknown"
+
+
+def test_limitations_heading_is_not_called_a_memory_claim():
+    """Абзац «Ограничения: …» — оговорка модели, а не факт из памяти.
+
+    Пользователь видел ровно это: честная фраза «во фрагментах нет данных»
+    попадала в список «утверждения без ссылки».
+    """
+    fragments = [
+        {
+            "rank": 1,
+            "text": "Метформин рекомендован как препарат первой линии при сахарном диабете 2 типа.",
+            "title": "КР",
+            "id": "kr#1",
+            "url": "https://e.org/1",
+            "source": "minzdrav",
+            "published": "2024",
+        }
+    ]
+    answer = (
+        "В источнике [1] указано, что метформин рекомендован как препарат первой линии "
+        "при сахарном диабете 2 типа.\n"
+        "Ограничения: во фрагментах нет данных о долгосрочных эффектах метформина."
+    )
+    result = CC.verify_answer(answer, fragments)
+    assert result["uncited"] == 0
+    assert all("Ограничения:" not in item["sentence"] for item in result["sentences"])
+
+
+def test_section_label_must_look_like_a_heading():
+    assert CC._is_section_label("Ограничения: во фрагментах нет данных.")
+    assert CC._is_section_label("Ограничения")
+    # Это уже содержательное утверждение — его проверять нужно.
+    assert not CC._is_section_label("У метформина есть ограничения: доза подбирается по почкам.")

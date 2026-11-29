@@ -114,7 +114,8 @@ def describe_providers(session: dict[str, Any] | None = None) -> list[dict[str, 
             if not options["yandex_key"]:
                 ready, reason = False, f"нет ключа: задайте {YANDEX_KEY_ENV} или введите его в панели перевода"
             elif not options["yandex_folder"]:
-                ready, reason = False, "нет каталога: нужен folder-id из Yandex Cloud"
+                # Не ошибка: для API-ключа каталог берётся из сервисного аккаунта.
+                reason = "ключ есть; каталог не указан — для API-ключа он и не нужен"
         elif name == "local":
             if not options["local_enabled"]:
                 ready, reason = False, f"выключен: задайте {LOCAL_URL_ENV} (например {DEFAULT_LOCAL_URL})"
@@ -169,26 +170,40 @@ def _is_loopback(host: str) -> bool:
 
 
 def _yandex(payload: str, target: str, options: dict[str, Any]) -> str:
-    if not options["yandex_key"] or not options["yandex_folder"]:
-        raise TranslatorUnavailable("Яндекс Перевод не настроен.")
+    """Перевод через Яндекс. Каталог нужен только для IAM-токена пользователя.
+
+    С API-ключом сервисного аккаунта ``folderId`` передавать нельзя: каталог
+    берётся из самого ключа. Прежняя версия требовала каталог всегда и без него
+    даже не отправляла запрос — отсюда «нет ключа или каталога» при рабочем ключе.
+    """
+    if not options["yandex_key"]:
+        raise TranslatorUnavailable("Яндекс Перевод не настроен: нет ключа.")
+    body: dict[str, Any] = {
+        "targetLanguageCode": target,
+        "texts": [payload],
+        "format": "PLAIN_TEXT",
+    }
+    if options.get("yandex_folder"):
+        body["folderId"] = options["yandex_folder"]
     response = public_requests.post(
         YANDEX_ENDPOINT,
         headers={
             "Authorization": f"Api-Key {options['yandex_key']}",
             "Content-Type": "application/json",
         },
-        json={
-            "targetLanguageCode": target,
-            "texts": [payload],
-            "folderId": options["yandex_folder"],
-            "format": "PLAIN_TEXT",
-        },
+        json=body,
         timeout=TIMEOUT_SECONDS,
         max_bytes=256 * 1024,
     )
     if response.status_code >= 400:
         # Тело ошибки не читаем: в нём может быть эхо запроса.
-        raise TranslatorUnavailable(f"Яндекс вернул HTTP {response.status_code}.")
+        hints = {
+            401: "ключ не принят: проверьте, что это API-ключ сервисного аккаунта, а не IAM-токен",
+            403: "ключу не хватает роли ai.translate.user на каталог",
+            429: "превышен лимит запросов, повторите позже",
+        }
+        detail = hints.get(response.status_code, "проверьте ключ и каталог")
+        raise TranslatorUnavailable(f"Яндекс вернул HTTP {response.status_code}: {detail}.")
     data = response.json()
     translations = data.get("translations") if isinstance(data, dict) else None
     if not isinstance(translations, list) or not translations:
@@ -281,8 +296,8 @@ def translate_with_provider(
         if name == "local" and not options["local_enabled"]:
             attempts.append({"provider": name, "ok": False, "reason": "выключен: нет TRANSLATE_LOCAL_URL"})
             continue
-        if name == "yandex" and not (options["yandex_key"] and options["yandex_folder"]):
-            attempts.append({"provider": name, "ok": False, "reason": "нет ключа или каталога"})
+        if name == "yandex" and not options["yandex_key"]:
+            attempts.append({"provider": name, "ok": False, "reason": "нет ключа"})
             continue
         try:
             if name == "google":

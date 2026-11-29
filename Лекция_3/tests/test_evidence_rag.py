@@ -881,3 +881,45 @@ def test_online_run_does_not_claim_offline():
     )
     assert result["offline"] is True
     assert "demo_corpus.json" in result["not_checked"][0]
+
+
+# ------------------------------------------- кликабельные ссылки на фрагменты
+def test_numbers_in_the_model_answer_become_links_to_sources():
+    """Пользователь просил: «когда пишет в источнике [3], пусть [3] будет ссылкой»."""
+    citations = [{"n": 1, "url": "https://example.org/a"}, {"n": 3, "url": "https://example.org/c"}]
+    text = "В источнике [1] сказано, а в исследовании [3] показано."
+    linked = evidence_rag.link_citations_markdown(text, citations)
+    assert "[1](https://example.org/a)" in linked
+    assert "[3](https://example.org/c)" in linked
+    assert "В источнике [1](https://example.org/a) сказано" in linked
+
+
+def test_unknown_fragment_number_is_not_made_a_link():
+    """Если модель сослалась на невыданный фрагмент, это ошибка, а не ссылка."""
+    citations = [{"n": 1, "url": "https://example.org/a"}]
+    text = "См. [9]."
+    assert evidence_rag.link_citations_markdown(text, citations) == text
+
+
+def test_fragment_number_without_url_links_to_the_local_card():
+    citations = [{"n": 3, "url": ""}]
+    linked = evidence_rag.link_citations_markdown("В исследовании [3] показано.", citations)
+    assert linked == "В исследовании [[3]](#fragment-3) показано."
+    assert evidence_rag.citation_anchor(3) == "fragment-3"
+
+
+def test_grouped_and_repeated_citations_are_all_linked():
+    citations = [{"n": 1, "url": "https://e.org/1"}, {"n": 5, "url": "https://e.org/5"}]
+    linked = evidence_rag.link_citations_markdown("Сравнение [1, 5] и снова [1].", citations)
+    assert "[1](https://e.org/1), [5](https://e.org/5)" in linked
+    assert linked.count("[1](https://e.org/1)") == 2
+
+
+def test_non_citation_brackets_are_left_alone():
+    citations = [{"n": 1, "url": "https://e.org/1"}]
+    for text in ("Дозировка 500 мг [не ссылка].", "Год [2024] в скобках.", "Без скобок вообще."):
+        assert evidence_rag.link_citations_markdown(text, citations) == text
+
+
+def test_answer_without_citations_is_rendered_unchanged():
+    assert evidence_rag.link_citations_markdown("Просто текст [1].", []) == "Просто текст [1]."
