@@ -18,8 +18,8 @@ agents:
   navigator:
     A: true    # тексты статей и карточек КР — недоверенный ввод
     B: false   # данных пациента не получает и не хранит
-    C: false   # наружу только по кнопке, через экспорт с подтверждением
-    closed_by: "C закрыто: export_report = ask, send_email = ask (policy.yaml)"
+    C: true    # перевод отправляет текст статьи во внешний сервис
+    closed_by: "C закрыто: translate_source_text = ask, export_report = ask, send_email = ask (policy.yaml)"
   rag_assistant:
     A: true
     B: false

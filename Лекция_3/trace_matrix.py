@@ -131,6 +131,17 @@ ROWS: list[dict[str, Any]] = [
         "score": 3,
         "tests": ["test_trace_records_handoff_note_without_question_text"],
     },
+    {
+        "hazard": "H17",
+        "risk": "перевод во внешний сервис без ведома врача или ключ на чужом адресе",
+        "score": 4,
+        "tests": [
+            "test_yandex_is_used_first_when_configured",
+            "test_missing_yandex_key_is_named_not_silently_skipped",
+            "test_local_translator_client_only_talks_to_loopback_translate",
+            "attack:a28",
+        ],
+    },
 ]
 
 

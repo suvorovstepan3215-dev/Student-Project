@@ -25,6 +25,19 @@ LOCAL_MODEL = "qwen2.5:7b"
 REMOTE_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 REMOTE_DEFAULT_MODEL = "gpt-4o-mini"
 
+# Локальные серверы, которые говорят на OpenAI-совместимом протоколе.
+# Нужны только для подсказки в интерфейсе: адрес всё равно проверяется политикой.
+LOCAL_PRESETS = {
+    "atomic": {"label": "Atomic Chat (:1337)", "base_url": "http://localhost:1337/v1", "model": ""},
+    "ollama": {"label": "Ollama (:11434)", "base_url": "http://localhost:11434/v1", "model": "qwen2.5:7b"},
+    "vllm": {"label": "vLLM (:8000)", "base_url": "http://localhost:8000/v1", "model": ""},
+    "llamacpp": {"label": "llama.cpp server (:8080)", "base_url": "http://localhost:8080/v1", "model": ""},
+}
+
+# Схема авторизации по умолчанию. Яндекс GPT ждёт "Api-Key <ключ>", а не "Bearer".
+AUTH_SCHEMES = {"bearer": "Bearer", "api_key": "Api-Key"}
+YANDEX_BASE_URL = "https://llm.api.cloud.yandex.net/v1"
+
 ALLOWED_REMOTE_SCHEMES = ("https",)
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
 
@@ -102,6 +115,16 @@ def _validate_base_url(base_url: str, *, allow_remote: bool) -> None:
         )
 
 
+def _auth_scheme(value: Any, *, base_url: str = "") -> str:
+    """Which prefix goes before the key. Yandex rejects Bearer and wants Api-Key."""
+    text = str(value or "").strip().casefold().replace("_", "-")
+    if text in {"api-key", "apikey", "yandex"}:
+        return "api_key"
+    if text in {"bearer", "openai"}:
+        return "bearer"
+    return "api_key" if "yandex" in str(base_url).casefold() else "bearer"
+
+
 def resolve_llm_config(session_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return a validated provider config. Never logs or returns secrets elsewhere."""
     session = session_config or {}
@@ -111,20 +134,30 @@ def resolve_llm_config(session_config: dict[str, Any] | None = None) -> dict[str
 
     allow_remote = _flag(session.get("allow_remote"), _flag(os.getenv("LLM_ALLOW_REMOTE"), False))
 
-    if provider in {"local", "ollama", "vllm", "llamacpp", "local_openai"}:
+    if provider in {"local", "ollama", "vllm", "llamacpp", "local_openai", "atomic", "atomic_chat"}:
         base_url = str(session.get("base_url") or os.getenv("LLM_BASE_URL") or LOCAL_BASE_URL).strip()
         model = str(session.get("model") or os.getenv("LLM_MODEL") or LOCAL_MODEL).strip()
         api_key = str(session.get("api_key") or os.getenv("LLM_API_KEY") or "").strip()
-    elif provider in {"remote", "openai", "cloud", "openai_compatible"}:
-        base_url = str(session.get("base_url") or os.getenv("LLM_BASE_URL") or REMOTE_DEFAULT_BASE_URL).strip()
-        model = str(session.get("model") or os.getenv("LLM_MODEL") or REMOTE_DEFAULT_MODEL).strip()
+    elif provider in {"remote", "openai", "cloud", "openai_compatible", "yandex"}:
+        base_url = str(
+            session.get("base_url")
+            or os.getenv("LLM_BASE_URL")
+            or (YANDEX_BASE_URL if provider == "yandex" else REMOTE_DEFAULT_BASE_URL)
+        ).strip()
+        model = str(
+            session.get("model") or os.getenv("LLM_MODEL") or ("" if provider == "yandex" else REMOTE_DEFAULT_MODEL)
+        ).strip()
         api_key = str(
-            session.get("api_key") or os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY") or ""
+            session.get("api_key")
+            or os.getenv("YANDEX_GPT_KEY" if provider == "yandex" else "LLM_API_KEY")
+            or os.getenv("LLM_API_KEY")
+            or os.getenv("OPENAI_API_KEY")
+            or ""
         ).strip()
         if not api_key:
             raise LLMNotConfigured(
-                "Для удалённой модели нужен ключ: задайте OPENAI_API_KEY / LLM_API_KEY в окружении "
-                "или введите ключ только для текущей сессии."
+                "Для удалённой модели нужен ключ: задайте OPENAI_API_KEY / LLM_API_KEY "
+                "(для Яндекса — YANDEX_GPT_KEY) в окружении или введите ключ только для текущей сессии."
             )
     else:
         raise LLMPolicyError(f"Неизвестный провайдер LLM: {provider}")
@@ -141,6 +174,7 @@ def resolve_llm_config(session_config: dict[str, Any] | None = None) -> dict[str
         "base_url": base_url,
         "model": model,
         "api_key": api_key,
+        "auth_scheme": _auth_scheme(session.get("auth_scheme"), base_url=base_url),
         "allow_remote": allow_remote,
         "in_perimeter": local,
     }
@@ -159,6 +193,7 @@ def describe_config(session_config: dict[str, Any] | None = None) -> dict[str, A
         "base_url": cfg["base_url"],
         "in_perimeter": cfg["in_perimeter"],
         "has_key": bool(cfg["api_key"]),
+        "auth_scheme": cfg.get("auth_scheme", "bearer"),
         "allow_remote": cfg["allow_remote"],
     }
 
@@ -180,7 +215,8 @@ def chat_completion(
     cfg = resolve_llm_config(session_config)
     headers = {"Content-Type": "application/json"}
     if cfg["api_key"]:
-        headers["Authorization"] = f"Bearer {cfg['api_key']}"
+        prefix = AUTH_SCHEMES.get(cfg.get("auth_scheme", "bearer"), "Bearer")
+        headers["Authorization"] = f"{prefix} {cfg['api_key']}"
     try:
         response = requests.post(
             cfg["base_url"] + "/chat/completions",

@@ -300,3 +300,23 @@ def test_public_redirect_count_is_bounded(monkeypatch):
     with pytest.raises(requests.TooManyRedirects):
         client.get("https://example.com/")
     assert len(calls) == network.MAX_REDIRECTS + 1
+
+
+def test_local_translator_client_only_talks_to_loopback_translate():
+    """Локальный переводчик — единственное исключение, и оно узкое."""
+    import network
+    from security import UnsafeURL
+
+    for url in (
+        "http://192.168.1.5:5000/translate",
+        "https://10.0.0.1:443/translate",
+        "http://localhost:5000/admin",
+        "http://169.254.169.254/translate",
+    ):
+        with pytest.raises(UnsafeURL):
+            network.local_translator_requests.post(url, json={"q": "x"}, allow_private=True, timeout=1)
+    with pytest.raises(UnsafeURL):
+        # Без явного allow_private локальный шлюз не используется вообще.
+        network.local_translator_requests.post(
+            "http://localhost:5000/translate", json={"q": "x"}, timeout=1
+        )

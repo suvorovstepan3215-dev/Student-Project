@@ -425,3 +425,87 @@ def test_select_honours_top_and_does_not_return_more_than_asked():
     picked = index.select("metformin renal", top=2, budget=100_000, max_chunks=10)
     assert len(picked) == 2
     assert picked == index.search("metformin renal", top=2)
+
+
+# ---------------------------------------------------------------- локальные серверы и Яндекс GPT
+def test_atomic_chat_local_endpoint_is_in_perimeter(monkeypatch):
+    """Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1."""
+    for variable in ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "LLM_ALLOW_REMOTE"):
+        monkeypatch.delenv(variable, raising=False)
+    config = llm_client.resolve_llm_config(
+        {"provider": "local", "base_url": "http://localhost:1337/v1", "model": "qwen3-8b"}
+    )
+    assert config["in_perimeter"] is True
+    assert config["base_url"] == "http://localhost:1337/v1"
+    assert config["model"] == "qwen3-8b"
+    assert llm_client.LOCAL_PRESETS["atomic"]["base_url"] == "http://localhost:1337/v1"
+
+
+def test_yandex_provider_uses_api_key_header_scheme(monkeypatch):
+    """Яндекс GPT отклоняет Bearer: схема авторизации должна быть Api-Key."""
+    for variable in ("LLM_PROVIDER", "LLM_BASE_URL", "LLM_MODEL", "YANDEX_GPT_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    config = llm_client.resolve_llm_config(
+        {
+            "provider": "yandex",
+            "base_url": "https://llm.api.cloud.yandex.net/v1",
+            "model": "gpt://b1g-folder/yandexgpt-lite/latest",
+            "api_key": "yandex-secret",
+            "allow_remote": True,
+        }
+    )
+    assert config["auth_scheme"] == "api_key"
+    assert config["provider"] == "remote" and config["in_perimeter"] is False
+    described = llm_client.describe_config(
+        {
+            "provider": "yandex",
+            "base_url": "https://llm.api.cloud.yandex.net/v1",
+            "model": "gpt://b1g-folder/yandexgpt-lite/latest",
+            "api_key": "yandex-secret",
+            "allow_remote": True,
+        }
+    )
+    assert described["auth_scheme"] == "api_key"
+    assert "yandex-secret" not in str(described)
+
+
+def test_yandex_still_requires_an_explicit_remote_permission(monkeypatch):
+    monkeypatch.delenv("LLM_ALLOW_REMOTE", raising=False)
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config(
+            {
+                "provider": "yandex",
+                "base_url": "https://llm.api.cloud.yandex.net/v1",
+                "model": "gpt://b1g-folder/yandexgpt-lite/latest",
+                "api_key": "yandex-secret",
+            }
+        )
+
+
+def test_chat_completion_sends_api_key_prefix_for_yandex(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ответ"}}], "model": "yandexgpt-lite"}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs["headers"]
+        return FakeResponse()
+
+    monkeypatch.setattr(llm_client.requests, "post", fake_post)
+    llm_client.chat_completion(
+        [{"role": "user", "content": "вопрос"}],
+        session_config={
+            "provider": "yandex",
+            "base_url": "https://llm.api.cloud.yandex.net/v1",
+            "model": "gpt://b1g-folder/yandexgpt-lite/latest",
+            "api_key": "yandex-secret",
+            "allow_remote": True,
+        },
+    )
+    assert captured["url"] == "https://llm.api.cloud.yandex.net/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Api-Key yandex-secret"

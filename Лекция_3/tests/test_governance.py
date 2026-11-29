@@ -45,6 +45,13 @@ def test_export_requires_a_human():
         assert policy_check.can(agent, "export_report") == "ask", agent
 
 
+def test_translation_out_of_the_perimeter_requires_the_doctor():
+    """Текст статьи уходит во внешний сервис только по нажатию кнопки врачом."""
+    assert policy_check.can("navigator", "translate_source_text") == "ask"
+    assert policy_check.can("navigator", "translate_local") == "allow"
+    assert policy_check.can("rag_assistant", "translate_source_text") == "deny"
+
+
 def test_policy_check_catches_an_allowed_pause():
     """If someone flips export_report to allow, the audit must fail."""
     data = policy_check.load_policy()
@@ -82,7 +89,8 @@ def test_agent_graph_is_built_from_policy():
     agent_nodes = [n for n in graph["nodes"] if n["type"] == "agent"]
     # Проверяющий агент появился как отдельный участник обмена и обязан быть в графе.
     assert {n["label"] for n in agent_nodes} == {"navigator", "rag_assistant", "graph_builder", "evidence_check"}
-    assert graph["meta"]["decisions"] == {"allow": 14, "ask": 3, "deny": 2}
+    # Перевод добавил два действия навигатору: внешний перевод = ask, локальный = allow.
+    assert graph["meta"]["decisions"] == {"allow": 15, "ask": 4, "deny": 2}
 
 
 def test_every_action_edge_names_its_basis():
