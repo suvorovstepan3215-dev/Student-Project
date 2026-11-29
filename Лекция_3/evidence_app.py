@@ -1,5 +1,6 @@
 """Интерфейс Streamlit для навигатора по медицинским доказательствам."""
 
+import hashlib
 import json
 import os
 from dataclasses import replace
@@ -788,12 +789,37 @@ with rag_tab:
         # Проверка до генерации: не тратит токены и сразу говорит, живой ли ключ.
         if st.button("Проверить подключение", key="rag_ping"):
             st.session_state["rag_ping_result"] = llm_ping(session_llm_config)
+        # Вход: подключение уже проверено для другой конфигурации. Каталог моделей
+        # в коде может отставать от сервиса, поэтому предупреждаем один раз, а не
+        # даём получить 404 уже после запроса к модели.
+        active_key = hashlib.sha256(
+            f"{selected_provider}|{session_base_url}|{session_model}".encode("utf-8")
+        ).hexdigest()
+        confirmed = st.session_state.get("rag_verified_key") == active_key
+        if not confirmed and selected_provider in {"gigachat", "yandex"}:
+            st.warning(
+                "Подключение ещё не проверено. Нажмите «Проверить подключение»: сервис подтвердит, "
+                "что ключ рабочий и выбранная модель доступна именно ему."
+            )
+            if st.button("Использовать без проверки", key="rag_skip_ping"):
+                st.session_state["rag_verified_key"] = active_key
+                st.rerun()
         ping_result = st.session_state.get("rag_ping_result")
         if ping_result:
             if ping_result.get("ok"):
                 st.success(ping_result.get("reason", "Подключение работает."))
+                st.session_state["rag_verified_key"] = hashlib.sha256(
+                    f"{selected_provider}|{session_base_url}|{session_model}".encode("utf-8")
+                ).hexdigest()
             else:
                 st.error(ping_result.get("reason", "Подключение не работает."))
+                if ping_result.get("kind") == "network":
+                    st.info(
+                        "Это сетевая проблема, а не ошибка ключа: до сервиса не дошло ни одного запроса. "
+                        "Сначала проверьте тот же адрес командой curl, затем повторите."
+                    )
+                if ping_result.get("hint"):
+                    st.caption(ping_result["hint"])
             if ping_result.get("models"):
                 st.caption("Доступные модели: " + ", ".join(ping_result["models"][:10]))
     st.session_state["rag_provider_config"] = session_llm_config

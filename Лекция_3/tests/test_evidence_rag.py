@@ -527,7 +527,7 @@ class _GigaResponse:
 GIGA_CONFIG = {
     "provider": "gigachat",
     "base_url": "https://api.aistudio.giga.chat/v1",
-    "model": "GigaChat-2-Pro",
+    "model": "GigaChat-3-Pro",
     "api_key": "giga-secret-key",
     "allow_remote": True,
 }
@@ -550,7 +550,7 @@ def test_gigachat_key_can_come_from_environment(monkeypatch):
     config = llm_client.resolve_llm_config({"provider": "gigachat", "allow_remote": True})
     assert config["api_key"] == "env-key"
     assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
-    assert config["model"] == "GigaChat-2-Pro"
+    assert config["model"] == "GigaChat-3-Pro"
 
 
 def test_gigachat_without_key_is_a_named_error(monkeypatch):
@@ -577,7 +577,7 @@ def test_chat_completion_sends_gigachat_request_shape(monkeypatch):
         return _GigaResponse(
             {
                 "choices": [{"message": {"content": "Ответ по фрагментам."}}],
-                "model": "GigaChat-2-Pro:2.0.28.2",
+                "model": "GigaChat-3-Pro:3.0.1",
                 "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
             }
         )
@@ -586,7 +586,7 @@ def test_chat_completion_sends_gigachat_request_shape(monkeypatch):
     result = llm_client.chat_completion([{"role": "user", "content": "вопрос"}], session_config=GIGA_CONFIG)
     assert captured["url"] == "https://api.aistudio.giga.chat/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Bearer giga-secret-key"
-    assert captured["json"]["model"] == "GigaChat-2-Pro"
+    assert captured["json"]["model"] == "GigaChat-3-Pro"
     assert captured["json"]["max_tokens"] == 900
     assert result["text"] == "Ответ по фрагментам."
     assert result["family"] == "gigachat"
@@ -631,7 +631,7 @@ def test_bad_key_is_told_as_a_key_problem(monkeypatch):
 
 
 def test_ping_lists_models_and_checks_the_chosen_one(monkeypatch):
-    payload = {"data": [{"id": "GigaChat-2-Pro"}, {"id": "GigaChat-2-Max"}]}
+    payload = {"data": [{"id": "GigaChat-3-Pro"}, {"id": "GigaChat-3-Ultra"}]}
     captured = {}
 
     def fake_get(url, **kwargs):
@@ -644,18 +644,18 @@ def test_ping_lists_models_and_checks_the_chosen_one(monkeypatch):
     assert captured["url"] == "https://api.aistudio.giga.chat/v1/models"
     assert captured["headers"]["Authorization"] == "Bearer giga-secret-key"
     assert result["ok"] is True
-    assert result["models"] == ["GigaChat-2-Pro", "GigaChat-2-Max"]
+    assert result["models"] == ["GigaChat-3-Pro", "GigaChat-3-Ultra"]
 
 
 def test_ping_reports_a_model_missing_from_the_key(monkeypatch):
     monkeypatch.setattr(
         llm_client.requests,
         "get",
-        lambda *a, **k: _GigaResponse({"data": [{"id": "GigaChat-2"}]}),
+        lambda *a, **k: _GigaResponse({"data": [{"id": "GigaChat-3-Lightning"}]}),
     )
     result = llm_client.ping(GIGA_CONFIG)
     assert result["ok"] is False
-    assert "GigaChat-2-Pro" in result["reason"]
+    assert "GigaChat-3-Pro" in result["reason"]
 
 
 def test_ping_reports_rate_limit_instead_of_crashing(monkeypatch):
@@ -684,3 +684,70 @@ def test_rag_keeps_fragments_when_the_model_is_rate_limited(monkeypatch):
     assert result["llm_error_code"] == "rate_limit_exceeded"
     assert "12 с" in result["llm_error"]
     assert result["answer"]
+
+
+# ---------------------------------------------------------------- диагностика подключения
+def test_catalog_has_no_retired_gigachat_2_models():
+    """В каталоге AI Studio семейства GigaChat-2 больше нет: список не должен от него отставать."""
+    assert not [name for name in llm_client.GIGACHAT_MODELS if name.startswith("GigaChat-2")]
+    assert llm_client.GIGACHAT_DEFAULT_MODEL == "GigaChat-3-Pro"
+    assert "GigaChat-3-Lightning" in llm_client.GIGACHAT_MODELS
+    assert "GigaChat-3-Ultra" in llm_client.GIGACHAT_MODELS
+
+
+def test_ping_reports_network_failure_as_failure_with_reason(monkeypatch):
+    """Раньше сетевой сбой показывался как «Конфигурация корректна». Это было неверно."""
+    import ssl as ssl_module
+
+    def boom(*args, **kwargs):
+        raise llm_client.requests.ConnectionError(
+            "HTTPSConnectionPool: Max retries exceeded (Caused by SSLError(SSLZeroReturnError(6)))"
+        )
+
+    monkeypatch.setattr(llm_client.requests, "get", boom)
+    monkeypatch.setattr(
+        llm_client,
+        "tls_check",
+        lambda base_url, timeout=10: {"ok": False, "reason": "TLS-соединение прервано (SSLZeroReturnError)."},
+    )
+    result = llm_client.ping(GIGA_CONFIG)
+    assert result["ok"] is False
+    assert result["kind"] == "network"
+    assert "TLS" in result["reason"]
+    assert "Конфигурация корректна" not in result["reason"]
+    assert result["hint"]
+    assert isinstance(ssl_module.SSLError("x"), Exception)
+
+
+def test_ping_separates_api_error_from_network_error(monkeypatch):
+    monkeypatch.setattr(
+        llm_client.requests,
+        "get",
+        lambda *a, **k: _GigaResponse({"error": {"code": "access_blocked"}}, status_code=403),
+    )
+    result = llm_client.ping(GIGA_CONFIG)
+    assert result["ok"] is False
+    assert result["kind"] == "api" and result["transport_ok"] is True
+
+
+def test_network_reason_names_the_cause(monkeypatch):
+    cfg = {"base_url": "http://localhost:1337/v1"}
+    refused = llm_client.requests.ConnectionError("Connection refused by remote host")
+    assert "Atomic Chat" in llm_client._network_reason(refused, cfg)
+    timeout = llm_client.requests.Timeout("read timed out")
+    assert "не ответил вовремя" in llm_client._network_reason(timeout, cfg)
+    dns = llm_client.requests.ConnectionError("Name or service not known")
+    assert "DNS" in llm_client._network_reason(dns, cfg)
+
+
+def test_platform_hint_mentions_the_minsvyaz_certificate_on_windows():
+    hint = llm_client.platform_hint(os_name="Windows", base_url="https://api.aistudio.giga.chat/v1")
+    assert "Минцифры" in hint
+    assert "curl" in hint
+
+
+def test_tls_check_reports_certificate_problem_without_network():
+    """Проверяем разбор ошибок TLS, не выходя в сеть."""
+    result = llm_client.tls_check("http://localhost:1337/v1")
+    assert result["ok"] is False
+    assert "HTTPS" in result["reason"]

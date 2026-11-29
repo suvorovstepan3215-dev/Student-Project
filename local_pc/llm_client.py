@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import platform
 import re
+import socket
+import ssl
 from typing import Any
 from urllib.parse import urlparse
 
@@ -42,14 +45,19 @@ YANDEX_BASE_URL = "https://llm.api.cloud.yandex.net/v1"
 # "Authorization: Bearer <ключ>" — обмен на 30-минутный OAuth-токен нужен только
 # старому контуру developers.sber.ru, здесь он не требуется.
 GIGACHAT_BASE_URL = "https://api.aistudio.giga.chat/v1"
-GIGACHAT_DEFAULT_MODEL = "GigaChat-2-Pro"
+# Каталог AI Studio на ноябрь 2026 (документация /docs/api/models). Семейства
+# GigaChat-2 в каталоге больше нет: если подставить его, сервис ответит 404/403,
+# поэтому в списке только то, что действительно отдаётся GET /v1/models.
+GIGACHAT_DEFAULT_MODEL = "GigaChat-3-Pro"
 GIGACHAT_MODELS = (
-    "GigaChat-2-Max",
-    "GigaChat-2-Pro",
-    "GigaChat-2",
-    "GigaChat-3-Ultra",
     "GigaChat-3-Pro",
     "GigaChat-3-Lightning",
+    "GigaChat-3-Ultra",
+    "GigaChat-3.5-432B-A28B",
+    "GigaChat-3.5-Ultra-Reasoning",
+    "GigaChat-3.5-Omni-435B-A28B",
+    "GigaChat-4-37B-A4B",
+    "GigaChat-4-708B-A41B",
 )
 # Документированные лимиты AI Studio. Нужны не для «страховки», а чтобы врач
 # понимал, что произошло: 429 — это лимит, 503 — общая перегрузка сервиса.
@@ -245,6 +253,51 @@ def redact(text: str) -> str:
     return _SECRET_PATTERN.sub("[redacted]", str(text or ""))
 
 
+def _root(exc: BaseException, depth: int = 6) -> BaseException:
+    """Самая глубокая причина: requests прячет SSLError внутри ConnectionError."""
+    current = exc
+    for _ in range(depth):
+        nxt = current.__cause__ or current.__context__
+        if nxt is None:
+            break
+        current = nxt
+    return current
+
+
+def _network_reason(exc: Exception, cfg: dict[str, Any]) -> str:
+    """Почему не достучались — то, по чему можно что-то сделать.
+
+    Раньше здесь было «Модель недоступна: ConnectionError», и это ничего не
+    говорило: то же сообщение получали VPN, прокси, сертификат Минцифры и
+    отсутствующий локальный сервер. Теперь причина называется.
+    """
+    root = _root(exc)
+    name = type(root).__name__
+    text = str(root).lower()
+    host = str(cfg.get("base_url") or "")
+    local = is_local_url(host)
+    where = "локальный сервер модели" if local else "сервис модели"
+
+    if isinstance(root, ssl.SSLError) or "ssl" in name.lower() or "certificate" in text:
+        return (
+            f"TLS-соединение с {where} прервано ({name}). Возможные причины: нужен VPN или прокси "
+            "для этого адреса, сеть блокирует соединение, либо не установлен корневой сертификат "
+            "(для сервисов Сбера — сертификат НУЦ Минцифры). Проверьте тот же адрес командой curl."
+        )
+    if isinstance(exc, (requests.Timeout,)) or "timed out" in text or "timeout" in name.lower():
+        return f"{where.capitalize()} не ответил вовремя. Проверьте сеть или увеличьте таймаут."
+    if "proxy" in text:
+        return f"Прокси не пропустил запрос к {where} (HTTP_PROXY/HTTPS_PROXY). Проверьте настройки прокси."
+    if "name or service not known" in text or "getaddrinfo" in text or "nodename" in text:
+        return f"Имя {where} не разрешается в IP: нет DNS или нет сети."
+    if "refused" in text:
+        return (
+            f"Соединение с {where} отклонено. Если это локальная модель — она не запущена "
+            "(Atomic Chat / Ollama / llama.cpp), либо указан неверный порт."
+        )
+    return f"{where.capitalize()} недоступен ({name}). Проверьте адрес, сеть и доступность сервиса."
+
+
 # Человеческая расшифровка кодов AI Studio / GigaChat. Код приходит в
 # error.code, поэтому по нему можно не гадать, а объяснить, что делать.
 ERROR_HINTS = {
@@ -349,7 +402,7 @@ def chat_completion(
             timeout=timeout,
         )
     except requests.RequestException as exc:
-        raise ConnectionError(f"LLM недоступен: {type(exc).__name__}") from None
+        raise ConnectionError(_network_reason(exc, cfg)) from None
 
     if response.status_code >= 400:
         raise _error_from_response(response, family=cfg.get("family", ""))
@@ -384,7 +437,7 @@ def list_models(session_config: dict[str, Any] | None = None, *, timeout: int = 
     try:
         response = requests.get(cfg["base_url"] + "/models", headers=headers, timeout=timeout)
     except requests.RequestException as exc:
-        raise ConnectionError(f"Модель недоступна: {type(exc).__name__}") from None
+        raise ConnectionError(_network_reason(exc, cfg)) from None
     if response.status_code >= 400:
         raise _error_from_response(response, family=cfg.get("family", ""))
     try:
@@ -395,28 +448,88 @@ def list_models(session_config: dict[str, Any] | None = None, *, timeout: int = 
         raise ValueError("Сервис вернул список моделей не по схеме OpenAI /models.") from None
 
 
-def ping(session_config: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Короткая проверка подключения для кнопки «Проверить подключение».
+def platform_hint(*, os_name: str | None = None, base_url: str = "") -> str:
+    """Короткая подсказка по TLS, если сервис требует сертификат или блокирует соединение."""
+    is_windows = (os_name or platform.system()).strip().casefold().startswith("win")
+    host = base_url.casefold()
+    parts = []
+    if "giga.chat" in host or "sberbank" in host:
+        if is_windows:
+            parts.append(
+                "Для сервисов Сбера на Windows: установите корневой сертификат НУЦ Минцифры "
+                "(«Установить сертификат» → «Доверенные корневые центры») и перезапустите приложение."
+            )
+        else:
+            parts.append(
+                "Для сервисов Сбера установите корневой сертификат НУЦ Минцифры в системное хранилище."
+            )
+    parts.append(
+        "Проверьте тот же адрес вне приложения: "
+        f"curl -i {base_url or 'https://api.aistudio.giga.chat/v1'}/models "
+        '-H "Authorization: Bearer <ключ>"'
+    )
+    return " ".join(parts)
 
-    Модель может не отдавать /models (локальные сборки) — тогда проверкой
-    считается валидная конфигурация, и это честно написано в результате.
+
+def tls_check(base_url: str, *, timeout: int = 10) -> dict[str, Any]:
+    """Отдельно проверить только TLS: доходит ли соединение и доверен ли сертификат.
+
+    Нужно потому, что «модель недоступна» и «сертификат не принят» — разные
+    проблемы с разными действиями, и раньше они выглядели одинаково.
+    """
+    parsed = urlparse(base_url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return {"ok": False, "reason": "Адрес не является HTTPS: проверка TLS не требуется."}
+    context = ssl.create_default_context()
+    try:
+        with socket.create_connection((parsed.hostname, parsed.port or 443), timeout=timeout) as raw:
+            with context.wrap_socket(raw, server_hostname=parsed.hostname) as secured:
+                return {
+                    "ok": True,
+                    "reason": f"TLS в порядке: сертификат {parsed.hostname} принят, шифр {secured.cipher()[0]}.",
+                }
+    except ssl.SSLCertVerificationError as exc:
+        return {
+            "ok": False,
+            "reason": f"Сертификат не принят ({exc.verify_message or 'проверка не прошла'}). {platform_hint(base_url=base_url)}",
+        }
+    except ssl.SSLError as exc:
+        return {
+            "ok": False,
+            "reason": f"TLS-соединение прервано ({type(exc).__name__}). Сеть, VPN или прокси мешают "
+            f"соединению. {platform_hint(base_url=base_url)}",
+        }
+    except OSError as exc:
+        return {"ok": False, "reason": f"Соединение не установлено ({type(exc).__name__}: {exc.strerror or exc})."}
+
+
+def ping(session_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Проверка подключения для кнопки «Проверить подключение».
+
+    Возвращает ``ok`` только когда сервис реально ответил и модель в списке.
+    Сетевой сбой — это ``ok: False`` с причиной и подсказкой; раньше он
+    ошибочно показывался как «Конфигурация корректна».
     """
     cfg = resolve_llm_config(session_config)
+    result: dict[str, Any] = {"model": cfg["model"], "models": [], "transport_ok": False}
     try:
         models = list_models(session_config)
     except LLMUnavailable as exc:
-        return {"ok": False, "reason": str(exc), "model": cfg["model"], "models": []}
-    except (ConnectionError, ValueError) as exc:
-        return {
-            "ok": True,
-            "reason": f"Конфигурация корректна, но список моделей недоступен: {exc}",
-            "model": cfg["model"],
-            "models": [],
-        }
+        # Сервис ответил, но с ошибкой: ключ/модель/лимит. Это не проблема сети.
+        return {**result, "ok": False, "transport_ok": True, "reason": str(exc), "kind": "api"}
+    except ConnectionError as exc:
+        check = tls_check(cfg["base_url"])
+        reason = f"{exc} Причина по TLS: {check['reason']}"
+        hint = "" if check.get("ok") else platform_hint(base_url=cfg["base_url"])
+        return {**result, "ok": False, "reason": reason, "kind": "network", "tls": check, "hint": hint}
+    except ValueError as exc:
+        result.update(ok=False, transport_ok=True, reason=str(exc), kind="api")
+        return result
+
     known = cfg["model"] in models or not cfg["model"]
     reason = (
         f"Ключ принят. Моделей доступно: {len(models)}."
         if known
         else f"Ключ принят, но модели «{cfg['model']}» в списке нет. Доступны: {', '.join(models[:6])}."
     )
-    return {"ok": known, "reason": reason, "model": cfg["model"], "models": models}
+    return {**result, "ok": known, "transport_ok": True, "reason": reason, "models": models, "kind": "ok"}

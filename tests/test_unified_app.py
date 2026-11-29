@@ -53,7 +53,7 @@ def test_switching_provider_resets_endpoint_so_a_pasted_key_reaches_gigachat():
     app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
     config = app.session_state["rag_provider_config"]
     assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
-    assert config["model"] == "GigaChat-2-Pro"
+    assert config["model"] == "GigaChat-3-Pro"
     assert config["auth_scheme"] == "bearer"
 
     app.radio(key="rag_provider").set_value("local").run(timeout=60)
