@@ -41,7 +41,7 @@ from evidence_navigator import (
     search_evidence,
 )
 from evidence_radar import search_trial_publications
-from evidence_rag import DEMO_RAG_QUESTION, answer_with_rag
+from evidence_rag import DEMO_RAG_QUESTION, answer_with_rag, citation_anchor, link_citations_markdown
 from evidence_relevance import match_query_terms
 from graph_agents import build_agent_graph
 from llm_client import GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL, GIGACHAT_MODELS, describe_config
@@ -706,42 +706,62 @@ with rag_tab:
                 help="Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1. "
                 "Адрес всё равно проверяется политикой: наружу он не выйдет.",
             )
-        # Смена провайдера должна сбрасывать адрес и модель: иначе в поле остаётся
-        # localhost от локальной модели, и ключ GigaChat уходит в никуда.
-        if st.session_state.get("rag_provider_prev") != selected_provider:
-            st.session_state.pop("rag_base_url", None)
-            st.session_state.pop("rag_model", None)
-            st.session_state["rag_provider_prev"] = selected_provider
         preset = LLM_LOCAL_PRESETS[preset_name]
         if selected_provider == "local":
             default_base, default_model = preset["base_url"], preset["model"]
+            if st.session_state.get("rag_local_preset_prev") != preset_name:
+                st.session_state["rag_local_preset_prev"] = preset_name
+                st.session_state["rag_base_url"] = preset["base_url"]
+                st.session_state["rag_base_url_owner"] = "local"
         elif selected_provider == "yandex":
             default_base, default_model = "https://llm.api.cloud.yandex.net/v1", ""
         elif selected_provider == "gigachat":
             default_base, default_model = GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL
         else:
             default_base, default_model = "https://api.openai.com/v1", "gpt-4o-mini"
+
+        # Адрес — свойство провайдера, а не поле, которое живёт само по себе.
+        # Раньше при смене провайдера поле просто удалялось, и адрес брался из
+        # LLM_BASE_URL или из пресета — так у GigaChat оказывался localhost:1337.
+        # Теперь помним, какому провайдеру принадлежит введённый адрес, и
+        # показываем чужой адрес только в локальном режиме (там это осознанно).
+        owner = st.session_state.get("rag_base_url_owner")
+        if owner != selected_provider:
+            if owner is None and selected_provider == "local" and "rag_base_url" in st.session_state:
+                st.session_state["rag_base_url_owner"] = "local"  # адрес из окружения — локальный
+            else:
+                st.session_state.pop("rag_base_url", None)
+                st.session_state["rag_base_url_owner"] = selected_provider
+        if st.session_state.pop("rag_base_url_fix_requested", False):
+            st.session_state["rag_base_url"] = default_base
+            st.session_state["rag_base_url_owner"] = selected_provider
         env_base = os.getenv("LLM_BASE_URL", "").strip()
         provider_hosts = {"gigachat": "api.aistudio.giga.chat", "yandex": "llm.api.cloud.yandex.net"}
         provider_host = provider_hosts.get(selected_provider)
+        ignored_env = ""
         if provider_host and provider_host not in env_base:
-            # LLM_BASE_URL от Atomic Chat/Ollama не должен подставляться в GigaChat:
-            # иначе поле выглядит заполненным, а ключ уходит в localhost.
+            # LLM_BASE_URL от Atomic Chat/Ollama не должен подставляться в GigaChat.
+            ignored_env = env_base
             env_base = ""
-        # Возврат к адресу GigaChat делается через флаг: значение виджета нельзя
-        # присвоить, когда виджет уже создан, а удалить — можно.
-        if st.session_state.pop("rag_base_url_fix_requested", False):
-            st.session_state.pop("rag_base_url", None)
+        preset_base = env_base or default_base
+        # Значение поля живёт в session_state: иначе Streamlit одновременно
+        # получает и value=, и запись через состояние, и печатает предупреждение.
+        if "rag_base_url" not in st.session_state:
+            st.session_state["rag_base_url"] = preset_base
         col_url, col_model = st.columns(2)
         with col_url:
             session_base_url = st.text_input(
                 "Base URL",
-                value=env_base or default_base,
                 key="rag_base_url",
                 help=f"Адрес API. Для GigaChat по умолчанию {GIGACHAT_BASE_URL}.",
             )
+            if ignored_env:
+                st.caption(
+                    f"Переменная LLM_BASE_URL={ignored_env} в окружении не применяется: "
+                    f"для этого провайдера адрес фиксирован. Уберите её, чтобы не путаться."
+                )
             if selected_provider == "gigachat" and session_base_url.strip().rstrip("/") != GIGACHAT_BASE_URL:
-                st.caption(f"По умолчанию: {GIGACHAT_BASE_URL}")
+                st.caption(f"Для GigaChat адрес должен быть {GIGACHAT_BASE_URL} — сейчас указан другой сервис.")
                 if st.button("Вернуть адрес GigaChat", key="rag_fix_gigachat_url"):
                     st.session_state["rag_base_url_fix_requested"] = True
                     st.rerun()
@@ -887,6 +907,7 @@ with rag_tab:
         )
     if st.button("Сбросить адрес и модель", key="rag_reset_endpoint"):
         st.session_state.pop("rag_base_url", None)
+        st.session_state.pop("rag_base_url_owner", None)
         st.session_state.pop("rag_model", None)
         st.session_state.pop("rag_model_gigachat", None)
         st.session_state.pop("rag_ping_result", None)
@@ -1008,7 +1029,13 @@ with rag_tab:
                 st.warning(message)
 
         st.markdown("### Ответ")
-        st.write(rag.get("answer") or "Ответ пуст.")
+        answer_text = rag.get("answer") or "Ответ пуст."
+        # Номера [1], [3] в ответе модели — это ссылки на выданные фрагменты.
+        # Делаем их кликабельными: так врач переходит к источнику, а не ищет
+        # нужный номер глазами в списке из восьми записей.
+        st.markdown(link_citations_markdown(answer_text, rag.get("citations") or []))
+        if rag.get("citations"):
+            st.caption("Номера в квадратных скобках кликабельны и ведут к источнику.")
         if rag.get("llm_used"):
             st.caption(f"Модель: {rag.get('model', '')} · {'в контуре' if rag.get('in_perimeter') else 'вне контура'}")
 
@@ -1020,10 +1047,31 @@ with rag_tab:
             )
         elif rag.get("llm_used"):
             st.success(f"Все ссылки ведут на выданные фрагменты · покрытие ссылками {check.get('coverage', 0):.0%}")
-        if check.get("uncited") and rag.get("llm_used"):
-            with st.expander(f"Утверждения без ссылки ({len(check['uncited'])})"):
-                st.caption("Возможно, добавлены из памяти модели. Проверяйте по первоисточнику.")
-                for sentence in check["uncited"]:
+        # check_citations (покрытие по всему тексту) и claim_check (по предложениям)
+        # считают по-разному: у второго ссылки из предыдущего предложения не
+        # переносятся. Раньше список строился по счётчику, и в него попадал
+        # абзац «Ограничения» — его модель писала сама, а не брала из памяти.
+        # Теперь показываем ровно те предложения, которые правда без ссылки,
+        # и отдельно называем те, что описывают саму выдачу.
+        problem_sentences = (rag.get("claim_check") or {}).get("problem_sentences") or []
+        explanatory = (rag.get("claim_check") or {}).get("explanatory") or []
+        if problem_sentences and rag.get("llm_used"):
+            with st.expander(f"Утверждения без ссылки ({len(problem_sentences)})"):
+                st.caption(
+                    "Возможно, добавлены из памяти модели, либо перефразированы без общих слов "
+                    "с фрагментом. Проверяйте по первоисточнику."
+                )
+                for verdict in problem_sentences:
+                    st.write(f"- {verdict['sentence']}")
+                    if verdict.get("reason"):
+                        st.caption(f"  Причина: {verdict['reason']}")
+        if explanatory and rag.get("llm_used"):
+            with st.expander(f"Оговорки самой модели ({len(explanatory)})"):
+                st.caption(
+                    "Это не медицинские утверждения, а описание выдачи: ссылка на источник "
+                    "для них не требуется."
+                )
+                for sentence in explanatory:
                     st.write(f"- {sentence}")
 
         if rag.get("fragments"):
@@ -1042,6 +1090,10 @@ with rag_tab:
                 url = citation.get("url")
                 label = f"[{citation['n']}] {title}"
                 meta = f"{SOURCE_NAMES.get(citation.get('source', ''), citation.get('source', ''))} · {citation.get('published', '')}"
+                # Якорь, на который ведут ссылки [n] внутри ответа.
+                st.markdown(
+                    f'<a id="{citation_anchor(int(citation["n"]))}"></a>', unsafe_allow_html=True
+                )
                 st.markdown(f"- [{label}]({url})  \n  {meta}" if url else f"- {label}  \n  {meta}")
         if rag.get("citations"):
             titles = "\n".join(str(citation.get("title") or "") for citation in rag["citations"] if citation.get("title"))

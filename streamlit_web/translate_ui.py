@@ -98,7 +98,8 @@ def settings_panel(*, key_prefix: str = "translate_settings") -> None:
             "Каталог (folder-id)",
             value=current.get("yandex_folder") or "",
             key=f"{key_prefix}_yandex_folder",
-            help="Обязателен для ключа сервисного аккаунта. Либо YANDEX_FOLDER_ID в окружении.",
+            help="Необязателен: с API-ключом сервисного аккаунта каталог берётся из ключа. "
+            "Нужен только для IAM-токена пользователя. Либо YANDEX_FOLDER_ID в окружении.",
             on_change=lambda: _save(yandex_folder=st.session_state.get(f"{key_prefix}_yandex_folder", "")),
         )
 

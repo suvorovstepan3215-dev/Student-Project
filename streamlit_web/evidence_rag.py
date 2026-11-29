@@ -238,6 +238,56 @@ def retrieve_fragments(
     }
 
 
+# Ссылка на номер фрагмента: [3] или [3, 5]. Отрицательный просмотр отсекает
+# «[3]» внутри чисел и латинских сокращений, чтобы не портить текст.
+_CITATION_MARK_RE = re.compile(r"\[(\d{1,2}(?:\s*[,;]\s*\d{1,2})*)\]")
+_CITATION_LINK_PREFIX = "fragment-"
+
+
+def link_citations_markdown(answer: str, citations: Sequence[dict[str, Any]]) -> str:
+    """Сделать номера ссылок в ответе модели кликабельными на карточку источника.
+
+    Модель пишет «В источнике [1] …» — это ссылка на выданный фрагмент. Раньше
+    номер оставался обычным текстом, и врач должен был глазами искать [1] в
+    списке ниже. Здесь номер превращается в ссылку на якорь карточки источника.
+    Текст ответа не переписывается: меняются только номера, и только те, что
+    действительно указывают на выданные фрагменты.
+    """
+    if not answer:
+        return ""
+    # В контексте модели уже стоят заголовки «[1] Название», и модель иногда
+    # цитирует их дословно. Поэтому «[1] Заголовок» в начале строки не трогаем:
+    # это не ссылка в тексте, а воспроизведённая шапка фрагмента.
+    known = {int(citation.get("n") or 0): citation for citation in citations or []}
+    if not known:
+        return answer
+
+    def replace(match: re.Match[str]) -> str:
+        if match.start() == 0 or answer[max(0, match.start() - 1)] == "\n":
+            # Номер в начале строки — почти наверняка скопированный заголовок.
+            after = answer[match.end():match.end() + 1]
+            if after not in {"", "\n"} and not after.isspace():
+                return match.group(0)
+        numbers = [int(part) for part in re.findall(r"\d{1,2}", match.group(1))]
+        linked = []
+        for number in numbers:
+            if number not in known:
+                return match.group(0)  # неизвестный номер не притворяем ссылкой
+            url = str(known[number].get("url") or "").strip()
+            if url:
+                linked.append(f"[{number}]({url})")
+            else:
+                linked.append(f"[[{number}]](#{_CITATION_LINK_PREFIX}{number})")
+        return ", ".join(linked) if len(linked) > 1 else linked[0]
+
+    return _CITATION_MARK_RE.sub(replace, answer)
+
+
+def citation_anchor(number: int) -> str:
+    """Идентификатор блока источника, на который ведёт ссылка в ответе."""
+    return f"{_CITATION_LINK_PREFIX}{number}"
+
+
 def build_rag_messages(question: str, fragments: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
     """Prompt with an explicit citation contract and an explicit refusal path."""
     blocks = []

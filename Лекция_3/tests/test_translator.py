@@ -227,3 +227,50 @@ def test_provider_status_explains_what_is_missing(monkeypatch):
     local = {entry["id"]: entry for entry in translator.describe_providers({})}["local"]
     assert local["ready"] is False and "loopback" in local["reason"]
     assert translator.active_provider_label({"yandex_key": "k", "yandex_folder": "f"}) == "Яндекс Переводчик"
+
+
+# --------------------------------------------------- Яндекс без каталога (API-ключ)
+def test_yandex_translates_with_api_key_and_no_folder(monkeypatch):
+    """С API-ключом сервисного аккаунта каталог передавать нельзя.
+
+    Ровно на этом ломался перевод у пользователя: ключ был, каталога он не указал —
+    и старый код даже не отправлял запрос, показывая «нет ключа или каталога».
+    """
+    post = FakePost(yandex_payload("Метформин снижает HbA1c."))
+    monkeypatch.setattr(translator.public_requests, "post", post)
+
+    result = translator.translate_with_provider(
+        "Metformin lowers HbA1c", "ru", session={"yandex_key": "secret-key"}
+    )
+
+    assert result["provider"] == "yandex"
+    assert result["text"] == "Метформин снижает HbA1c."
+    assert "folderId" not in post.calls[0]["json"]
+
+
+def test_yandex_keeps_folder_when_it_is_provided(monkeypatch):
+    """Для IAM-токена пользователя каталог обязателен — не выбрасываем его."""
+    post = FakePost(yandex_payload("Текст"))
+    monkeypatch.setattr(translator.public_requests, "post", post)
+    translator.translate_with_provider(
+        "Text", "ru", session={"yandex_key": "k", "yandex_folder": "b1g"}
+    )
+    assert post.calls[0]["json"]["folderId"] == "b1g"
+
+
+def test_yandex_without_folder_is_reported_ready():
+    """Ключ без каталога — рабочая конфигурация, а не «нет каталога»."""
+    described = {entry["id"]: entry for entry in translator.describe_providers({"yandex_key": "k"})}
+    assert described["yandex"]["ready"] is True
+    assert "не нужен" in described["yandex"]["reason"]
+    assert translator.active_provider_label({"yandex_key": "k"}) == "Яндекс Переводчик"
+
+
+def test_yandex_401_explains_the_key_rather_than_a_bare_status(monkeypatch):
+    monkeypatch.setattr(translator.public_requests, "post", FakePost({"error": "x"}, status_code=401))
+    monkeypatch.setattr(translator.public_requests, "get", FakePost(gtx_payload("Перевод")))
+    result = translator.translate_with_provider("Text", "ru", session={"yandex_key": "k"})
+    reason = result["attempts"][0]["reason"]
+    assert "HTTP 401" in reason
+    assert "API-ключ" in reason
+    assert "k" not in reason.replace("ключ", "")
