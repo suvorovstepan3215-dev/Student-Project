@@ -25,11 +25,11 @@
 
 ### Windows CMD — с нуля
 
-Команды рассчитаны на установленный Git и Python 3.12. Они клонируют ветку с текущей версией приложения, создают окружение, устанавливают зависимости и запускают сайт. Скопируйте блок целиком в `cmd.exe`:
+Команды рассчитаны на установленный Git и Python 3.12. Они клонируют ветку main с текущей версией приложения, создают окружение, устанавливают зависимости и запускают сайт. Скопируйте блок целиком в `cmd.exe`:
 
 ```bat
 cd /d "%USERPROFILE%\Desktop"
-git clone --branch arena/c18b54b2-student-project --single-branch https://github.com/suvorovstepan3215-dev/Student-Project.git Student-Project
+git clone --branch main --single-branch https://github.com/suvorovstepan3215-dev/Student-Project.git Student-Project
 cd /d "%USERPROFILE%\Desktop\Student-Project"
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
@@ -43,7 +43,7 @@ py -3.12 -m venv .venv
 
 ```bat
 cd /d "%USERPROFILE%\Desktop\Student-Project"
-git pull origin arena/c18b54b2-student-project
+git pull origin main
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
 .venv\Scripts\python.exe -m pip install -r requirements.txt
