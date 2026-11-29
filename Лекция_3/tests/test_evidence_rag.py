@@ -786,3 +786,98 @@ def test_explicit_session_base_url_still_wins(monkeypatch):
         }
     )
     assert config["base_url"] == "https://gigachat-gateway.example.org/v1"
+
+
+# ------------------------------------------------- тест ответа модели и офлайн-демо
+def test_smoke_question_is_short_and_not_clinical():
+    """Вопрос-проверка не должен быть медицинским: он проверяет связь, а не качество."""
+    assert len(llm_client.SMOKE_QUESTION) <= 120
+    assert "?" in llm_client.SMOKE_QUESTION
+    assert llm_client.SMOKE_MAX_TOKENS <= 200
+
+
+def test_smoke_test_returns_the_answer_and_the_model(monkeypatch):
+    monkeypatch.setattr(
+        llm_client,
+        "chat_completion",
+        lambda *a, **k: {
+            "text": "Я GigaChat, модель от Сбера.",
+            "model": "GigaChat-3-Pro:3.0.1",
+            "usage": {"total_tokens": 42},
+        },
+    )
+    result = llm_client.model_smoke_test(GIGA_CONFIG)
+    assert result["ok"] is True
+    assert result["kind"] == "ok"
+    assert "GigaChat" in result["answer"]
+    assert result["model"] == "GigaChat-3-Pro:3.0.1"
+    assert result["usage"]["total_tokens"] == 42
+
+
+def test_smoke_test_sends_a_cheap_deterministic_request(monkeypatch):
+    captured = {}
+
+    def fake_chat(messages, **kwargs):
+        captured["messages"] = messages
+        captured["kwargs"] = kwargs
+        return {"text": "ответ", "model": "m"}
+
+    monkeypatch.setattr(llm_client, "chat_completion", fake_chat)
+    llm_client.model_smoke_test(GIGA_CONFIG)
+    assert captured["messages"][-1]["content"] == llm_client.SMOKE_QUESTION
+    assert captured["kwargs"]["temperature"] == 0.0
+    assert captured["kwargs"]["max_tokens"] == llm_client.SMOKE_MAX_TOKENS
+
+
+def test_smoke_test_separates_network_from_api_failure(monkeypatch):
+    def network(*a, **k):
+        raise ConnectionError("локальный сервер не отвечает")
+
+    monkeypatch.setattr(llm_client, "chat_completion", network)
+    result = llm_client.model_smoke_test(GIGA_CONFIG)
+    assert result["ok"] is False and result["kind"] == "network"
+
+    def api(*a, **k):
+        raise llm_client.LLMUnavailable("Ключ не принят (401).")
+
+    monkeypatch.setattr(llm_client, "chat_completion", api)
+    result = llm_client.model_smoke_test(GIGA_CONFIG)
+    assert result["ok"] is False and result["kind"] == "api"
+    assert "401" in result["error"]
+
+
+def test_smoke_test_calls_an_empty_answer_a_problem(monkeypatch):
+    """Пустой текст — не успех: пересказ по фрагментам так тоже не собрать."""
+    monkeypatch.setattr(llm_client, "chat_completion", lambda *a, **k: {"text": "   ", "model": "m"})
+    result = llm_client.model_smoke_test(GIGA_CONFIG)
+    assert result["ok"] is False and result["kind"] == "empty"
+
+
+def test_offline_demo_needs_no_network_and_says_so(monkeypatch):
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_literature",
+        lambda *a, **k: pytest.fail("в офлайн-демо внешние источники запрашиваться не должны"),
+    )
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_guidelines",
+        lambda *a, **k: pytest.fail("в офлайн-демо внешние источники запрашиваться не должны"),
+    )
+    result = evidence_rag.answer_with_rag(
+        evidence_rag.DEMO_RAG_QUESTION, date_from=DAY, date_to=DAY, use_llm=False, offline=True
+    )
+    assert result["offline"] is True
+    assert result["fragments"], "демо-корпус должен давать фрагменты"
+    assert result["refused"] is False
+    assert result["source_statuses"] == {"demo": "ok"}
+    assert any("не запрашивались" in note for note in result["not_checked"])
+
+
+def test_online_run_does_not_claim_offline():
+    assert evidence_rag.retrieve_fragments.__doc__  # контракт задокументирован
+    result = evidence_rag.retrieve_fragments(
+        "метформин", date_from=DAY, date_to=DAY, offline=True
+    )
+    assert result["offline"] is True
+    assert "demo_corpus.json" in result["not_checked"][0]

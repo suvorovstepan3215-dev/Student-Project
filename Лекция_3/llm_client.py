@@ -547,3 +547,81 @@ def ping(session_config: dict[str, Any] | None = None) -> dict[str, Any]:
         else f"Ключ принят, но модели «{cfg['model']}» в списке нет. Доступны: {', '.join(models[:6])}."
     )
     return {**result, "ok": known, "transport_ok": True, "reason": reason, "models": models, "kind": "ok"}
+
+
+# Фиксированный вопрос для проверки связи. Специально не медицинский: он не
+# проверяет качество модели и не требует источников — только то, что сервис
+# отвечает. Формулировка требует короткого ответа, чтобы не тратить токены.
+SMOKE_QUESTION = "Ответь одним коротким предложением: как тебя зовут и какая ты модель?"
+SMOKE_MAX_TOKENS = 120
+
+
+def model_smoke_test(session_config: dict[str, Any] | None = None, *, timeout: int = 45) -> dict[str, Any]:
+    """Базовый запрос к модели: ответит ли она вообще.
+
+    Отличается от :func:`ping` тем, что проверяет полный путь генерации, а не
+    только список моделей: локальный сервер может отдавать /models и не уметь
+    chat/completions. Возвращает ``{ok, answer, model, latency_ms, error}``.
+    Токенов тратится мало (короткий ответ), данных пациентов не отправляется.
+    """
+    import time
+
+    started = time.monotonic()
+    try:
+        reply = chat_completion(
+            [
+                {"role": "system", "content": "Отвечай кратко, по-русски, без списков."},
+                {"role": "user", "content": SMOKE_QUESTION},
+            ],
+            session_config=session_config,
+            temperature=0.0,
+            max_tokens=SMOKE_MAX_TOKENS,
+            timeout=timeout,
+        )
+    except LLMUnavailable as exc:
+        return {
+            "ok": False,
+            "answer": "",
+            "model": "",
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "error": str(exc),
+            "kind": "api",
+        }
+    except (ConnectionError, ValueError) as exc:
+        return {
+            "ok": False,
+            "answer": "",
+            "model": "",
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "error": str(exc),
+            "kind": "network",
+        }
+    except (LLMNotConfigured, LLMPolicyError) as exc:
+        return {
+            "ok": False,
+            "answer": "",
+            "model": "",
+            "latency_ms": int((time.monotonic() - started) * 1000),
+            "error": str(exc),
+            "kind": "config",
+        }
+    text = str(reply.get("text") or "").strip()
+    latency = int((time.monotonic() - started) * 1000)
+    if not text:
+        return {
+            "ok": False,
+            "answer": "",
+            "model": reply.get("model", ""),
+            "latency_ms": latency,
+            "error": "Модель ответила пустым текстом — для пересказа она не годится.",
+            "kind": "empty",
+        }
+    return {
+        "ok": True,
+        "answer": text,
+        "model": reply.get("model", ""),
+        "latency_ms": latency,
+        "usage": reply.get("usage") or {},
+        "error": "",
+        "kind": "ok",
+    }

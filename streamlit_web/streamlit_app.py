@@ -142,9 +142,11 @@ with st.sidebar:
     st.header("Настройки поиска")
     translate_ui.settings_panel(key_prefix="tracker_translate")
     st.divider()
+    if st.button("Подставить пример тем", key="fill_topics_example"):
+        st.session_state["tracker_topics"] = "сахарный диабет 2 типа\nType 2 diabetes\nметформин\nmetformin"
     topics_text = st.text_area(
         "Темы (по одной в строке)",
-        value="\n".join(cfg.get("topics", [])),
+        value=st.session_state.get("tracker_topics") or "\n".join(cfg.get("topics", [])),
         height=110,
         max_chars=2100,
         help="Не больше 10 тем по 200 символов. Для Europe PMC удобнее английский, для КР — русский или код МКБ-10.",
@@ -495,7 +497,16 @@ with tab_mcp:
     date_from = date_to = None
     sources = None
     if tool == "summarize_text":
-        text_for_summary = st.text_area("Текст для резюме", height=140, max_chars=10000)
+        if st.button("Подставить пример текста", key="fill_summary_example"):
+            st.session_state["mcp_summary_text"] = (
+                "Метформин остаётся препаратом первой линии при сахарном диабете 2 типа. "
+                "В наблюдательных исследованиях он ассоциирован со снижением частоты сердечно-сосудистых "
+                "событий, однако в рандомизированных исследованиях эффект был менее выражен. "
+                "При снижении функции почек требуется пересмотр дозы."
+            )
+        text_for_summary = st.text_area(
+            "Текст для резюме", height=140, max_chars=10000, key="mcp_summary_text"
+        )
         max_sentences = st.slider("Предложений в резюме", 1, 10, 3, key="mcp_max_sentences")
     elif tool == "list_sources":
         st.caption("Каталог источников не требует параметров.")

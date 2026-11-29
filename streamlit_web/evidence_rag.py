@@ -140,6 +140,21 @@ def _collect_guidelines(terms: list[str], date_from: date, date_to: date, rows: 
     }
 
 
+# Вопрос для демонстрации без сети: ответ есть в синтетическом корпусе, поэтому
+# весь контур (поиск → фрагменты → ссылки → проверка) виден за один клик.
+DEMO_RAG_QUESTION = "Что известно о влиянии метформина на сердечно-сосудистые исходы при диабете 2 типа?"
+
+
+def _demo_records() -> list[dict[str, Any]]:
+    """Синтетический набор для демонстрации без сети (тот же файл, что в оценке)."""
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "evalsets" / "demo_corpus.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return list(data.get("records") or [])
+
+
 def retrieve_fragments(
     question: str,
     *,
@@ -148,8 +163,14 @@ def retrieve_fragments(
     rows: int = 8,
     budget: int = MAX_CONTEXT_CHARS,
     search_runner: Any = None,
+    offline: bool = False,
 ) -> dict[str, Any]:
-    """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments."""
+    """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments.
+
+    ``offline=True`` берёт синтетический корпус вместо внешних источников: нужен,
+    чтобы показать весь контур (поиск → фрагменты → модель → проверка ссылок)
+    на машине без интернета или когда источники недоступны.
+    """
     question = str(question or "").strip()
     if not question:
         raise ValueError("Введите вопрос.")
@@ -160,9 +181,14 @@ def retrieve_fragments(
     term_classes = resolve_term_class(question)
     terms = build_query_terms(question, entities)
 
-    literature = _collect_literature(terms, date_from, date_to, int(rows))
-    guidelines = _collect_guidelines(terms, date_from, date_to, int(rows))
-    records = [*literature["items"], *guidelines["items"]]
+    if offline:
+        records = _demo_records()
+        literature = {"items": records, "errors": [], "warnings": [], "source_statuses": {"demo": "ok"}}
+        guidelines = {"items": [], "errors": [], "warnings": [], "source_statuses": {}}
+    else:
+        literature = _collect_literature(terms, date_from, date_to, int(rows))
+        guidelines = _collect_guidelines(terms, date_from, date_to, int(rows))
+        records = [*literature["items"], *guidelines["items"]]
 
     index = build_index(records)
     selected = index.select(question, top=MAX_CITED_FRAGMENTS * 2, budget=budget)
@@ -195,11 +221,20 @@ def retrieve_fragments(
         "warnings": [w for w in warnings if w][:8],
         "errors": [e for e in errors if e][:8],
         "source_statuses": {**literature.get("source_statuses", {}), **guidelines.get("source_statuses", {})},
-        "not_checked": not_checked_summary(
-            mode="literature",
-            selected_sources=["pubmed", "europepmc", "openalex", "crossref", "minzdrav"],
-            query_terms=terms,
+        "not_checked": (
+            [
+                "Офлайн-демонстрация: внешние источники не запрашивались, использован "
+                "синтетический корпус evalsets/demo_corpus.json (26 записей).",
+                "Полнота реальных баз и актуальность редакций по этому прогону не проверялись.",
+            ]
+            if offline
+            else not_checked_summary(
+                mode="literature",
+                selected_sources=["pubmed", "europepmc", "openalex", "crossref", "minzdrav"],
+                query_terms=terms,
+            )
         ),
+        "offline": bool(offline),
     }
 
 
@@ -306,9 +341,12 @@ def answer_with_rag(
     rows: int = 8,
     session_llm_config: dict[str, Any] | None = None,
     use_llm: bool = True,
+    offline: bool = False,
 ) -> dict[str, Any]:
     """Retrieve, optionally generate, then verify citations — always return both."""
-    retrieved = retrieve_fragments(question, date_from=date_from, date_to=date_to, rows=rows)
+    retrieved = retrieve_fragments(
+        question, date_from=date_from, date_to=date_to, rows=rows, offline=offline
+    )
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {
         **retrieved,
