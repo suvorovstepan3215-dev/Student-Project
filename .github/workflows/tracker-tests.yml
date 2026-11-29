@@ -9,6 +9,8 @@ on:
       - 'tools/**'
       - 'variant_templates/**'
       - '.github/workflows/tracker-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
   pull_request:
     paths:
       - 'Лекция_3/**'
@@ -17,6 +19,8 @@ on:
       - 'tools/**'
       - 'variant_templates/**'
       - '.github/workflows/tracker-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
 
 permissions:
   contents: read

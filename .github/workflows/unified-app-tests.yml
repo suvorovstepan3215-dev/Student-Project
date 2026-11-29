@@ -10,6 +10,8 @@ on:
       - 'Лекция_3/**'
       - 'practical2/**'
       - '.github/workflows/unified-app-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
   pull_request:
     paths:
       - 'app.py'
@@ -19,6 +21,8 @@ on:
       - 'Лекция_3/**'
       - 'practical2/**'
       - '.github/workflows/unified-app-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
 
 permissions:
   contents: read

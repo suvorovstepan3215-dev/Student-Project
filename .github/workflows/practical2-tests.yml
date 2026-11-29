@@ -5,10 +5,14 @@ on:
     paths:
       - 'practical2/**'
       - '.github/workflows/practical2-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
   pull_request:
     paths:
       - 'practical2/**'
       - '.github/workflows/practical2-tests.yml'
+      - 'README.md'
+      - 'requirements.txt'
 
 permissions:
   contents: read
