@@ -27,6 +27,8 @@ EXPECTED_TOOLS = {
     "search_guideline_mentions",
     "build_evidence_subgraph",
     "get_entity_neighbors",
+    "answer_evidence_question",
+    "evaluate_retrieval",
 }
 
 

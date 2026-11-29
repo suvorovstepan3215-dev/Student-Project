@@ -26,10 +26,16 @@ from evidence_navigator import (
     search_drug_profile,
     search_evidence,
 )
-from evidence_rag import answer_with_rag
 from evidence_radar import search_trial_publications
+from evidence_rag import answer_with_rag
 from evidence_relevance import match_query_terms
+from graph_agents import build_agent_graph
+from llm_client import describe_config
+from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
+from skill_registry import run_check as run_skill_check
+from trace_log import TraceLog
+from trace_matrix import build_matrix as build_trace_matrix
 
 SOURCE_NOTES = {
     "pubmed": "Индекс Национальной медицинской библиотеки США; часть записей совпадает с Europe PMC.",
@@ -106,9 +112,126 @@ if date_from > date_to:
     st.error("Начальная дата должна быть не позже конечной даты.")
     st.stop()
 
-literature_tab, medication_tab, drug_card_tab, compare_tab, rag_tab, radar_tab = st.tabs(
-    ["Поиск публикаций", "Лекарственная литература", "Карточка препарата", "Сравнение", "ИИ-помощник (RAG)", "Карта научных связей"]
+(
+    literature_tab,
+    medication_tab,
+    drug_card_tab,
+    compare_tab,
+    rag_tab,
+    radar_tab,
+    control_tab,
+) = st.tabs(
+    [
+        "Поиск публикаций",
+        "Лекарственная литература",
+        "Карточка препарата",
+        "Сравнение",
+        "ИИ-помощник (RAG)",
+        "Карта научных связей",
+        "Контроль и подпись",
+    ]
 )
+
+# ---------------------------------------------------------------- governance UI
+@st.cache_data(show_spinner=False, ttl=300)
+def policy_audit_report() -> dict:
+    """Cached: policy files change rarely, re-parsing on every rerun is wasteful."""
+    return policy_audit_fn()
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def agent_graph() -> dict:
+    return build_agent_graph()
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def trace_matrix_rows() -> list:
+    return build_trace_matrix()["rows"]
+
+
+def build_case_trace(rag_result: dict) -> TraceLog:
+    """One navigation run becomes one case trace, with the same shape as governance/trace."""
+    trace = TraceLog(case_id=f"case-{date.today().isoformat()}")
+    root = trace.start(
+        "navigator",
+        "answer_evidence_question",
+        payload={"question": rag_result.get("question", "")},
+        note="Запрос врача",
+    )
+    trace.record(
+        root,
+        "rag_assistant",
+        "retrieve_fragments",
+        payload={"terms": rag_result.get("query_terms", [])},
+        sources=sorted({f.get("source", "") for f in rag_result.get("fragments", []) if f.get("source")}),
+        note=f"записей {rag_result.get('records_found', 0)}, фрагментов {len(rag_result.get('fragments', []))}",
+    )
+    trace.record(
+        root,
+        "rag_assistant",
+        "generate_answer",
+        payload={"llm_used": rag_result.get("llm_used"), "model": rag_result.get("model", "")},
+        note="модель использована" if rag_result.get("llm_used") else "ответ без модели (фрагменты)",
+    )
+    check = rag_result.get("citation_check") or {}
+    trace.record(
+        root,
+        "rag_assistant",
+        "check_citations",
+        decision="ok" if check.get("ok", True) else "error",
+        payload={"unknown": check.get("unknown", [])},
+        note=f"покрытие ссылками {check.get('coverage', 0):.0%}",
+    )
+    trace.record(root, "navigator", "export_report", decision="ask", note="Выгрузка отчёта ждёт подписи")
+    return trace
+
+
+def run_evidence_check(rag_result: dict) -> dict:
+    """Same skill script the agent would call, so UI and agent agree."""
+    return run_skill_check(
+        {
+            "answer": rag_result.get("answer", ""),
+            "fragments": [
+                {"n": fragment["rank"], "id": fragment["id"], "status": "active"}
+                for fragment in rag_result.get("fragments", [])
+            ],
+        }
+    )
+
+
+def build_export_report(rag_result: dict, trace: TraceLog) -> str:
+    lines = [
+        "НАВИГАЦИОННЫЙ ОТЧЁТ",
+        f"Дата: {date.today().isoformat()}",
+        f"Вопрос: {rag_result.get('question', '')}",
+        "",
+        "ОТВЕТ",
+        rag_result.get("answer", ""),
+        "",
+        "ИСТОЧНИКИ",
+    ]
+    for citation in rag_result.get("citations", []):
+        lines.append(f"[{citation['n']}] {citation['title']} — {citation.get('source', '')}, {citation.get('published', '')}")
+        if citation.get("url"):
+            lines.append(f"    {citation['url']}")
+    check = rag_result.get("citation_check") or {}
+    lines += [
+        "",
+        "ПРОВЕРКА ССЫЛОК",
+        f"Ссылки на невыданные фрагменты: {check.get('unknown') or 'нет'}",
+        f"Покрытие ссылками: {check.get('coverage', 0):.0%}",
+        "",
+        "ЧТО НЕ ПРОВЕРЯЛОСЬ",
+        *[f"- {note}" for note in rag_result.get("not_checked", [])],
+        "",
+        "ПРЕДЕЛ",
+        "Навигация по источникам, не клиническая рекомендация. Решение принимает врач.",
+        "",
+        "ПОДПИСЬ",
+        f"Событий в трассе: {len(trace.events)} · подписано: {'да' if trace.signed else 'нет'}",
+    ]
+    return "\n".join(lines)
+
 
 with literature_tab:
     st.subheader("Найдите публикации по теме")
@@ -239,7 +362,7 @@ with drug_card_tab:
             "safety_mentions": ("Упоминания безопасности", "поиск упоминаний, не проверка взаимодействий"),
         }
         summary_cols = st.columns(5)
-        for col, (key, (label, _)) in zip(summary_cols, layer_labels.items()):
+        for col, (key, (label, _)) in zip(summary_cols, layer_labels.items(), strict=False):
             layer = profile["layers"].get(key, {})
             count = len(layer.get("items", []))
             col.metric(label, count if key != "official_indications" else "внешняя проверка")
@@ -435,81 +558,250 @@ with compare_tab:
 with rag_tab:
     st.subheader("ИИ-помощник по источникам (RAG)")
     st.write(
-        "Помощник ищет релевантные источники в проекте (литература + каталог КР), формирует контекст с цитатами "
-        "и, если настроен LLM по API-ключу, составляет навигационный ответ. Это не клиническая рекомендация."
+        "Помощник проходит полный контур: находит источники в проекте (литература и каталог КР), "
+        "режет их на цитируемые фрагменты, отбирает лучшие гибридным поиском (BM25 + вектор, RRF), "
+        "и только их отдаёт модели. Ссылки в ответе проверяет код, а не модель."
     )
-    st.info(
-        "Ключ API можно задать через переменные окружения OPENAI_API_KEY / LLM_API_KEY (и опционально LLM_BASE_URL, LLM_MODEL) "
-        "или ввести ниже только для текущей сессии. Ключ не записывается в репозиторий и не сохраняется в config.yaml."
+    st.warning(
+        "Навигация по источникам, а не клиническая рекомендация: помощник не ставит диагноз, "
+        "не назначает лечение и не подбирает дозу. Решение принимает врач."
     )
-    with st.expander("Настройка LLM для текущей сессии"):
-        session_api_key = st.text_input("API key (только сессия)", type="password", key="rag_api_key")
-        session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"), key="rag_base_url")
-        session_model = st.text_input("Model", value=os.getenv("LLM_MODEL", "gpt-4o-mini"), key="rag_model")
+    llm_status = describe_config(st.session_state.get("rag_provider_config"))
+    with st.expander("Настройка модели", expanded=not llm_status.get("configured")):
+        provider_options = {"local": "Локальная модель (Ollama / vLLM / llama.cpp)", "remote": "Удалённая по API-ключу"}
+        selected_provider = st.radio(
+            "Провайдер",
+            list(provider_options),
+            index=0 if llm_status.get("provider", "local") == "local" else 1,
+            format_func=lambda key: provider_options[key],
+            key="rag_provider",
+            horizontal=False,
+        )
+        default_base = "http://localhost:11434/v1" if selected_provider == "local" else "https://api.openai.com/v1"
+        default_model = "qwen2.5:7b" if selected_provider == "local" else "gpt-4o-mini"
+        col_url, col_model = st.columns(2)
+        with col_url:
+            session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", default_base), key="rag_base_url")
+        with col_model:
+            session_model = st.text_input("Model", value=os.getenv("LLM_MODEL", default_model), key="rag_model")
+        session_api_key = ""
+        allow_remote = False
+        if selected_provider == "remote":
+            session_api_key = st.text_input("API key (только эта сессия)", type="password", key="rag_api_key")
+            allow_remote = st.checkbox(
+                "Разрешить отправку текста источников во внешний сервис",
+                value=False,
+                key="rag_allow_remote",
+                help="По умолчанию выключено: текст источников не должен покидать контур (152-ФЗ). "
+                     "Включайте осознанно и не вводите данные пациентов.",
+            )
+            st.caption("Ключ живёт только в памяти этой сессии: он не пишется в config.yaml, логи и git.")
+        else:
+            st.caption("Локальная модель: текст источников не покидает машину. Запустите, например, `ollama serve`.")
         session_llm_config = {
+            "provider": selected_provider,
             "api_key": session_api_key.strip(),
             "base_url": session_base_url.strip(),
             "model": session_model.strip(),
+            "allow_remote": allow_remote,
         }
-        if session_api_key:
-            st.caption("Ключ введён для текущей сессии Streamlit и будет использован только в этом запуске.")
+    st.session_state["rag_provider_config"] = session_llm_config
+    st.caption(
+        f"Провайдер: {'локальный' if llm_status.get('provider') == 'local' else 'удалённый'} · "
+        f"модель: {llm_status.get('model') or '—'} · "
+        f"{'в контуре' if llm_status.get('in_perimeter') else 'вне контура'} · "
+        f"{'настроено' if llm_status.get('configured') else 'не настроено'}"
+    )
 
     rag_question = st.text_area(
         "Вопрос для навигации по источникам",
-        placeholder="Где в литературе и клинических рекомендациях упоминается метформин при сахарном диабете 2 типа?",
+        placeholder="Где в литературе и клинических рекомендациях обсуждается оценка функции почек перед началом терапии метформином?",
         key="rag_question",
         height=100,
+        max_chars=1000,
     )
-    rag_rows = st.slider("Максимум источников на поиск", 3, 10, 6, key="rag_rows")
+    col_rows, col_engine = st.columns(2)
+    with col_rows:
+        rag_rows = st.slider("Записей на источник", 3, 20, 8, key="rag_rows")
+    with col_engine:
+        rag_use_llm = st.checkbox(
+            "Использовать модель для пересказа",
+            value=True,
+            key="rag_use_llm",
+            help="Если выключить, помощник вернёт найденные фрагменты со ссылками и без пересказа — это baseline.",
+        )
     if st.button("Найти и ответить", type="primary", key="run_rag"):
         try:
-            with st.spinner("Ищу источники и формирую ответ…"):
+            with st.spinner("Ищу источники, отбираю фрагменты и готовлю ответ…"):
                 st.session_state["rag_result"] = answer_with_rag(
                     rag_question,
                     date_from=date_from,
                     date_to=date_to,
                     rows=rag_rows,
-                    session_llm_config=session_llm_config if (session_llm_config.get("api_key") or os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")) else None,
+                    session_llm_config=session_llm_config,
+                    use_llm=rag_use_llm,
                 )
         except ValueError as exc:
             st.error(str(exc))
         except Exception:
-            st.error("Не удалось выполнить RAG-запрос. Проверьте источники и настройки LLM.")
+            st.error("Не удалось выполнить RAG-запрос. Проверьте источники и настройки модели.")
 
     rag = st.session_state.get("rag_result")
     if rag:
         st.divider()
+        metric_cols = st.columns(4)
+        metric_cols[0].metric("Записей найдено", rag.get("records_found", 0))
+        metric_cols[1].metric("Фрагментов в индексе", rag.get("chunks_indexed", 0))
+        metric_cols[2].metric("В контексте модели", len(rag.get("fragments", [])))
+        check = rag.get("citation_check") or {}
+        metric_cols[3].metric("Ссылки верны", "да" if check.get("ok") else "нет")
+
         if rag.get("entities"):
-            st.caption("Распознанные сущности из словаря: " + ", ".join(f"{e.get('canonical_mnn')} ({e.get('canonical_mnn_ru','')})" for e in rag["entities"]))
+            st.caption(
+                "Распознанные препараты из словаря: "
+                + ", ".join(f"{e.get('canonical_mnn')} ({e.get('canonical_mnn_ru', '')})" for e in rag["entities"])
+            )
         if rag.get("llm_error"):
-            st.warning(rag["llm_error"])
+            st.warning(f"Модель не использована: {rag['llm_error']}")
+
         st.markdown("### Ответ")
         st.write(rag.get("answer") or "Ответ пуст.")
-        if rag.get("model"):
-            st.caption(f"Модель: {rag['model']}")
+        if rag.get("llm_used"):
+            st.caption(f"Модель: {rag.get('model', '')} · {'в контуре' if rag.get('in_perimeter') else 'вне контура'}")
+
+        if not check.get("ok"):
+            st.error(
+                "Модель сослалась на фрагмент, которого ей не давали: "
+                + ", ".join(f"[{n}]" for n in check.get("unknown", []))
+                + ". Такой ответ нельзя показывать как подтверждённый."
+            )
+        elif rag.get("llm_used"):
+            st.success(f"Все ссылки ведут на выданные фрагменты · покрытие ссылками {check.get('coverage', 0):.0%}")
+        if check.get("uncited") and rag.get("llm_used"):
+            with st.expander(f"Утверждения без ссылки ({len(check['uncited'])})"):
+                st.caption("Возможно, добавлены из памяти модели. Проверяйте по первоисточнику.")
+                for sentence in check["uncited"]:
+                    st.write(f"- {sentence}")
+
+        if rag.get("fragments"):
+            with st.expander(f"Что попало в контекст модели ({len(rag['fragments'])})", expanded=False):
+                for fragment in rag["fragments"]:
+                    st.markdown(
+                        f"**[{fragment['rank']}]** {fragment['title']}  \n"
+                        f"`{fragment['id']}` · {SOURCE_NAMES.get(fragment.get('source', ''), fragment.get('source', ''))} · "
+                        f"{fragment.get('published', '')} · bm25 #{fragment.get('bm25_rank')} / vector #{fragment.get('dense_rank')}"
+                    )
+                    st.caption(fragment["text"][:300])
         if rag.get("citations"):
             st.markdown("### Цитируемые источники")
-            for c in rag["citations"]:
-                title = c.get("title") or "Без названия"
-                url = c.get("url")
-                label = f"[{c['n']}] {title}"
-                if url:
-                    st.markdown(f"- [{label}]({url})  \n  {SOURCE_NAMES.get(c.get('source',''), c.get('source',''))} · {c.get('published','')} ")
-                else:
-                    st.markdown(f"- {label}  \n  {SOURCE_NAMES.get(c.get('source',''), c.get('source',''))} · {c.get('published','')}")
-                if c.get("snippet"):
-                    st.caption(c["snippet"])
+            for citation in rag["citations"]:
+                title = citation.get("title") or "Без названия"
+                url = citation.get("url")
+                label = f"[{citation['n']}] {title}"
+                meta = f"{SOURCE_NAMES.get(citation.get('source', ''), citation.get('source', ''))} · {citation.get('published', '')}"
+                st.markdown(f"- [{label}]({url})  \n  {meta}" if url else f"- {label}  \n  {meta}")
         if rag.get("warnings"):
             with st.expander("Предупреждения поиска"):
-                for w in rag["warnings"]:
-                    st.write(f"- {w}")
+                for warning in rag["warnings"]:
+                    st.write(f"- {warning}")
         if rag.get("errors"):
             with st.expander("Ошибки поиска"):
-                for e in rag["errors"]:
-                    st.write(f"- {e}")
+                for error in rag["errors"]:
+                    st.write(f"- {error}")
         with st.expander("Что не проверялось"):
-            for n in rag.get("not_checked", []):
-                st.write(f"- {n}")
+            for note in rag.get("not_checked", []):
+                st.write(f"- {note}")
+
+with control_tab:
+    st.subheader("Предел системы и подпись врача")
+    st.write(
+        "Здесь видно, где система обязана остановиться. Материалы не выгружаются, пока врач "
+        "не посмотрел результат и не подписал его. Это не украшение интерфейса: та же проверка "
+        "стоит в коде (`TraceLog.export_allowed`), и её нельзя обойти из UI."
+    )
+    policy_audit = policy_audit_report()
+    left, middle, right = st.columns(3)
+    left.metric("Политика прав", "сходится" if policy_audit["ok"] else "ошибка")
+    middle.metric("Агентов под контролем", len(policy_audit["agents"]))
+    right.metric("Проверок в матрице", len(trace_matrix_rows()))
+
+    if not policy_audit["ok"]:
+        st.error("Аудит политики не проходит: " + "; ".join(
+            [*policy_audit["policy"], *policy_audit["rule_of_two"], *policy_audit["limit"]]
+        ))
+    st.info(f"**Названный предел.** {policy_audit['named_limit']}")
+
+    with st.expander("Права агентов: разрешено / спросить / запрещено", expanded=True):
+        graph = agent_graph()
+        for node in graph["nodes"]:
+            if node["type"] != "agent":
+                continue
+            st.markdown(f"**{node['label']}** — {node.get('details', '')}")
+            actions = [
+                link for link in graph["links"]
+                if link["source"] == node["id"] and link["relation"] in {"allow", "ask", "deny"}
+            ]
+            marks = {"allow": "разрешено", "ask": "спросить врача", "deny": "запрещено"}
+            for link in actions:
+                action = link["target"].split(":", 1)[1]
+                st.write(f"- `{action}` — {marks[link['relation']]}")
+
+    st.divider()
+    rag_for_export = st.session_state.get("rag_result")
+    if not rag_for_export:
+        st.warning("Сначала выполните запрос на вкладке «ИИ-помощник (RAG)»: подписывать пока нечего.")
+    else:
+        if "case_trace" not in st.session_state:
+            st.session_state["case_trace"] = build_case_trace(rag_for_export)
+        trace = st.session_state["case_trace"]
+        st.markdown("### Что войдёт в выгрузку")
+        st.write(rag_for_export.get("answer", ""))
+        st.caption(
+            f"Фрагментов: {len(rag_for_export.get('fragments', []))} · "
+            f"ссылки верны: {'да' if (rag_for_export.get('citation_check') or {}).get('ok') else 'нет'}"
+        )
+        with st.expander("Трасса случая (дерево)"):
+            for event in trace.tree():
+                def render(node, depth=0):
+                    st.write(
+                        f"{'&nbsp;' * (depth * 4)}`{node['actor']}` · {node['action']} · "
+                        f"{node['decision']}"
+                        + (f" · {node['note']}" if node.get("note") else "")
+                    )
+                    for child in node["children"]:
+                        render(child, depth + 1)
+
+                render(event)
+
+        st.checkbox(
+            "Я просмотрел(а) источники и открытые вопросы",
+            key="doctor_reviewed",
+            help="Без этой отметки подпись недоступна: система не подписывает за врача.",
+        )
+        reviewer = st.text_input("Кто подписывает (роль или ФИО)", value="врач", key="doctor_role")
+        if st.button("Подписать и разрешить выгрузку", type="primary", key="sign_case"):
+            if not st.session_state.get("doctor_reviewed"):
+                st.error("Сначала отметьте, что материалы просмотрены.")
+            else:
+                trace.sign(reviewer or "врач", role=reviewer or "врач")
+                st.session_state["case_trace"] = trace
+        allowed, reason = trace.export_allowed()
+        if allowed:
+            st.success(f"Выгрузка разрешена. {reason}")
+            st.download_button(
+                "Скачать отчёт (txt)",
+                data=build_export_report(rag_for_export, trace),
+                file_name="evidence-report.txt",
+                mime="text/plain",
+                key="download_signed_report",
+            )
+        else:
+            st.warning(f"Выгрузка заблокирована: {reason}")
+
+        check = run_evidence_check(rag_for_export)
+        verdict_marks = {"pass": "проходит", "warn": "с замечаниями", "block": "заблокировано", "error": "ошибка проверки"}
+        st.caption(f"Скилл `evidence-check`: {verdict_marks.get(check.get('verdict'), check.get('verdict'))} — {check.get('reason')}")
+
 
 with radar_tab:
     st.subheader("Клинические исследования и связанные публикации")

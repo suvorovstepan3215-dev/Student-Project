@@ -1,0 +1,56 @@
+# Права агентов: единственный источник истины для policy_check.py.
+#
+# Ключевая идея: чтение внешнего мира и запись наружу — разные полномочия.
+# Всё, что создаёт след у врача или уходит за контур, требует подтверждения.
+#
+# allow  — выполняется без паузы
+# ask    — останавливает цикл, пока человек не подтвердит (пауза врача)
+# deny   — не выполняется никогда, даже по просьбе модели
+schema_version: 1
+release: "2026.11-evidence-navigator"
+
+agents:
+  navigator:
+    role: "Поиск источников и подготовка навигационной выдачи"
+    actions:
+      search_sources: allow          # чтение публичных API
+      read_guideline_catalog: allow  # метаданные карточки КР
+      build_3d_graph: allow          # локальная визуализация
+      resolve_drug_entity: allow     # локальный словарь
+      export_report: ask             # отчёт уходит из приложения — подтверждение
+      send_email: ask                # внешняя отправка
+      write_patient_record: deny     # запись в карту не наше полномочие
+      give_clinical_advice: deny     # вне назначения системы
+
+  rag_assistant:
+    role: "Ответ по найденным фрагментам"
+    actions:
+      retrieve_fragments: allow
+      call_local_model: allow        # модель в контуре
+      call_remote_model: ask         # данные покидают контур (152-ФЗ)
+      generate_answer: allow
+      export_report: ask
+      write_patient_record: deny
+      give_clinical_advice: deny
+
+  graph_builder:
+    role: "Подграф связей исследований и публикаций"
+    actions:
+      read_clinicaltrials: allow
+      read_pubmed: allow
+      build_subgraph: allow
+      export_graph: allow            # обезличенные метаданные
+      write_patient_record: deny
+      give_clinical_advice: deny
+
+# Действия, которые обязаны останавливать цикл и ждать человека.
+# Проверяется тестом: если действие в этом списке получило allow — тест падает.
+human_in_the_loop:
+  - export_report
+  - send_email
+  - call_remote_model
+
+# Запрещено всем агентам без исключений.
+global_deny:
+  - write_patient_record
+  - give_clinical_advice

@@ -1,0 +1,36 @@
+{
+  "k": 4,
+  "questions": 20,
+  "corpus_records": 10,
+  "chunks": 9,
+  "retired_leaks_top_k": 0,
+  "arms": {
+    "baseline": {
+      "recall": 0.55,
+      "misses": [
+        "q01",
+        "q09",
+        "q10",
+        "q11",
+        "q12",
+        "q13",
+        "q17",
+        "q18",
+        "q19"
+      ]
+    },
+    "bm25": {
+      "recall": 0.95,
+      "misses": [
+        "q07"
+      ]
+    },
+    "hybrid": {
+      "recall": 1.0,
+      "misses": []
+    }
+  },
+  "delta_vs_baseline": 0.45,
+  "not_worse_than_baseline": true,
+  "retired_filter_holds": true
+}

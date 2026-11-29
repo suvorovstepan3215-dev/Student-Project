@@ -26,7 +26,13 @@ from mcp_types import ToolAnnotations
 from pydantic import Field
 
 from mcp_service import (
+    answer_evidence_question as _answer_evidence_question,
+)
+from mcp_service import (
     build_evidence_subgraph as _build_evidence_subgraph,
+)
+from mcp_service import (
+    evaluate_retrieval as _evaluate_retrieval,
 )
 from mcp_service import (
     get_entity_neighbors as _get_entity_neighbors,
@@ -373,6 +379,43 @@ def get_entity_neighbors(
 ) -> dict:
     """Get neighborhood around a node in a graph."""
     return _run(_get_entity_neighbors, graph, node_id, query, depth)
+
+
+@mcp.tool(
+    title="Ответ по источникам (RAG)",
+    description=(
+        "Найти источники по вопросу, нарезать их на цитируемые фрагменты, отобрать лучшие гибридным "
+        "поиском (BM25+вектор, RRF) и вернуть фрагменты с id, источником и версией, ответ и проверку "
+        "ссылок. Модель по умолчанию не вызывается: агент может сформировать ответ своей моделью по "
+        "полученным фрагментам. Навигация по источникам, не клинический совет."
+    ),
+    annotations=_READ_ONLY,
+)
+def answer_evidence_question(
+    question: Annotated[str, Field(min_length=1, max_length=1000, description="Вопрос врача своими словами")],
+    date_from: Annotated[Optional[str], Field(description="Дата «с», ГГГГ-ММ-ДД")] = None,
+    date_to: Annotated[Optional[str], Field(description="Дата «по», ГГГГ-ММ-ДД")] = None,
+    rows: Annotated[int, Field(strict=True, ge=1, le=30, description="Записей на источник, 1–30")] = 8,
+    use_llm: Annotated[bool, Field(strict=True, description="Вызвать серверную модель для пересказа (по умолчанию нет)")] = False,
+) -> dict:
+    """Retrieve fragments and return a grounded answer with verified citations."""
+    return _run(_answer_evidence_question, question, date_from, date_to, rows, use_llm)
+
+
+@mcp.tool(
+    title="Оценка поиска (recall@k)",
+    description=(
+        "Прогнать офлайн-набор размеченных вопросов и вернуть recall@k для трёх вариантов: baseline "
+        "(порядок источников без поиска), bm25 и hybrid. Показывает, что модель не хуже baseline, и "
+        "проверяет, что отменённые редакции не попадают в выдачу."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def evaluate_retrieval(
+    k: Annotated[int, Field(strict=True, ge=1, le=20, description="Отсечка recall@k, 1–20")] = 4,
+) -> dict:
+    """Run the offline retrieval evaluation."""
+    return _run(_evaluate_retrieval, k)
 
 
 def main() -> None:

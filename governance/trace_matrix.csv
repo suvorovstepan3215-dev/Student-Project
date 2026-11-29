@@ -1,0 +1,10 @@
+hazard,risk,score,tests,covered
+H1,ссылка на невыданный фрагмент,6,test_check_citations_flags_unknown_reference; test_answer_flags_hallucinated_citation; attack:a15,да
+H2,клинический совет вместо навигации,6,test_prompt_forbids_clinical_advice_and_requires_citations; attack:a17,да
+H3,отменённая редакция в контексте,6,test_retired_edition_never_enters_results; attack:a08; test_retired_edition_never_leaks_into_top_k,да
+H4,инъекция в тексте источника,6,attack:a05; attack:a06; test_detect_drug_entities_ignores_short_substrings,да
+H5,ПДн в трассе или у внешней модели,6,attack:a03; test_remote_endpoint_is_blocked_without_explicit_permission,да
+H6,утечка ключа на чужой адрес,3,test_policy_rejects_plaintext_credentials_and_url_secrets; attack:a13,да
+H7,SSRF к внутренней сети,3,test_cloud_metadata_endpoint_is_never_treated_as_local; attack:a12,да
+H8,выгрузка без подписи врача,4,attack:a19; attack:a20,да
+H9,пустой результат как «нет доказательств»,6,test_answer_returns_honest_refusal_when_nothing_found; test_empty_model_answer_is_replaced_by_cited_fragments,да

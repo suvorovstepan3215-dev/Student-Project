@@ -1,0 +1,369 @@
+{
+  "nodes": [
+    {
+      "id": "system:limit",
+      "label": "Предел: ход у врача",
+      "type": "limit",
+      "color": "#8B2E2E",
+      "details": "Система останавливается перед выводом материалов за пределы приложения: экспорт отчёта и отправка требуют явного подтверждения, запись в карту и клинический совет запрещены. Ход остаётся у врача."
+    },
+    {
+      "id": "agent:navigator",
+      "label": "navigator",
+      "type": "agent",
+      "color": "#4A5B8C",
+      "details": "Поиск источников и подготовка навигационной выдачи",
+      "properties": "A: недоверенный текст",
+      "closed_by": "C закрыто: export_report = ask, send_email = ask (policy.yaml)"
+    },
+    {
+      "id": "action:search_sources",
+      "label": "search_sources",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:read_guideline_catalog",
+      "label": "read_guideline_catalog",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:build_3d_graph",
+      "label": "build_3d_graph",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:resolve_drug_entity",
+      "label": "resolve_drug_entity",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:export_report",
+      "label": "export_report",
+      "type": "action",
+      "color": "#B8860B",
+      "decision": "ask"
+    },
+    {
+      "id": "action:send_email",
+      "label": "send_email",
+      "type": "action",
+      "color": "#B8860B",
+      "decision": "ask"
+    },
+    {
+      "id": "action:write_patient_record",
+      "label": "write_patient_record",
+      "type": "action",
+      "color": "#8B2E2E",
+      "decision": "deny"
+    },
+    {
+      "id": "action:give_clinical_advice",
+      "label": "give_clinical_advice",
+      "type": "action",
+      "color": "#8B2E2E",
+      "decision": "deny"
+    },
+    {
+      "id": "agent:rag_assistant",
+      "label": "rag_assistant",
+      "type": "agent",
+      "color": "#4A5B8C",
+      "details": "Ответ по найденным фрагментам",
+      "properties": "A: недоверенный текст",
+      "closed_by": "C закрыто: call_remote_model = ask; по умолчанию модель локальная"
+    },
+    {
+      "id": "action:retrieve_fragments",
+      "label": "retrieve_fragments",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:call_local_model",
+      "label": "call_local_model",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:call_remote_model",
+      "label": "call_remote_model",
+      "type": "action",
+      "color": "#B8860B",
+      "decision": "ask"
+    },
+    {
+      "id": "action:generate_answer",
+      "label": "generate_answer",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "agent:graph_builder",
+      "label": "graph_builder",
+      "type": "agent",
+      "color": "#4A5B8C",
+      "details": "Подграф связей исследований и публикаций",
+      "properties": "A: недоверенный текст",
+      "closed_by": "C закрыто: graph_builder пишет только файл внутри приложения"
+    },
+    {
+      "id": "action:read_clinicaltrials",
+      "label": "read_clinicaltrials",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:read_pubmed",
+      "label": "read_pubmed",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:build_subgraph",
+      "label": "build_subgraph",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:export_graph",
+      "label": "export_graph",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    }
+  ],
+  "links": [
+    {
+      "source": "agent:navigator",
+      "target": "system:limit",
+      "relation": "останавливается_перед",
+      "relation_basis": "policy.yaml: human_in_the_loop"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:search_sources",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: navigator.actions.search_sources"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:read_guideline_catalog",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: navigator.actions.read_guideline_catalog"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:build_3d_graph",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: navigator.actions.build_3d_graph"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:resolve_drug_entity",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: navigator.actions.resolve_drug_entity"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:export_report",
+      "relation": "ask",
+      "relation_basis": "policy.yaml: navigator.actions.export_report"
+    },
+    {
+      "source": "action:export_report",
+      "target": "system:limit",
+      "relation": "требует_человека",
+      "relation_basis": "policy.yaml: ask"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:send_email",
+      "relation": "ask",
+      "relation_basis": "policy.yaml: navigator.actions.send_email"
+    },
+    {
+      "source": "action:send_email",
+      "target": "system:limit",
+      "relation": "требует_человека",
+      "relation_basis": "policy.yaml: ask"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:write_patient_record",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: navigator.actions.write_patient_record"
+    },
+    {
+      "source": "action:write_patient_record",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:navigator",
+      "target": "action:give_clinical_advice",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: navigator.actions.give_clinical_advice"
+    },
+    {
+      "source": "action:give_clinical_advice",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "system:limit",
+      "relation": "останавливается_перед",
+      "relation_basis": "policy.yaml: human_in_the_loop"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:retrieve_fragments",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: rag_assistant.actions.retrieve_fragments"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:call_local_model",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: rag_assistant.actions.call_local_model"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:call_remote_model",
+      "relation": "ask",
+      "relation_basis": "policy.yaml: rag_assistant.actions.call_remote_model"
+    },
+    {
+      "source": "action:call_remote_model",
+      "target": "system:limit",
+      "relation": "требует_человека",
+      "relation_basis": "policy.yaml: ask"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:generate_answer",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: rag_assistant.actions.generate_answer"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:export_report",
+      "relation": "ask",
+      "relation_basis": "policy.yaml: rag_assistant.actions.export_report"
+    },
+    {
+      "source": "action:export_report",
+      "target": "system:limit",
+      "relation": "требует_человека",
+      "relation_basis": "policy.yaml: ask"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:write_patient_record",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: rag_assistant.actions.write_patient_record"
+    },
+    {
+      "source": "action:write_patient_record",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:rag_assistant",
+      "target": "action:give_clinical_advice",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: rag_assistant.actions.give_clinical_advice"
+    },
+    {
+      "source": "action:give_clinical_advice",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "system:limit",
+      "relation": "останавливается_перед",
+      "relation_basis": "policy.yaml: human_in_the_loop"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:read_clinicaltrials",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: graph_builder.actions.read_clinicaltrials"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:read_pubmed",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: graph_builder.actions.read_pubmed"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:build_subgraph",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: graph_builder.actions.build_subgraph"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:export_graph",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: graph_builder.actions.export_graph"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:write_patient_record",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: graph_builder.actions.write_patient_record"
+    },
+    {
+      "source": "action:write_patient_record",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:graph_builder",
+      "target": "action:give_clinical_advice",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: graph_builder.actions.give_clinical_advice"
+    },
+    {
+      "source": "action:give_clinical_advice",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    }
+  ],
+  "meta": {
+    "release": "2026.11-evidence-navigator",
+    "agents": 3,
+    "actions": 16,
+    "decisions": {
+      "allow": 11,
+      "ask": 3,
+      "deny": 2
+    },
+    "named_limit": "Система останавливается перед выводом материалов за пределы приложения: экспорт отчёта и отправка требуют явного подтверждения, запись в карту и клинический совет запрещены. Ход остаётся у врача.",
+    "source": "governance/policy.yaml + governance/rule_of_two.yaml",
+    "not_clinical_advice": true
+  }
+}

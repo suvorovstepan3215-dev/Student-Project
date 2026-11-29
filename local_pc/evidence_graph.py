@@ -8,7 +8,13 @@ import re
 from collections import Counter
 from typing import Any
 
-from evidence_labels import article_type_ru, intervention_type_ru, study_phase_ru, study_type_ru, trial_status_ru
+from evidence_labels import (
+    article_type_ru,
+    intervention_type_ru,
+    study_phase_ru,
+    study_type_ru,
+    trial_status_ru,
+)
 from evidence_relevance import match_query_terms, normalize_match_text
 
 NODE_COLORS = {

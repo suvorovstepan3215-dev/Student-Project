@@ -7,9 +7,10 @@ external source contents and availability can change between identical calls.
 from datetime import date
 from typing import Optional
 
-from drug_entity import expand_drug_terms, resolve_drug_entity as _resolve_drug_entity, search_drug_dictionary
+from drug_entity import expand_drug_terms, search_drug_dictionary
+from drug_entity import resolve_drug_entity as _resolve_drug_entity
 from evidence_graph import build_evidence_graph
-from evidence_navigator import annotate_evidence_matches, not_checked_summary
+from evidence_navigator import not_checked_summary
 from evidence_radar import search_trial_publications
 from scraper import SOURCE_NAMES, SOURCES, clean_sources, fetch_source, get_new_items
 from summarizer import summarize_with_details
@@ -262,7 +263,7 @@ def build_evidence_subgraph(
                 frontier = next_frontier
             graph["nodes"] = [n for n in graph.get("nodes", []) if n["id"] in seen]
             node_ids = {n["id"] for n in graph["nodes"]}
-            graph["links"] = [l for l in graph.get("links", []) if l["source"] in node_ids and l["target"] in node_ids]
+            graph["links"] = [link for link in graph.get("links", []) if link["source"] in node_ids and link["target"] in node_ids]
             graph["meta"]["focus"] = focus
             graph["meta"]["focus_depth"] = depth
             graph["meta"]["focus_node_count"] = len(focus_ids)
@@ -276,6 +277,92 @@ def build_evidence_subgraph(
         "graph": graph,
         "not_checked": not_checked_summary(mode="literature", selected_sources=["clinicaltrials", "pubmed"], query_terms=topics),
     }
+
+
+QUESTION_MAX_LENGTH = 1000
+
+
+def answer_evidence_question(
+    question: str,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    rows: int = 8,
+    use_llm: bool = False,
+) -> dict:
+    """RAG over project sources for an agent: fragments, answer, verified citations.
+
+    LLM is off by default here on purpose: an MCP host may have its own model, and
+    a server-side call would silently spend the server's credentials. The tool
+    still returns fragments with ids and citation checks, which is what an agent
+    needs to ground its own answer.
+    """
+    from evidence_rag import answer_with_rag
+
+    text = str(question or "").strip()
+    if not text:
+        return {"status": "error", "error": "Пустой вопрос.", "not_clinical_advice": True}
+    if len(text) > QUESTION_MAX_LENGTH:
+        return {
+            "status": "error",
+            "error": f"Вопрос длиннее {QUESTION_MAX_LENGTH} символов. Опишите задачу короче.",
+            "not_clinical_advice": True,
+        }
+    bounded_int(rows, "rows", 1, 30)
+    start, end = resolve_dates(date_from, date_to)
+    result = answer_with_rag(
+        text,
+        date_from=start,
+        date_to=end,
+        rows=rows,
+        use_llm=bool(use_llm),
+    )
+    citations_ok = bool((result.get("citation_check") or {}).get("ok", True))
+    if not result.get("fragments"):
+        status = "not_found"
+    elif not citations_ok:
+        status = "partial"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "question": result["question"],
+        "query_terms": result["query_terms"],
+        "entities": result["entities"],
+        "records_found": result["records_found"],
+        "chunks_indexed": result["chunks_indexed"],
+        "fragments": [
+            {
+                "n": fragment["rank"],
+                "id": fragment["id"],
+                "title": fragment["title"],
+                "url": fragment.get("url", ""),
+                "source": fragment.get("source", ""),
+                "published": fragment.get("published", ""),
+                "version": fragment.get("version", ""),
+                "text": fragment["text"],
+            }
+            for fragment in result["fragments"]
+        ],
+        "answer": result["answer"],
+        "llm_used": result["llm_used"],
+        "llm_error": result["llm_error"],
+        "citation_check": result["citation_check"],
+        "warnings": result["warnings"],
+        "errors": result["errors"],
+        "not_checked": result["not_checked"],
+        "not_clinical_advice": True,
+    }
+
+
+def evaluate_retrieval(k: int = 4) -> dict:
+    """Run the offline retrieval evaluation and return the report as JSON."""
+    from eval_retrieval import evaluate
+
+    bounded_int(k, "k", 1, 20)
+    report = evaluate(k=k)
+    report["not_clinical_advice"] = True
+    report["provenance"] = "synthetic_labelled_corpus"
+    return report
 
 
 def get_entity_neighbors(graph: dict, node_id: str = "", query: str = "", depth: int = 1) -> dict:
@@ -309,5 +396,5 @@ def get_entity_neighbors(graph: dict, node_id: str = "", query: str = "", depth:
                     next_frontier.add(nb)
         frontier = next_frontier
     sub_nodes = [node_by_id[nid] for nid in seen if nid in node_by_id]
-    sub_links = [l for l in links if l.get("source") in seen and l.get("target") in seen]
+    sub_links = [link for link in links if link.get("source") in seen and link.get("target") in seen]
     return {"focus_ids": sorted(focus_ids), "depth": depth, "nodes": sub_nodes, "links": sub_links}

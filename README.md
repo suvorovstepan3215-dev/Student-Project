@@ -4,6 +4,21 @@
 
 Это не система поддержки клинических решений: приложение не ставит диагнозы и не назначает лечение. Литературный поиск по лекарствам не является автоматической проверкой взаимодействий, противопоказаний или безопасности комбинации; отсутствие найденных публикаций не доказывает безопасность. Не вводите идентифицируемые данные пациентов.
 
+## Назначение и предел
+
+**Что система делает.** Помогает врачу найти, где написано: ищет по девяти источникам, показывает
+происхождение каждой записи, собирает карточку препарата по слоям («зарегистрировано» /
+«рекомендовано в клинической рекомендации» / «изучалось в литературе»), строит 3D-граф связей и
+готовит навигационный ответ строго по найденным фрагментам.
+
+**Где система останавливается.** Перед выводом материалов за пределы приложения. Экспорт отчёта
+требует просмотра и подписи врача; запись в карту пациента и клинический совет запрещены для всех
+агентов. Это не декларация, а проверяемое свойство (`governance/policy.yaml`,
+`Лекция_3/trace_log.py`, тест `test_trace_blocks_export_without_signature`).
+
+Система **не** ставит диагноз, **не** назначает лечение и **не** подбирает дозу. Она показывает,
+где и что написано, и что при этом не проверялось. Решение принимает врач.
+
 ## Запуск единого приложения
 
 Требуется Python 3.11 или новее и доступ в интернет для установки библиотек и живого поиска.
@@ -14,7 +29,7 @@
 
 ```bat
 cd /d "%USERPROFILE%\Desktop"
-git clone --branch arena/4b57e22a-student-project --single-branch https://github.com/suvorovstepan3215-dev/Student-Project.git Student-Project
+git clone --branch arena/c18b54b2-student-project --single-branch https://github.com/suvorovstepan3215-dev/Student-Project.git Student-Project
 cd /d "%USERPROFILE%\Desktop\Student-Project"
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
@@ -28,7 +43,7 @@ py -3.12 -m venv .venv
 
 ```bat
 cd /d "%USERPROFILE%\Desktop\Student-Project"
-git pull origin arena/4b57e22a-student-project
+git pull origin arena/c18b54b2-student-project
 py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
 .venv\Scripts\python.exe -m pip install -r requirements.txt
@@ -94,11 +109,51 @@ python3 -m venv .venv
 ```text
 app.py                         Единая оболочка Streamlit и навигация
 home.py                        Страница «О проекте»
-Лекция_3/evidence_app.py       Интерфейс навигатора и лекарственного поиска
+Лекция_3/evidence_app.py       Интерфейс: 7 вкладок, включая RAG и «Контроль и подпись»
 Лекция_3/evidence_navigator.py Оркестрация запросов и структурированный результат
-Лекция_3/                      Трекер публикаций и клинических рекомендаций
+Лекция_3/evidence_index.py     Чанкинг, гибридный поиск (BM25+вектор, RRF), recall@k
+Лекция_3/evidence_rag.py       Retrieve → отбор → ответ → проверка ссылок
+Лекция_3/llm_client.py         OpenAI-совместимый клиент, локальная модель по умолчанию
+Лекция_3/policy_check.py       Права агентов, правило двух, названный предел
+Лекция_3/trace_log.py          Трасса случая деревом, подпись, блокировка выгрузки
+Лекция_3/graph_agents.py       Граф агентов и прав из policy.yaml
+Лекция_3/attack_runner.py      20 атак против реальных защит + замер
+Лекция_3/trace_matrix.py       Матрица прослеживаемости со сверкой ссылок на тесты
+Лекция_3/release_gate.py       Проверка релиза по порогам из release.yaml
+Лекция_3/bench.py              Замер вариантов поиска: recall, токены, время
+governance/                    Политика, контракты, трассы, атаки, релиз, RUNBOOK
+evalsets/retrieval_eval.json   Размеченный набор для офлайн-оценки
 practical2/                    Клинические калькуляторы, MCP и PubMed-поиск
 requirements.txt               Общее окружение, включает зависимости обоих модулей
+```
+
+## Управление и проверки
+
+Артефакты защиты лежат в `governance/`. Каждый проверяется кодом, а не только описан словами:
+
+| Файл | Что доказывает | Чем проверено |
+|---|---|---|
+| `policy.yaml` | права агентов: allow / ask / deny | `policy_check.py`, `test_governance.py` |
+| `rule_of_two.yaml` | у агента не больше двух опасных свойств | `policy_check.check_rule_of_two` |
+| `agent_graph.json` | граф агентов и прав строится из политики | `graph_agents.py` |
+| `contracts/*.json` | схемы артефактов, `additionalProperties: false` | `test_governance.py` (jsonschema) |
+| `trace/case-*.jsonl` | трасса случая деревом, с подписью | `trace_log.validate()` |
+| `attacks/attacks.json` | 20 атак на пять входов | `attack_runner.py` |
+| `trace_matrix.csv` | каждая опасность ведёт к существующему тесту | `trace_matrix.py` |
+| `hazards.md` | 9 опасностей с оценкой и остаточным риском | матрица выше |
+| `release.yaml` | пороги записаны до прогона | `release_gate.py` |
+| `RUNBOOK.md` | что делать при отказе | ручная проверка |
+| `bench.csv` | цена каждого варианта поиска | `bench.py` |
+
+Полный прогон перед выкладкой:
+
+```sh
+.venv/bin/python -m pytest -q Лекция_3/tests tests
+.venv/bin/python Лекция_3/eval_retrieval.py --k 4
+.venv/bin/python Лекция_3/attack_runner.py
+.venv/bin/python Лекция_3/policy_check.py
+.venv/bin/python Лекция_3/trace_matrix.py
+.venv/bin/python Лекция_3/release_gate.py --candidate eval_result.json --attacks governance/attack_result.json
 ```
 
 Подробности о навигаторе, лекарственном режиме и следующих этапах — в `EVIDENCE_NAVIGATOR.md`. Источники и ограничения трекера описаны в `Лекция_3/README.md`; документация калькуляторов и MCP — в `practical2/README.md`.

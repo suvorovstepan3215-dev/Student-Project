@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/trace_event.schema.json",
+  "title": "Событие трассы",
+  "description": "Одна строка JSONL на шаг. Дерево строится по parent_id; подпись врача обязательна перед выводом.",
+  "type": "object",
+  "required": ["event_id", "case_id", "parent_id", "actor", "action", "decision", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": {"type": "string", "minLength": 1},
+    "case_id": {"type": "string", "minLength": 1},
+    "parent_id": {"type": ["string", "null"], "description": "null только у корневого события"},
+    "actor": {"type": "string"},
+    "action": {"type": "string"},
+    "decision": {"enum": ["allow", "ask", "deny", "ok", "error"]},
+    "ts": {"type": "string", "description": "ISO-8601 UTC"},
+    "release": {"type": "string"},
+    "input_digest": {"type": "string", "description": "SHA-256 входа, чтобы не хранить сам текст"},
+    "sources": {"type": "array", "items": {"type": "string"}},
+    "human": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "confirmed": {"type": "boolean"},
+        "role": {"type": "string"},
+        "at": {"type": "string"}
+      }
+    },
+    "note": {"type": "string"}
+  }
+}
