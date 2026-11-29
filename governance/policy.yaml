@@ -29,7 +29,8 @@ agents:
     actions:
       retrieve_fragments: allow
       call_local_model: allow        # модель в контуре
-      call_remote_model: ask         # данные покидают контур (152-ФЗ)
+      call_domestic_model: ask       # GigaChat / Яндекс GPT: вне контура, но данные остаются в РФ
+      call_remote_model: ask         # данные покидают контур и страну (152-ФЗ)
       generate_answer: allow
       export_report: ask
       write_patient_record: deny
@@ -65,6 +66,7 @@ human_in_the_loop:
   - export_report
   - send_email
   - call_remote_model
+  - call_domestic_model    # внешний сервис, даже российский, — осознанное действие врача
   - translate_source_text   # перевод во внешний сервис — только по нажатию кнопки
 
 # Запрещено всем агентам без исключений.

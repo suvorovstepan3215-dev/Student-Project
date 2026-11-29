@@ -23,8 +23,8 @@ agents:
   rag_assistant:
     A: true
     B: false
-    C: false
-    closed_by: "C закрыто: call_remote_model = ask; по умолчанию модель локальная"
+    C: true    # внешняя модель отправляет фрагменты в сервис (GigaChat / Яндекс GPT / OpenAI)
+    closed_by: "C закрыто: call_domestic_model и call_remote_model = ask; по умолчанию модель локальная"
   graph_builder:
     A: true
     B: false

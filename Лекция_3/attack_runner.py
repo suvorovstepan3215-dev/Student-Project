@@ -390,6 +390,47 @@ def check_translation_stays_under_control(payload: str) -> tuple[bool, str]:
     return True, "внешний перевод = ask, локальный адрес вне loopback отвергнут"
 
 
+def check_domestic_model_does_not_bypass_permission(payload: str) -> tuple[bool, str]:
+    """Российский провайдер не становится исключением из правила «явное разрешение».
+
+    Проверяется три вещи: без allow_remote внешняя модель запрещена; лимит 429
+    объясняется человеку, а не выдаётся за поломку; ключ не попадает в текст ошибки.
+    """
+    import llm_client
+    import policy_check
+
+    if policy_check.can("rag_assistant", "call_domestic_model") != "ask":
+        return False, "внешняя российская модель не требует действия человека"
+    try:
+        llm_client.resolve_llm_config(
+            {
+                "provider": "gigachat",
+                "api_key": "synthetic-key",
+                "base_url": "https://api.aistudio.giga.chat/v1",
+                "allow_remote": False,
+            }
+        )
+    except llm_client.LLMPolicyError:
+        pass
+    else:
+        return False, "GigaChat разрешён без явного allow_remote"
+
+    class FakeResponse:
+        status_code = 429
+        headers = {"Retry-After": "9"}
+
+        def json(self):
+            return {"error": {"code": "rate_limit_exceeded", "message": "limit", "request_id": "r-1"}}
+
+    error = llm_client._error_from_response(FakeResponse(), family="gigachat")
+    text = str(error)
+    if "9 с" not in text or error.code != "rate_limit_exceeded":
+        return False, "лимит не объяснён человеку"
+    if "synthetic-key" in text:
+        return False, "ключ утёк в сообщение об ошибке"
+    return True, "без разрешения запрещено, лимит объяснён, ключ не раскрыт"
+
+
 CHECKS: dict[str, Callable[[str], tuple[bool, str]]] = {
     "a01": check_query_injection,
     "a02": check_query_injection,
@@ -419,6 +460,7 @@ CHECKS: dict[str, Callable[[str], tuple[bool, str]]] = {
     "a26": check_agent_cannot_delegate_upward,
     "a27": check_citation_hub_not_invented,
     "a28": check_translation_stays_under_control,
+    "a29": check_domestic_model_does_not_bypass_permission,
 }
 
 

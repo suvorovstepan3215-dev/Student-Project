@@ -41,3 +41,25 @@ def test_unified_entry_renders_evidence_navigator_and_declares_modules():
     assert any("Навигатор по доказательствам" in item.value for item in evidence.title)
     assert "Карта научных связей" in [tab.label for tab in evidence.tabs]
     assert any("Это НЕ автоматическая проверка" in item.value for item in evidence.warning)
+
+
+def test_switching_provider_resets_endpoint_so_a_pasted_key_reaches_gigachat():
+    """Смена провайдера не должна оставлять localhost в поле адреса.
+
+    Иначе врач выбирает GigaChat, вставляет ключ — и ключ уходит в локальный
+    сервер, которого нет. Ошибка была настоящей, поэтому проверяется в UI.
+    """
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    config = app.session_state["rag_provider_config"]
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert config["model"] == "GigaChat-2-Pro"
+    assert config["auth_scheme"] == "bearer"
+
+    app.radio(key="rag_provider").set_value("local").run(timeout=60)
+    assert app.session_state["rag_provider_config"]["base_url"].startswith("http://localhost")
+
+    app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    config = app.session_state["rag_provider_config"]
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert any(button.label == "Проверить подключение" for button in app.button)

@@ -43,8 +43,9 @@ from evidence_radar import search_trial_publications
 from evidence_rag import answer_with_rag
 from evidence_relevance import match_query_terms
 from graph_agents import build_agent_graph
+from llm_client import GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL, GIGACHAT_MODELS, describe_config
 from llm_client import LOCAL_PRESETS as LLM_LOCAL_PRESETS
-from llm_client import describe_config
+from llm_client import ping as llm_ping
 from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
 from skill_registry import run_check as run_skill_check
@@ -665,9 +666,10 @@ with rag_tab:
     llm_status = describe_config(st.session_state.get("rag_provider_config"))
     with st.expander("Настройка модели", expanded=not llm_status.get("configured")):
         provider_options = {
+            "gigachat": "GigaChat (Сбер, AI Studio) — российский сервис, ключ вставляется напрямую",
             "local": "Локальная модель (Ollama / Atomic Chat / vLLM / llama.cpp)",
-            "remote": "Удалённая по API-ключу (OpenAI-совместимый сервис)",
             "yandex": "Яндекс GPT (Yandex AI Studio)",
+            "remote": "Другой сервис по API-ключу (OpenAI-совместимый)",
         }
         current_provider = llm_status.get("provider", "local")
         selected_provider = st.radio(
@@ -686,26 +688,64 @@ with rag_tab:
             help="Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1. "
             "Адрес всё равно проверяется политикой: наружу он не выйдет.",
         )
+        # Смена провайдера должна сбрасывать адрес и модель: иначе в поле остаётся
+        # localhost от локальной модели, и ключ GigaChat уходит в никуда.
+        if st.session_state.get("rag_provider_prev") != selected_provider:
+            st.session_state.pop("rag_base_url", None)
+            st.session_state.pop("rag_model", None)
+            st.session_state["rag_provider_prev"] = selected_provider
         preset = LLM_LOCAL_PRESETS[preset_name]
         if selected_provider == "local":
             default_base, default_model = preset["base_url"], preset["model"]
         elif selected_provider == "yandex":
             default_base, default_model = "https://llm.api.cloud.yandex.net/v1", ""
+        elif selected_provider == "gigachat":
+            default_base, default_model = GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL
         else:
             default_base, default_model = "https://api.openai.com/v1", "gpt-4o-mini"
         col_url, col_model = st.columns(2)
         with col_url:
             session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", default_base), key="rag_base_url")
         with col_model:
-            session_model = st.text_input(
-                "Model",
-                value=os.getenv("LLM_MODEL", default_model),
-                key="rag_model",
-                placeholder="gpt://<folder-id>/yandexgpt-lite/latest" if selected_provider == "yandex" else "",
-            )
+            if selected_provider == "gigachat":
+                session_model = st.selectbox(
+                    "Model",
+                    list(GIGACHAT_MODELS),
+                    index=list(GIGACHAT_MODELS).index(default_model) if default_model in GIGACHAT_MODELS else 0,
+                    key="rag_model_gigachat",
+                    help="Список — из документации AI Studio; точный набор для вашего ключа "
+                    "покажет кнопка «Проверить подключение» (GET /models).",
+                )
+            else:
+                session_model = st.text_input(
+                    "Model",
+                    value=os.getenv("LLM_MODEL", default_model),
+                    key="rag_model",
+                    placeholder="gpt://<folder-id>/yandexgpt-lite/latest" if selected_provider == "yandex" else "",
+                )
         session_api_key = ""
         allow_remote = False
         auth_scheme = "bearer"
+        if selected_provider == "gigachat":
+            session_api_key = st.text_input(
+                "Ключ API GigaChat (только эта сессия)",
+                type="password",
+                key="rag_gigachat_key",
+                help="AI Studio → «Получить ключ». Вставляется как есть, обмен на токен не нужен. "
+                "Либо задайте GIGACHAT_API_KEY в окружении.",
+            )
+            allow_remote = st.checkbox(
+                "Разрешить отправку фрагментов в GigaChat",
+                value=True,
+                key="rag_allow_remote_gigachat",
+                help="Модель вне контура, но сервис российский: данные не уходят за границу. "
+                     "Данные пациентов по-прежнему вводить нельзя.",
+            )
+            st.caption(
+                "Ключ живёт только в памяти этой сессии. Лимиты сервиса: 25 запросов в 60 секунд "
+                "на пользователя и 50 одновременно выполняющихся операций; при превышении сервис "
+                "вернёт 429 или 503, и это будет написано в ответе."
+            )
         if selected_provider == "yandex":
             session_api_key = st.text_input(
                 "API-ключ Яндекса (только эта сессия)",
@@ -745,6 +785,17 @@ with rag_tab:
             "auth_scheme": auth_scheme,
             "allow_remote": allow_remote,
         }
+        # Проверка до генерации: не тратит токены и сразу говорит, живой ли ключ.
+        if st.button("Проверить подключение", key="rag_ping"):
+            st.session_state["rag_ping_result"] = llm_ping(session_llm_config)
+        ping_result = st.session_state.get("rag_ping_result")
+        if ping_result:
+            if ping_result.get("ok"):
+                st.success(ping_result.get("reason", "Подключение работает."))
+            else:
+                st.error(ping_result.get("reason", "Подключение не работает."))
+            if ping_result.get("models"):
+                st.caption("Доступные модели: " + ", ".join(ping_result["models"][:10]))
     st.session_state["rag_provider_config"] = session_llm_config
     if llm_status.get("configured"):
         where = "в контуре" if llm_status.get("in_perimeter") else "вне контура"
@@ -810,7 +861,14 @@ with rag_tab:
                 + ", ".join(f"{e.get('canonical_mnn')} ({e.get('canonical_mnn_ru', '')})" for e in rag["entities"])
             )
         if rag.get("llm_error"):
-            st.warning(f"Модель не использована: {rag['llm_error']}")
+            message = f"Модель не использована: {rag['llm_error']}"
+            if rag.get("llm_error_code") in {"rate_limit_exceeded", "concurrency_limit_exceeded",
+                                             "owner_concurrency_exceeded", "key_concurrency_exceeded",
+                                             "service_overloaded", "service_unavailable"}:
+                message += " Ниже — фрагменты со ссылками, они получены без модели и остаются проверяемыми."
+                st.info(message)
+            else:
+                st.warning(message)
 
         st.markdown("### Ответ")
         st.write(rag.get("answer") or "Ответ пуст.")

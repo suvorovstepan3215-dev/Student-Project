@@ -21,7 +21,7 @@ from claim_check import verify_answer
 from drug_entity import CURATED_DRUGS, expand_class_terms, resolve_drug_entity, resolve_term_class
 from evidence_index import _query_terms, build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
-from llm_client import LLMNotConfigured, LLMPolicyError, chat_completion
+from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
 
 MAX_CONTEXT_CHARS = 6000
 MAX_CITED_FRAGMENTS = 8
@@ -315,6 +315,7 @@ def answer_with_rag(
         "is_refusal": False,
         "llm_used": False,
         "llm_error": "",
+        "llm_error_code": "",
         "answer": "",
         "citations": [],
         "citation_check": {"unknown": [], "uncited": [], "ok": True, "coverage": 0.0},
@@ -381,6 +382,12 @@ def answer_with_rag(
             result["usage"] = llm.get("usage", {})
         except LLMNotConfigured as exc:
             result["llm_error"] = str(exc)
+            result["answer"] = _fallback_answer(fragments)
+        except LLMUnavailable as exc:
+            # 429/503/401 — это не «модель недоступна» вообще, а конкретная причина.
+            # Врач должен увидеть «повторите через 12 с», а не тип исключения.
+            result["llm_error"] = str(exc)
+            result["llm_error_code"] = exc.code
             result["answer"] = _fallback_answer(fragments)
         except LLMPolicyError as exc:
             result["llm_error"] = str(exc)
