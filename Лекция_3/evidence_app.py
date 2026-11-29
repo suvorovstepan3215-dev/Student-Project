@@ -681,14 +681,18 @@ with rag_tab:
             key="rag_provider",
             horizontal=False,
         )
-        preset_name = st.selectbox(
-            "Локальный сервер",
-            list(LLM_LOCAL_PRESETS),
-            format_func=lambda name: LLM_LOCAL_PRESETS[name]["label"],
-            key="rag_local_preset",
-            help="Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1. "
-            "Адрес всё равно проверяется политикой: наружу он не выйдет.",
-        )
+        # Список «Локальный сервер» раньше показывался всегда и сбивал с толку:
+        # при выбранном GigaChat выглядело так, будто запросы идут в localhost.
+        preset_name = "atomic"
+        if selected_provider == "local":
+            preset_name = st.selectbox(
+                "Локальный сервер",
+                list(LLM_LOCAL_PRESETS),
+                format_func=lambda name: LLM_LOCAL_PRESETS[name]["label"],
+                key="rag_local_preset",
+                help="Atomic Chat поднимает OpenAI-совместимый сервер на localhost:1337/v1. "
+                "Адрес всё равно проверяется политикой: наружу он не выйдет.",
+            )
         # Смена провайдера должна сбрасывать адрес и модель: иначе в поле остаётся
         # localhost от локальной модели, и ключ GigaChat уходит в никуда.
         if st.session_state.get("rag_provider_prev") != selected_provider:
@@ -704,9 +708,16 @@ with rag_tab:
             default_base, default_model = GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL
         else:
             default_base, default_model = "https://api.openai.com/v1", "gpt-4o-mini"
+        env_base = os.getenv("LLM_BASE_URL", "").strip()
+        provider_hosts = {"gigachat": "api.aistudio.giga.chat", "yandex": "llm.api.cloud.yandex.net"}
+        provider_host = provider_hosts.get(selected_provider)
+        if provider_host and provider_host not in env_base:
+            # LLM_BASE_URL от Atomic Chat/Ollama не должен подставляться в GigaChat:
+            # иначе поле выглядит заполненным, а ключ уходит в localhost.
+            env_base = ""
         col_url, col_model = st.columns(2)
         with col_url:
-            session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", default_base), key="rag_base_url")
+            session_base_url = st.text_input("Base URL", value=env_base or default_base, key="rag_base_url")
         with col_model:
             if selected_provider == "gigachat":
                 session_model = st.selectbox(
@@ -714,8 +725,8 @@ with rag_tab:
                     list(GIGACHAT_MODELS),
                     index=list(GIGACHAT_MODELS).index(default_model) if default_model in GIGACHAT_MODELS else 0,
                     key="rag_model_gigachat",
-                    help="Список — из документации AI Studio; точный набор для вашего ключа "
-                    "покажет кнопка «Проверить подключение» (GET /models).",
+                    help="Список — каталог AI Studio. Точный набор для вашего ключа покажет "
+                    "кнопка «Проверить подключение» (GET /models).",
                 )
             else:
                 session_model = st.text_input(
@@ -786,6 +797,11 @@ with rag_tab:
             "auth_scheme": auth_scheme,
             "allow_remote": allow_remote,
         }
+        expected_hosts = {
+            "gigachat": "api.aistudio.giga.chat",
+            "yandex": "llm.api.cloud.yandex.net",
+        }
+        expected_host = expected_hosts.get(selected_provider)
         # Проверка до генерации: не тратит токены и сразу говорит, живой ли ключ.
         if st.button("Проверить подключение", key="rag_ping"):
             st.session_state["rag_ping_result"] = llm_ping(session_llm_config)
@@ -818,11 +834,31 @@ with rag_tab:
                         "Это сетевая проблема, а не ошибка ключа: до сервиса не дошло ни одного запроса. "
                         "Сначала проверьте тот же адрес командой curl, затем повторите."
                     )
-                if ping_result.get("hint"):
-                    st.caption(ping_result["hint"])
+                hint = ping_result.get("hint") or ""
+                if hint and expected_host and expected_host not in hint:
+                    # Подсказка относится к другому адресу (например, к localhost из
+                    # прошлой конфигурации) — не показываем её, чтобы не путать.
+                    hint = ""
+                if hint:
+                    st.caption(hint)
             if ping_result.get("models"):
                 st.caption("Доступные модели: " + ", ".join(ping_result["models"][:10]))
     st.session_state["rag_provider_config"] = session_llm_config
+    # Описание строим заново по только что собранной конфигурации: раньше здесь
+    # показывалась прошлая модель, и это путало (GigaChat + «qwen2.5:7b»).
+    llm_status = describe_config(session_llm_config)
+    if expected_host and expected_host not in session_base_url:
+        st.error(
+            f"Адрес не соответствует провайдеру: в Base URL указан «{session_base_url}», "
+            f"а для {expected_host} нужен «{default_base}». Нажмите «Сбросить адрес и модель»."
+        )
+    if st.button("Сбросить адрес и модель", key="rag_reset_endpoint"):
+        st.session_state.pop("rag_base_url", None)
+        st.session_state.pop("rag_model", None)
+        st.session_state.pop("rag_model_gigachat", None)
+        st.session_state.pop("rag_ping_result", None)
+        st.session_state["rag_endpoint_reset_marker"] = True
+        st.rerun()
     if llm_status.get("configured"):
         where = "в контуре" if llm_status.get("in_perimeter") else "вне контура"
         scheme = llm_status.get("auth_scheme", "bearer")

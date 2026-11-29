@@ -63,3 +63,25 @@ def test_switching_provider_resets_endpoint_so_a_pasted_key_reaches_gigachat():
     config = app.session_state["rag_provider_config"]
     assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
     assert any(button.label == "Проверить подключение" for button in app.button)
+
+
+def test_gigachat_panel_ignores_foreign_env_base_url(monkeypatch):
+    """В поле Base URL не должно оставаться localhost от Atomic Chat.
+
+    Пользователь видел «Провайдер: в контуре · модель: GigaChat-3-Lightning» и
+    ConnectionRefusedError: адрес был от локальной модели. Проверяем, что
+    окружение больше не подсовывает чужой адрес и что статус описывает
+    выбранную модель, а не предыдущую.
+    """
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:1337/v1")
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
+    app.text_input(key="rag_gigachat_key").set_value("demo-key").run(timeout=60)
+
+    assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
+    config = app.session_state["rag_provider_config"]
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert config["model"].startswith("GigaChat-")
+    assert any("вне контура" in caption.value for caption in app.caption if caption.value.startswith("Провайдер"))
+    # Список «Локальный сервер» не должен показываться для облачного провайдера.
+    assert not [widget for widget in app.selectbox if widget.key == "rag_local_preset"]
