@@ -1,6 +1,6 @@
 {
   "profile": "streamlit_web",
   "canonical_source": "Лекция_3 (maintained repository copy)",
-  "payload_sha256": "334da577e645fbc6569e17064a5d3ad916900ed3633e42f1eef5198ca2dd1b56",
+  "payload_sha256": "81a3e00a27ba682b52824c409abeeb837566ce1206053c5a0b55b78b41d2dbcb",
   "regenerate": "python tools/build_variants.py"
 }
