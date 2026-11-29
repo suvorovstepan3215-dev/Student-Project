@@ -12,9 +12,15 @@ from datetime import date
 from typing import Callable
 
 import clinicaltrials_agent
-from main import process_items
+from drug_entity import expand_drug_terms, resolve_drug_entity
 from scraper import SOURCES, clean_sources
 from validation import clean_topics
+
+
+def _default_search_runner():
+    from main import process_items
+
+    return process_items
 
 MEDICATION_SAFETY_TERMS = (
     "drug interaction",
@@ -153,7 +159,7 @@ def search_evidence(
     date_to: date,
     rows: int = 15,
     sources: list[str] | None = None,
-    search_runner: Callable = process_items,
+    search_runner: Callable | None = None,
 ) -> EvidenceBrief:
     """Run a bounded, local-extractive, source-linked evidence workflow."""
     if mode not in {"literature", "medication_safety"}:
@@ -192,6 +198,8 @@ def search_evidence(
             warnings=list(getattr(fetched, "warnings", [])),
             source_statuses={"clinicaltrials": "ok"},
         )
+    if search_runner is None:
+        search_runner = _default_search_runner()
     result = search_runner(
         topics=topics,
         sources=selected_sources,
@@ -217,3 +225,182 @@ def search_evidence(
         warnings=list(getattr(result, "warnings", [])),
         source_statuses=dict(getattr(result, "source_statuses", {})),
     )
+
+
+def annotate_evidence_matches(items: list[dict], query_terms: list[str]) -> list[dict]:
+    """Attach explainable lexical match fields to evidence cards."""
+    terms = [str(term).strip() for term in query_terms if str(term).strip()]
+    annotated = []
+    for raw in items:
+        item = dict(raw)
+        haystacks = {
+            "Название": str(item.get("title") or ""),
+            "Аннотация/описание": str(item.get("abstract") or item.get("summary") or ""),
+            "Авторы": str(item.get("authors") or ""),
+            "Журнал/источник": str(item.get("venue") or ""),
+            "Состояния": " ".join(str(v) for v in (item.get("conditions_list") or [])),
+            "Вмешательства": " ".join(
+                str(v.get("name", v)) if isinstance(v, dict) else str(v)
+                for v in (item.get("interventions_list") or [])
+            ),
+            "МКБ-10/коды": str(item.get("icd_codes") or ""),
+            "Возраст/категория": str(item.get("age_category") or ""),
+        }
+        matched_terms = []
+        match_fields: dict[str, list[str]] = {}
+        for term in terms:
+            needle = term.casefold()
+            fields = [name for name, text in haystacks.items() if needle and needle in text.casefold()]
+            if fields:
+                matched_terms.append(term)
+                match_fields[term] = fields
+        item["matched_query_terms"] = matched_terms
+        item["query_match_fields"] = match_fields
+        item["match_explanation"] = (
+            "; ".join(f"«{term}»: {', '.join(fields)}" for term, fields in match_fields.items())
+            if match_fields else "Явное текстовое совпадение не найдено в проверенных полях."
+        )
+        annotated.append(item)
+    return annotated
+
+
+def not_checked_summary(*, mode: str, selected_sources: list[str], query_terms: list[str]) -> list[str]:
+    """Explicitly list what this navigation run did not verify."""
+    notes = [
+        "Не выполнялась клиническая проверка безопасности, противопоказаний, дозировок и индивидуальной применимости.",
+        "Не оценивались качество доказательств, риск систематической ошибки и клиническая эффективность.",
+        "Не проверялась полнота всех существующих источников; отсутствие результата не означает отсутствие данных.",
+    ]
+    if "minzdrav" not in selected_sources:
+        notes.append("Клинические рекомендации Минздрава РФ не запрашивались в этом запуске.")
+    if "clinicaltrials" not in selected_sources:
+        notes.append("Реестр ClinicalTrials.gov не запрашивался в этом запуске.")
+    if mode == "medication_safety":
+        notes.append("Режим «безопасность» — это поиск упоминаний в литературе, а не проверка лекарственных взаимодействий.")
+    if any(any("а" <= ch.lower() <= "я" for ch in term) for term in query_terms):
+        notes.append("Русские термины не переводятся автоматически; для лучшего покрытия добавьте английский эквивалент отдельной строкой.")
+    notes.append("Официальные показания по инструкции/ГРЛС автоматически не извлекаются, если соответствующий источник не подключён отдельно.")
+    return notes
+
+
+def _layer_from_brief(brief: EvidenceBrief, *, layer: str, note: str) -> dict:
+    return {
+        "layer": layer,
+        "note": note,
+        "items": annotate_evidence_matches(list(brief.items), brief.query_terms),
+        "errors": list(brief.errors),
+        "warnings": list(brief.warnings),
+        "source_statuses": dict(brief.source_statuses),
+        "partial": bool(brief.partial),
+    }
+
+
+def search_drug_profile(
+    *,
+    drug_name: str,
+    synonyms: list[str] | None = None,
+    date_from: date,
+    date_to: date,
+    rows: int = 12,
+    search_runner: Callable | None = None,
+) -> dict:
+    """Build a navigation card for a drug/substance across evidence layers."""
+    names = clean_topics([drug_name, *(synonyms or [])])
+    if not names:
+        raise ValueError("Введите название препарата или МНН.")
+    entity = resolve_drug_entity(names[0])
+    expanded = expand_drug_terms(names[0], limit=6)
+    user_terms = [name for name in names[1:] if name]
+    query_terms = list(dict.fromkeys([*expanded, *user_terms]))[:8]
+    primary = entity.get("canonical_mnn") or names[0]
+
+    studies = search_evidence(
+        mode="literature",
+        terms=query_terms,
+        sources=["clinicaltrials"],
+        date_from=date_from,
+        date_to=date_to,
+        rows=min(rows, 30),
+        search_runner=search_runner,
+    )
+    guidelines = search_evidence(
+        mode="literature",
+        terms=query_terms,
+        sources=["minzdrav"],
+        date_from=date_from,
+        date_to=date_to,
+        rows=min(rows, 30),
+        search_runner=search_runner,
+    )
+    literature = search_evidence(
+        mode="literature",
+        terms=query_terms,
+        sources=["pubmed", "europepmc", "openalex", "crossref"],
+        date_from=date_from,
+        date_to=date_to,
+        rows=min(rows, 20),
+        search_runner=search_runner,
+    )
+    safety = search_evidence(
+        mode="medication_safety",
+        terms=[primary],
+        sources=["pubmed", "europepmc", "openalex", "crossref"],
+        date_from=date_from,
+        date_to=date_to,
+        rows=min(rows, 20),
+        search_runner=search_runner,
+    )
+
+    return {
+        "drug_name": primary,
+        "query_terms": query_terms,
+        "entity": entity,
+        "layers": {
+            "official_indications": {
+                "layer": "official_indications",
+                "note": "Автоматическое извлечение зарегистрированных показаний из инструкции/ГРЛС в этой версии не подключено. Проверьте первоисточник.",
+                "items": [],
+                "errors": [],
+                "warnings": [],
+                "source_statuses": {},
+                "partial": False,
+                "external_links": [
+                    {"label": "Поиск в ГРЛС (minzdrav.gov.ru)", "url": "https://grls.minzdrav.gov.ru/grls.aspx"},
+                    {"label": "Поиск в реестре ЕАЭС", "url": "https://portal.eaeunion.org/sites/odata/_layouts/15/Portal.EEC.Registry.UI/DrugRegistrationForm.aspx"},
+                ],
+            },
+            "studies": _layer_from_brief(studies, layer="studies", note="Где препарат изучался в реестре клинических исследований. Реестровая запись не равна одобренному показанию."),
+            "guidelines": _layer_from_brief(guidelines, layer="guidelines", note="Упоминания в карточках клинических рекомендаций/каталоге КР. Проверяйте версию документа и полный текст в первоисточнике."),
+            "literature": _layer_from_brief(literature, layer="literature", note="Упоминания в научных публикациях и метаданных. Упоминание не равно рекомендованному применению."),
+            "safety_mentions": _layer_from_brief(safety, layer="safety_mentions", note="Поиск упоминаний безопасности/взаимодействий в литературе. Это не проверка взаимодействий и не клинический вердикт."),
+        },
+        "not_checked": not_checked_summary(mode="drug_profile", selected_sources=["clinicaltrials", "minzdrav", "pubmed", "europepmc", "openalex", "crossref"], query_terms=query_terms),
+    }
+
+
+def compare_drugs(
+    *,
+    drug_a: str,
+    drug_b: str,
+    date_from: date,
+    date_to: date,
+    rows: int = 12,
+    search_runner: Callable | None = None,
+) -> dict:
+    """Compare two substances as navigation landscapes, not treatment advice."""
+    names_a = clean_topics([drug_a])
+    names_b = clean_topics([drug_b])
+    if not names_a or not names_b:
+        raise ValueError("Введите два названия препарата/МНН для сравнения.")
+    a, b = names_a[0], names_b[0]
+    if a.casefold() == b.casefold():
+        raise ValueError("Для сравнения нужны два разных препарата/МНН.")
+    profile_a = search_drug_profile(drug_name=a, date_from=date_from, date_to=date_to, rows=rows, search_runner=search_runner)
+    profile_b = search_drug_profile(drug_name=b, date_from=date_from, date_to=date_to, rows=rows, search_runner=search_runner)
+    return {
+        "drug_a": a,
+        "drug_b": b,
+        "profile_a": profile_a,
+        "profile_b": profile_b,
+        "not_checked": not_checked_summary(mode="comparison", selected_sources=["clinicaltrials", "minzdrav", "pubmed", "europepmc", "openalex", "crossref"], query_terms=[a, b]),
+    }

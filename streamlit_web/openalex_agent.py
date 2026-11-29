@@ -52,6 +52,7 @@ SELECT_FIELDS = ",".join(
         "primary_location",
         "open_access",
         "abstract_inverted_index",
+        "referenced_works",
     ]
 )
 
@@ -183,6 +184,12 @@ def _venue(work: Dict) -> str:
     return _clean(source.get("display_name") or location.get("raw_source_name"))
 
 
+def _work_id_from_url(url: str) -> str:
+    """``https://openalex.org/W123`` -> ``W123``; остальное оставляем как есть."""
+    text = _clean(url)
+    return text.rsplit("/", 1)[-1] if text else ""
+
+
 def _work_id(work: Dict) -> str:
     """Короткий идентификатор работы вида ``W4417100132``."""
     raw = _clean((work.get("ids") or {}).get("openalex") or work.get("id"))
@@ -206,6 +213,8 @@ def _to_item(work: Dict) -> Dict:
         "doi": _bare_doi(work.get("doi")),
         "venue": _venue(work),
         "cited_by_count": int(work.get("cited_by_count") or 0),
+        # Список ссылок нужен графу цитирований: без него рёбер не будет.
+        "referenced_works": [_work_id_from_url(url) for url in work.get("referenced_works") or []],
     }
 
 

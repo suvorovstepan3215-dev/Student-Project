@@ -27,6 +27,13 @@
     .filter-group.relevance { grid-column: 1 / -1; }
     .relevance-toggle { display: inline-flex; align-items: center; gap: 6px; color: #394940; font-size: 10px; cursor: pointer; }
     .relevance-toggle input { accent-color: #B45B19; }
+    .search-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    .search-row label { color: #5D6962; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
+    .search-row input { flex: 1; min-width: 0; min-height: 30px; padding: 5px 10px; border: 1px solid #C8D2CC; border-radius: 6px; background: #FBFCFB; color: #27342E; font-size: 11px; }
+    .search-row input:focus { outline: 2px solid #0072CE33; border-color: #0072CE; }
+    .search-row button { min-height: 30px; padding: 4px 10px; border: 1px solid #C8D2CC; border-radius: 6px; background: #F8FAF8; color: #273D36; font-size: 10px; font-weight: 650; cursor: pointer; }
+    .search-row button:hover { background: #EEF3EF; border-color: #738E81; }
+    .graph-stats { margin-top: 6px; color: #5F6B65; font-size: 10px; line-height: 1.45; }
     .filter-options { display: flex; flex-wrap: nowrap; gap: 5px 12px; overflow-x: auto; padding: 1px 0 4px; }
     .filter-option { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; color: #27342E; font-size: 10px; white-space: nowrap; cursor: pointer; }
     .filter-option input { width: 13px; height: 13px; margin: 0; accent-color: var(--filter-color, #315F50); }
@@ -115,6 +122,12 @@
         <fieldset class="filter-group"><legend>Тип вершины</legend><div class="filter-options" id="type-filters"></div></fieldset>
         <fieldset class="filter-group relevance"><legend>Релевантность запросу</legend><label class="relevance-toggle"><input type="checkbox" id="include-unmatched" /> Включить записи без явного совпадения в тексте</label></fieldset>
       </div>
+      <div class="search-row">
+        <label for="node-search">Поиск по карте</label>
+        <input id="node-search" type="search" placeholder="NCT, PMID, название, препарат, автор…" autocomplete="off" />
+        <button id="node-search-clear" type="button">Очистить</button>
+      </div>
+      <div class="graph-stats" id="graph-stats" aria-live="polite"></div>
     </section>
     <div class="workspace">
       <div id="graph-wrap">

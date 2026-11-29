@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/drug_card.schema.json",
+  "title": "Карточка препарата",
+  "description": "Раздельные слои: зарегистрировано / рекомендовано в КР / изучалось в литературе. Слои не смешиваются.",
+  "type": "object",
+  "required": ["entity", "layers", "not_clinical_advice"],
+  "additionalProperties": false,
+  "properties": {
+    "entity": {
+      "type": "object",
+      "required": ["query", "resolved", "canonical_mnn", "provenance"],
+      "additionalProperties": true,
+      "properties": {
+        "query": {"type": "string"},
+        "resolved": {"type": "boolean"},
+        "canonical_mnn": {"type": ["string", "null"]},
+        "canonical_mnn_ru": {"type": ["string", "null"]},
+        "atc": {"type": ["string", "null"]},
+        "provenance": {"type": "string"},
+        "not_exhaustive": {"type": "boolean"}
+      }
+    },
+    "layers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["layer", "items", "note"],
+        "additionalProperties": false,
+        "properties": {
+          "layer": {"enum": ["registered", "guideline", "trial", "literature", "safety"]},
+          "note": {"type": "string", "description": "Что именно проверено в этом слое и чего в нём нет"},
+          "items": {"type": "array", "items": {"type": "object", "additionalProperties": true}}
+        }
+      }
+    },
+    "not_checked": {"type": "array", "items": {"type": "string"}},
+    "not_clinical_advice": {"const": true}
+  }
+}

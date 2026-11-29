@@ -23,6 +23,16 @@ EXPECTED_TOOLS = {
     "search_habr",
     "search_minzdrav",
     "summarize_text",
+    "resolve_drug_entity",
+    "search_guideline_mentions",
+    "build_evidence_subgraph",
+    "get_entity_neighbors",
+    "answer_evidence_question",
+    "evaluate_retrieval",
+    "find_contradictions",
+    "build_contradiction_graph",
+    "build_citation_graph",
+    "verify_answer_claims",
 }
 
 
@@ -31,6 +41,9 @@ def test_mcp_sdk_registration_is_required_not_a_passing_skip():
     assert {tool.name for tool in tools} == EXPECTED_TOOLS
     schemas = {tool.name: tool.input_schema for tool in tools}
     assert schemas["summarize_text"]["properties"]["text"]["maxLength"] == 10000
+    # Новые инструменты обязаны отклонять выход за границы, а не молча обрезать.
+    assert schemas["find_contradictions"]["properties"]["limit"]["maximum"] == 50
+    assert schemas["build_citation_graph"]["properties"]["max_nodes"]["maximum"] == 500
 
 
 def test_real_stdio_discovery_and_russian_summary(monkeypatch, tmp_path):

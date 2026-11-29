@@ -1,0 +1,5 @@
+arm,recall@4,tokens_per_question,ms_per_question,questions,answerable
+baseline,0.55,444,0.0,27,20
+bm25,0.95,172,0.03,27,20
+hybrid,1.0,359,0.17,27,20
+hybrid_select_6x6000,1.0,359,0.17,27,20

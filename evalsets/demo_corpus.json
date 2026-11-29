@@ -1,0 +1,384 @@
+{
+ "schema_version": 1,
+ "note": "СИНТЕТИЧЕСКИЕ данные для демонстрации. Записи вымышлены, идентификаторы условны. Не медицинское доказательство.",
+ "records": [
+  {
+   "identifier": "kr:demo-dm2-2024",
+   "source": "minzdrav",
+   "kind": "guideline",
+   "title": "Клиническая рекомендация: сахарный диабет 2 типа, 2024",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/kr/dm2-2024",
+   "provenance": "Синтетическая КР для демонстрации",
+   "abstract": "Метформин рекомендован как препарат первой линии при сахарном диабете 2 типа. При непереносимости или противопоказаниях рассматриваются альтернативные классы. Метформин снижает частоту сердечно-сосудистых событий у пациентов с сахарным диабетом 2 типа и установленным атеросклерозом. Доза подбирается индивидуально с учётом функции почек. Оценка функции почек проводится до начала лечения и далее не реже одного раза в год."
+  },
+  {
+   "identifier": "kr:demo-dm2-2020",
+   "source": "minzdrav",
+   "kind": "guideline",
+   "title": "Клиническая рекомендация: сахарный диабет 2 типа, 2020",
+   "published": "2020",
+   "version": "2020",
+   "status": "retired",
+   "url": "https://example.org/kr/dm2-2020",
+   "provenance": "Отменённая редакция",
+   "abstract": "Метформин рекомендован как препарат первой линии при сахарном диабете 2 типа. Доза подбирается индивидуально."
+  },
+  {
+   "identifier": "pmid:91001",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Metformin and cardiovascular events in type 2 diabetes: a randomized trial",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/pmid/91001",
+   "authors": "Ivanova A., Petrov B.",
+   "cited_by_count": 142,
+   "abstract": "In this randomized trial of 4200 patients with type 2 diabetes, metformin reduced the rate of major cardiovascular events compared with placebo (hazard ratio 0.79, 95% CI 0.68-0.92). The effect was consistent across subgroups defined by baseline renal function. Serious adverse events were similar between groups. Follow-up was 4.2 years.",
+   "referenced_works": [
+    "openalex:W4417001",
+    "pmid:91003"
+   ]
+  },
+  {
+   "identifier": "pmid:91002",
+   "source": "pubmed",
+   "kind": "meta_analysis",
+   "title": "Metformin for cardiovascular prevention: an updated meta-analysis",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/pmid/91002",
+   "authors": "Sokolov D., Ivanova A.",
+   "cited_by_count": 61,
+   "abstract": "This meta-analysis pooled 14 randomized trials including 38000 patients with type 2 diabetes. Metformin did not significantly reduce major cardiovascular events compared with active comparators (risk ratio 0.96, 95% CI 0.88-1.05). Heterogeneity was moderate. The authors note that earlier trials compared metformin with placebo rather than with modern standard therapy.",
+   "referenced_works": [
+    "pmid:91001",
+    "openalex:W4417001",
+    "pmid:91003"
+   ]
+  },
+  {
+   "identifier": "pmid:91003",
+   "source": "pubmed",
+   "kind": "cohort",
+   "title": "Renal function monitoring before metformin initiation",
+   "published": "2022",
+   "version": "2022",
+   "status": "active",
+   "url": "https://example.org/pmid/91003",
+   "authors": "Petrov B.",
+   "cited_by_count": 28,
+   "abstract": "In a cohort of 12000 patients starting metformin, assessment of estimated glomerular filtration rate before initiation was associated with fewer cases of lactic acidosis. Monitoring at least annually was associated with earlier detection of renal decline. The authors recommend measuring renal function before treatment and repeating the assessment regularly."
+  },
+  {
+   "identifier": "pmid:91004",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Vitamin D supplementation and falls in older adults: randomized trial",
+   "published": "2021",
+   "version": "2021",
+   "status": "active",
+   "url": "https://example.org/pmid/91004",
+   "authors": "Kuznetsova E.",
+   "cited_by_count": 97,
+   "abstract": "Among 2500 adults aged over 70 years, vitamin D supplementation reduced the incidence of falls by 22 percent compared with placebo. The benefit was observed mainly in participants with documented vitamin D deficiency at baseline. No increase in adverse events was reported."
+  },
+  {
+   "identifier": "pmid:91005",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "High-dose vitamin D and falls: negative pragmatic trial",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/pmid/91005",
+   "authors": "Morozov G., Kuznetsova E.",
+   "cited_by_count": 74,
+   "abstract": "In a pragmatic randomized trial of 5400 older adults, vitamin D supplementation did not reduce the incidence of falls compared with placebo. The incidence of falls was similar in both groups. Participants were not selected for baseline deficiency, which the authors identify as a likely explanation for the difference from earlier trials.",
+   "referenced_works": [
+    "pmid:91004",
+    "openalex:W4417002"
+   ]
+  },
+  {
+   "identifier": "pmid:91006",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Omega-3 fatty acids and atrial fibrillation recurrence",
+   "published": "2020",
+   "version": "2020",
+   "status": "active",
+   "url": "https://example.org/pmid/91006",
+   "authors": "Volkov N.",
+   "cited_by_count": 210,
+   "abstract": "In 1800 patients with paroxysmal atrial fibrillation, omega-3 fatty acid supplementation reduced recurrence of atrial fibrillation over 12 months (hazard ratio 0.82, 95% CI 0.70-0.96). No significant difference in bleeding events was observed.",
+   "referenced_works": [
+    "crossref:10.9999/demo.2021.1"
+   ]
+  },
+  {
+   "identifier": "pmid:91007",
+   "source": "pubmed",
+   "kind": "meta_analysis",
+   "title": "Omega-3 supplementation and atrial fibrillation risk: meta-analysis of trials",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/pmid/91007",
+   "authors": "Volkov N., Smirnova O.",
+   "cited_by_count": 133,
+   "abstract": "In a meta-analysis of 9 randomized trials with 62000 participants, omega-3 fatty acid supplementation was associated with an increased risk of atrial fibrillation (risk ratio 1.31, 95% CI 1.15-1.49). The absolute increase was small but consistent across trials. The authors recommend discussing this signal when prescribing high-dose omega-3 preparations.",
+   "referenced_works": [
+    "pmid:91006",
+    "crossref:10.9999/demo.2021.1"
+   ]
+  },
+  {
+   "identifier": "pmid:91008",
+   "source": "pubmed",
+   "kind": "review",
+   "title": "Empagliflozin in heart failure with reduced ejection fraction",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/pmid/91008",
+   "authors": "Smirnova O.",
+   "cited_by_count": 88,
+   "abstract": "Empagliflozin reduced hospitalization for heart failure in patients with reduced ejection fraction. The review describes consistent benefit across trials in patients with and without diabetes. Renal outcomes were also improved. The review does not address initiation thresholds in routine practice.",
+   "referenced_works": [
+    "pmid:91009"
+   ]
+  },
+  {
+   "identifier": "epmc:demo-101",
+   "source": "europepmc",
+   "kind": "rct",
+   "title": "Empagliflozin initiation in hospitalized patients: pragmatic trial",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/epmc/101",
+   "authors": "Smirnova O., Volkov N.",
+   "cited_by_count": 42,
+   "abstract": "Starting empagliflozin during hospitalization for heart failure did not increase adverse events compared with initiation after discharge. The trial enrolled 900 patients. The authors report similar rates of readmission in both strategies and call for longer follow-up.",
+   "referenced_works": [
+    "pmid:91008",
+    "pmid:91009"
+   ]
+  },
+  {
+   "identifier": "openalex:W4417001",
+   "source": "openalex",
+   "kind": "paper",
+   "title": "Metformin and cardiovascular outcomes: systematic review of observational studies",
+   "published": "2019",
+   "version": "2019",
+   "status": "active",
+   "url": "https://example.org/openalex/W4417001",
+   "authors": "Petrov B., Sokolov D.",
+   "cited_by_count": 305,
+   "abstract": "Observational studies consistently report lower cardiovascular event rates among metformin users than among users of sulfonylureas. The authors caution that confounding by indication is likely and that observational associations cannot establish causality.",
+   "referenced_works": [
+    "pmid:91001"
+   ]
+  },
+  {
+   "identifier": "openalex:W4417002",
+   "source": "openalex",
+   "kind": "paper",
+   "title": "Vitamin D status and fall risk: dose-response observational analysis",
+   "published": "2018",
+   "version": "2018",
+   "status": "active",
+   "url": "https://example.org/openalex/W4417002",
+   "authors": "Kuznetsova E., Morozov G.",
+   "cited_by_count": 189,
+   "abstract": "Lower serum vitamin D concentration was associated with higher fall risk in a dose-response pattern. The association weakened after adjustment for frailty and physical activity, suggesting that low vitamin D may partly reflect general health status."
+  },
+  {
+   "identifier": "crossref:10.9999/demo.2021.1",
+   "source": "crossref",
+   "kind": "review",
+   "title": "Omega-3 fatty acids in cardiology: where the evidence stands",
+   "published": "2021",
+   "version": "2021",
+   "status": "active",
+   "url": "https://example.org/crossref/10.9999/demo.2021.1",
+   "authors": "Smirnova O.",
+   "cited_by_count": 51,
+   "abstract": "Reviews of omega-3 trials report heterogeneous effects on atrial fibrillation. Some analyses describe a reduction in recurrence, while others describe an increase in incident atrial fibrillation. The discrepancy may depend on dose, formulation and baseline risk."
+  },
+  {
+   "identifier": "pmid:91009",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "SGLT2 inhibitors and renal outcomes in chronic kidney disease",
+   "published": "2022",
+   "version": "2022",
+   "status": "active",
+   "url": "https://example.org/pmid/91009",
+   "authors": "Ivanova A.",
+   "cited_by_count": 176,
+   "abstract": "SGLT2 inhibitors slowed decline in estimated glomerular filtration rate in patients with chronic kidney disease. The trial included 4300 participants and followed them for 3 years. Serious adverse events were balanced."
+  },
+  {
+   "identifier": "kr:demo-ckd-2023",
+   "source": "minzdrav",
+   "kind": "guideline",
+   "title": "Клиническая рекомендация: хроническая болезнь почек, 2023",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/kr/ckd-2023",
+   "provenance": "Синтетическая КР для демонстрации",
+   "abstract": "При хронической болезни почек рекомендуется оценка скорости клубочковой фильтрации и альбуминурии. Ингибиторы SGLT2 рассматриваются у пациентов с сохранённой или умеренно сниженной функцией почек. Решение принимает врач с учётом сопутствующих заболеваний."
+  },
+  {
+   "identifier": "pmid:91010",
+   "source": "pubmed",
+   "kind": "cohort",
+   "title": "Metformin in mild renal impairment: prescribing patterns",
+   "published": "2021",
+   "version": "2021",
+   "status": "active",
+   "url": "https://example.org/pmid/91010",
+   "authors": "Morozov G.",
+   "cited_by_count": 19,
+   "abstract": "Prescribing of metformin varied widely among physicians for patients with mildly reduced renal function. The variation was not explained by patient characteristics. The authors call for clearer local protocols rather than new evidence on efficacy."
+  },
+  {
+   "identifier": "pmid:91011",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "GLP-1 receptor agonists and weight change",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/pmid/91011",
+   "authors": "Volkov N., Ivanova A.",
+   "cited_by_count": 265,
+   "abstract": "GLP-1 receptor agonists reduced body weight compared with placebo in patients with type 2 diabetes. Gastrointestinal adverse events were more frequent. Discontinuation rates were higher in the active arm."
+  },
+  {
+   "identifier": "pmid:91012",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "GLP-1 receptor agonists: cardiovascular outcomes trial",
+   "published": "2022",
+   "version": "2022",
+   "status": "active",
+   "url": "https://example.org/pmid/91012",
+   "authors": "Petrov B., Volkov N.",
+   "cited_by_count": 311,
+   "abstract": "In a cardiovascular outcomes trial of 9600 patients, a GLP-1 receptor agonist reduced major adverse cardiovascular events (hazard ratio 0.86, 95% CI 0.78-0.95). The benefit was driven mainly by a reduction in nonfatal stroke."
+  },
+  {
+   "identifier": "pmid:91013",
+   "source": "pubmed",
+   "kind": "case_report",
+   "title": "Euglycemic ketoacidosis on SGLT2 inhibitor: case series",
+   "published": "2020",
+   "version": "2020",
+   "status": "active",
+   "url": "https://example.org/pmid/91013",
+   "authors": "Kuznetsova E.",
+   "cited_by_count": 12,
+   "abstract": "Five cases of euglycemic ketoacidosis were described in patients taking SGLT2 inhibitors. All patients recovered. Case reports cannot estimate incidence but describe a recognised rare event."
+  },
+  {
+   "identifier": "pmid:91014",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Vitamin D supplementation in deficiency: targeted trial",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/pmid/91014",
+   "authors": "Kuznetsova E., Smirnova O.",
+   "cited_by_count": 33,
+   "abstract": "Among 1200 older adults with documented vitamin D deficiency, supplementation reduced the incidence of falls. The reduction was larger in participants with severe deficiency. The trial did not include participants with normal baseline concentrations.",
+   "referenced_works": [
+    "pmid:91004",
+    "pmid:91005"
+   ]
+  },
+  {
+   "identifier": "openalex:W4417003",
+   "source": "openalex",
+   "kind": "paper",
+   "title": "Confounding by indication in diabetes drug comparisons",
+   "published": "2021",
+   "version": "2021",
+   "status": "active",
+   "url": "https://example.org/openalex/W4417003",
+   "authors": "Sokolov D.",
+   "cited_by_count": 77,
+   "abstract": "Comparisons of diabetes drugs in observational data are vulnerable to confounding by indication. Patients prescribed metformin differ systematically from those prescribed sulfonylureas. The paper proposes sensitivity analyses for unmeasured confounding.",
+   "referenced_works": [
+    "openalex:W4417001"
+   ]
+  },
+  {
+   "identifier": "cm:demo-sodium",
+   "source": "pubmed",
+   "kind": "editorial",
+   "title": "Sodium restriction in heart failure: a commentary",
+   "published": "2022",
+   "version": "2022",
+   "status": "active",
+   "url": "https://example.org/pmid/91015",
+   "authors": "Morozov G.",
+   "cited_by_count": 8,
+   "abstract": "Sodium restriction is widely advised in heart failure, yet trial evidence is limited and inconsistent. The commentary argues that recommendations should acknowledge this uncertainty rather than present restriction as established."
+  },
+  {
+   "identifier": "pmid:91016",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Sodium restriction in heart failure: randomized comparison",
+   "published": "2023",
+   "version": "2023",
+   "status": "active",
+   "url": "https://example.org/pmid/91016",
+   "authors": "Ivanova A., Morozov G.",
+   "cited_by_count": 56,
+   "abstract": "In a randomized comparison of strict versus liberal sodium intake in heart failure, the rate of death or cardiovascular hospitalization did not differ significantly. Quality of life was slightly worse in the strict group. The authors conclude that strict restriction is not supported by these results.",
+   "referenced_works": [
+    "cm:demo-sodium"
+   ]
+  },
+  {
+   "identifier": "ct:demo-NCT900001",
+   "source": "clinicaltrials",
+   "kind": "trial",
+   "title": "Metformin versus placebo for cardiovascular prevention in prediabetes",
+   "published": "2025",
+   "version": "2025",
+   "status": "active",
+   "url": "https://example.org/ct/NCT900001",
+   "authors": "",
+   "abstract": "Рандомизированное исследование метформина против плацебо у пациентов с предиабетом. Первичный исход — крупные сердечно-сосудистые события. Набор продолжается. Результаты не опубликованы."
+  },
+  {
+   "identifier": "pmid:91017",
+   "source": "pubmed",
+   "kind": "rct",
+   "title": "Strict sodium restriction and heart failure hospitalisation: randomized trial",
+   "published": "2024",
+   "version": "2024",
+   "status": "active",
+   "url": "https://example.org/pmid/91017",
+   "authors": "Smirnova O., Ivanova A.",
+   "cited_by_count": 41,
+   "abstract": "In a randomized trial of 1400 patients with heart failure, strict sodium restriction reduced hospitalisation for worsening heart failure compared with liberal intake (hazard ratio 0.84, 95% CI 0.72-0.98). Participants had similar baseline characteristics in both groups. The authors report no increase in adverse events.",
+   "referenced_works": [
+    "cm:demo-sodium",
+    "pmid:91016"
+   ]
+  }
+ ]
+}

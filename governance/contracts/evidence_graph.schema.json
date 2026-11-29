@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/evidence_graph.schema.json",
+  "title": "Граф научных связей",
+  "description": "Каждое ребро обязано иметь relation_basis: без него связь нельзя проверить.",
+  "type": "object",
+  "required": ["nodes", "links", "meta"],
+  "additionalProperties": false,
+  "properties": {
+    "nodes": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "type"],
+        "additionalProperties": true,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "label": {"type": "string"},
+          "type": {"enum": ["trial", "publication", "author", "intervention", "condition", "agent", "action", "limit"]}
+        }
+      }
+    },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "target", "relation_basis"],
+        "additionalProperties": true,
+        "properties": {
+          "source": {"type": "string"},
+          "target": {"type": "string"},
+          "relation": {"type": "string"},
+          "relation_basis": {"type": "string", "minLength": 1, "description": "На чём основана связь: поле источника, правило словаря, политика"}
+        }
+      }
+    },
+    "meta": {"type": "object", "additionalProperties": true}
+  }
+}

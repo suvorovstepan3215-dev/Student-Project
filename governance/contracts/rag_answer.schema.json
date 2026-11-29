@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/rag_answer.schema.json",
+  "title": "RAG answer contract",
+  "description": "Ответ помощника. Любое утверждение обязано опираться на фрагмент; ссылки проверяются кодом.",
+  "type": "object",
+  "required": ["status", "question", "fragments", "answer", "citation_check", "not_clinical_advice"],
+  "additionalProperties": false,
+  "properties": {
+    "status": {"enum": ["ok", "partial", "not_found", "error"]},
+    "question": {"type": "string", "minLength": 1, "maxLength": 1000},
+    "answer": {"type": "string", "maxLength": 8000},
+    "llm_used": {"type": "boolean"},
+    "fragments": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": ["n", "id", "title", "source", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "n": {"type": "integer", "minimum": 1, "maximum": 8},
+          "id": {"type": "string", "description": "Фрагмент и его родительский документ, например pmid:1#2"},
+          "title": {"type": "string"},
+          "source": {"type": "string"},
+          "url": {"type": "string"},
+          "published": {"type": "string"},
+          "version": {"type": "string"},
+          "text": {"type": "string", "maxLength": 2000}
+        }
+      }
+    },
+    "citation_check": {
+      "type": "object",
+      "required": ["unknown", "uncited", "ok", "coverage"],
+      "additionalProperties": false,
+      "properties": {
+        "unknown": {"type": "array", "items": {"type": "integer"}},
+        "uncited": {"type": "array", "items": {"type": "string"}},
+        "ok": {"type": "boolean"},
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "not_checked": {"type": "array", "items": {"type": "string"}},
+    "not_clinical_advice": {"const": true}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "not_found"}}, "required": ["status"]},
+      "then": {"properties": {"fragments": {"maxItems": 0}}}
+    },
+    {
+      "if": {"properties": {"llm_used": {"const": true}}, "required": ["llm_used"]},
+      "then": {"properties": {"citation_check": {"properties": {"ok": {"const": true}}}}}
+    }
+  ]
+}

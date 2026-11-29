@@ -1,0 +1,427 @@
+"""Tests for the RAG contour: index, citations, provider policy, degrade paths.
+
+These run fully offline: no network, no model, no API key.
+"""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+PROJECT = Path(__file__).resolve().parents[1]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+
+import evidence_rag  # noqa: E402
+import llm_client  # noqa: E402
+from evidence_index import (  # noqa: E402
+    HybridIndex,
+    build_index,
+    check_citations,
+    chunk_document,
+    recall_at_k,
+    rrf,
+)
+
+DAY = date(2026, 1, 1)
+
+
+def record(identifier="pmid:1", **overrides):
+    return {
+        "identifier": identifier,
+        "title": "Metformin in type 2 diabetes",
+        "abstract": (
+            "Metformin is a usual first-line agent. It lowers HbA1c modestly. "
+            "Renal function should be assessed before treatment."
+        ),
+        "source": "pubmed",
+        "published": "2024-01-01",
+        **overrides,
+    }
+
+
+# ---------------------------------------------------------------- chunking
+def test_chunk_keeps_identifier_and_parent_metadata():
+    chunks = chunk_document(record())
+    assert chunks, "документ должен дать хотя бы один фрагмент"
+    assert chunks[0].id.startswith("pmid:1#")
+    assert all(c.doc_id == "pmid:1" for c in chunks)
+    assert all(c.published == "2024-01-01" for c in chunks)
+    assert all(c.provenance == "" for c in chunks)
+
+
+def test_chunk_never_splits_a_sentence():
+    long_text = " ".join(f"Предложение номер {i} про метформин." for i in range(1, 25))
+    chunks = chunk_document(record(abstract=long_text), max_chars=120)
+    assert len(chunks) > 1
+    for chunk in chunks:
+        assert chunk.text.rstrip().endswith("."), "фрагмент не должен обрываться на середине фразы"
+
+
+def test_chunk_returns_nothing_without_identifier():
+    assert chunk_document({"title": "Без идентификатора", "abstract": "Текст."}) == []
+
+
+def test_guideline_source_is_marked_as_metadata_kind():
+    chunks = chunk_document(record(source="minzdrav"))
+    assert all(c.kind == "guideline_metadata" for c in chunks)
+
+
+# ---------------------------------------------------------------- retrieval
+def test_retired_edition_never_enters_results():
+    items = [
+        record("kr:1", source="minzdrav", status="active", title="Метформин при СКФ"),
+        record("kr:1-old", source="minzdrav", status="retired", title="Метформин при СКФ редакция 2019"),
+    ]
+    index = build_index(items)
+    hits = index.search("метформин СКФ")
+    assert hits
+    assert all("kr:1-old" not in hit["id"] for hit in hits)
+
+
+def test_retired_edition_is_excluded_from_the_index_entirely():
+    index = build_index([record("kr:old", status="retired")])
+    assert index.chunks == []
+    assert index.search("metformin") == []
+
+
+def test_hybrid_search_ranks_the_matching_document_first():
+    index = build_index(
+        [
+            record("pmid:1", title="Metformin and renal function"),
+            record("pmid:2", title="SGLT2 inhibitors and heart failure", abstract="Heart failure trial."),
+        ]
+    )
+    hits = index.search("metformin renal function")
+    assert hits[0]["id"].startswith("pmid:1")
+    assert hits[0]["retrieval"] == "hybrid_rrf"
+    assert hits[0]["bm25_rank"] == 1
+
+
+def test_rrf_prefers_document_found_by_both_rankers():
+    fused = rrf([["a", "b"], ["b", "a"]])
+    assert set(fused) == {"a", "b"}
+    assert rrf([["a"], ["a"], ["a"]])[0] == "a"
+
+
+def test_select_respects_the_character_budget():
+    long_records = [record(f"pmid:{i}", abstract="Метформин " * 60) for i in range(1, 6)]
+    index = build_index(long_records)
+    picked = index.select("метформин", top=10, budget=2500, max_chunks=10)
+    assert picked
+    assert sum(len(hit["text"]) for hit in picked) <= 2500
+
+
+def test_select_never_returns_empty_when_retrieval_found_something():
+    # Один фрагмент больше бюджета: лучше отдать его целиком, чем пустой контекст.
+    index = build_index([record("pmid:1", abstract="Метформин " * 60)])
+    picked = index.select("метформин", top=10, budget=10, max_chunks=10)
+    assert len(picked) == 1
+    assert picked[0]["id"].startswith("pmid:1")
+
+
+def test_recall_at_k_reports_misses_by_question_id():
+    index = build_index([record("pmid:1", title="Metformin renal")])
+    report = recall_at_k(
+        index,
+        [
+            {"id": "q1", "question": "metformin renal", "gold": ["pmid:1#1"]},
+            {"id": "q2", "question": "unknown topic", "gold": ["pmid:9#1"]},
+        ],
+        k=1,
+    )
+    assert report["questions"] == 2
+    assert report["recall"] == 0.5
+    assert report["misses"] == ["q2"]
+
+
+def test_recall_rejects_invalid_k():
+    index = build_index([record()])
+    with pytest.raises(ValueError):
+        recall_at_k(index, [{"question": "x", "gold": ["a"]}], k=0)
+
+
+def test_empty_index_is_safe():
+    index = HybridIndex([])
+    assert index.search("anything") == []
+    assert index.select("anything") == []
+
+
+# ---------------------------------------------------------------- citations
+def test_check_citations_flags_unknown_reference():
+    result = check_citations("Утверждение [1]. Другое [7].", [1, 2])
+    assert result["unknown"] == [7]
+    assert result["ok"] is False
+
+
+def test_check_citations_flags_sentences_without_support():
+    result = check_citations("Есть ссылка [1]. Свободная фраза без ссылки.", [1])
+    assert result["uncited"] == ["Свободная фраза без ссылки."]
+    assert result["coverage"] == 0.5
+
+
+def test_check_citations_accepts_fully_supported_answer():
+    result = check_citations("Первое [1]. Второе [2].", [1, 2])
+    assert result == {
+        "unknown": [],
+        "uncited": [],
+        "cited": [1, 2],
+        "allowed": [1, 2],
+        "ok": True,
+        "coverage": 1.0,
+    }
+
+
+def test_check_citations_handles_empty_answer():
+    result = check_citations("", [1])
+    assert result["coverage"] == 0.0
+    assert result["ok"] is True
+
+
+# ---------------------------------------------------------------- entities
+def test_detect_drug_entities_finds_russian_and_latin_forms():
+    found = evidence_rag.detect_drug_entities("пациент на метформине, metformin tolerance")
+    assert found
+    assert found[0]["canonical_mnn"] == "metformin"
+    assert len(found) == 1, "один препарат не должен дублироваться"
+
+
+def test_detect_drug_entities_ignores_short_substrings():
+    assert evidence_rag.detect_drug_entities("аспирин и метформин") != []
+    assert evidence_rag.detect_drug_entities("нет препаратов в тексте") == []
+
+
+def test_query_terms_include_canonical_names():
+    entities = evidence_rag.detect_drug_entities("метформин")
+    terms = evidence_rag.build_query_terms("метформин при диабете", entities)
+    assert "metformin" in terms
+    assert len(terms) <= 5
+
+
+# ---------------------------------------------------------------- LLM policy
+def test_local_provider_is_the_default(monkeypatch):
+    for variable in ("LLM_PROVIDER", "OPENAI_API_KEY", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+        monkeypatch.delenv(variable, raising=False)
+    config = llm_client.resolve_llm_config({})
+    assert config["provider"] == "local"
+    assert config["in_perimeter"] is True
+    assert config["base_url"].startswith("http://localhost")
+
+
+def test_remote_endpoint_is_blocked_without_explicit_permission(monkeypatch):
+    for variable in ("LLM_PROVIDER", "OPENAI_API_KEY", "LLM_API_KEY", "LLM_ALLOW_REMOTE"):
+        monkeypatch.delenv(variable, raising=False)
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config(
+            {"provider": "remote", "api_key": "sk-test", "base_url": "https://api.example.org/v1"}
+        )
+
+
+def test_remote_endpoint_requires_a_key():
+    with pytest.raises(llm_client.LLMNotConfigured):
+        llm_client.resolve_llm_config(
+            {"provider": "remote", "api_key": "", "base_url": "https://api.example.org/v1", "allow_remote": True}
+        )
+
+
+def test_remote_endpoint_allowed_when_explicitly_enabled(monkeypatch):
+    for variable in ("OPENAI_API_KEY", "LLM_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    config = llm_client.resolve_llm_config(
+        {
+            "provider": "remote",
+            "api_key": "sk-test",
+            "base_url": "https://api.example.org/v1",
+            "allow_remote": True,
+        }
+    )
+    assert config["provider"] == "remote"
+    assert config["in_perimeter"] is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.org/v1",
+        "https://user:pass@api.example.org/v1",
+        "https://api.example.org/v1?key=sk-leaked",
+    ],
+)
+def test_policy_rejects_plaintext_credentials_and_url_secrets(url):
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config({"provider": "remote", "api_key": "x", "base_url": url, "allow_remote": True})
+
+
+def test_describe_config_never_leaks_the_key():
+    description = llm_client.describe_config({"provider": "local", "api_key": "sk-secret-value"})
+    assert "sk-secret-value" not in str(description)
+    assert description["has_key"] is True
+
+
+def test_redact_removes_bearer_and_openai_tokens():
+    assert "sk-" not in llm_client.redact("Authorization: Bearer sk-abcdefghijkl")
+    assert llm_client.redact("обычный текст") == "обычный текст"
+
+
+# ---------------------------------------------------------------- answer flow
+def _fake_retrieval(monkeypatch, fragments):
+    monkeypatch.setattr(
+        evidence_rag,
+        "retrieve_fragments",
+        lambda *a, **k: {
+            "question": "q",
+            "query_terms": ["q"],
+            "entities": [],
+            "records_found": len(fragments),
+            "chunks_indexed": len(fragments),
+            "fragments": fragments,
+            "warnings": [],
+            "errors": [],
+            "source_statuses": {},
+            "not_checked": ["не проверялось"],
+        },
+    )
+
+
+FRAGMENT = {
+    "rank": 1,
+    "id": "pmid:1#1",
+    "title": "Metformin",
+    "text": "Metformin lowers HbA1c.",
+    "source": "pubmed",
+    "url": "https://example.org/1",
+    "published": "2024",
+    "version": "2024",
+}
+
+
+def test_answer_uses_fallback_when_model_is_not_configured(monkeypatch):
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+
+    def boom(*args, **kwargs):
+        raise llm_client.LLMNotConfigured("нет ключа")
+
+    monkeypatch.setattr(evidence_rag, "chat_completion", boom)
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY)
+    assert result["llm_used"] is False
+    assert "нет ключа" in result["llm_error"]
+    assert "[1]" in result["answer"], "fallback тоже обязан цитировать фрагменты"
+    assert result["citation_check"]["ok"] is True
+
+
+def test_answer_flags_hallucinated_citation(monkeypatch):
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+    monkeypatch.setattr(
+        evidence_rag,
+        "chat_completion",
+        lambda *a, **k: {"text": "Метформин снижает HbA1c [1]. Ещё факт [9].", "model": "m", "provider": "local", "in_perimeter": True},
+    )
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY)
+    assert result["llm_used"] is True
+    assert result["citation_check"]["unknown"] == [9]
+    assert result["citation_check"]["ok"] is False
+
+
+def test_answer_without_llm_is_the_baseline_arm(monkeypatch):
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+    called = {"llm": False}
+
+    def spy(*args, **kwargs):
+        called["llm"] = True
+        raise AssertionError("модель не должна вызываться")
+
+    monkeypatch.setattr(evidence_rag, "chat_completion", spy)
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY, use_llm=False)
+    assert called["llm"] is False
+    assert result["llm_used"] is False
+    assert result["citation_check"]["ok"] is True
+
+
+def test_answer_returns_honest_refusal_when_nothing_found(monkeypatch):
+    _fake_retrieval(monkeypatch, [])
+    result = evidence_rag.answer_with_rag("несуществующая тема", date_from=DAY, date_to=DAY)
+    assert "нет ответа" in result["answer"].lower()
+    assert result["citations"] == []
+
+
+def test_answer_survives_a_broken_model(monkeypatch):
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+
+    def boom(*args, **kwargs):
+        raise ConnectionError("LLM недоступен: ConnectionError")
+
+    monkeypatch.setattr(evidence_rag, "chat_completion", boom)
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY)
+    assert result["llm_used"] is False
+    assert "ConnectionError" in result["llm_error"]
+    assert result["answer"], "даже при сбое модели нужен fallback, а не пустота"
+
+
+def test_prompt_forbids_clinical_advice_and_requires_citations():
+    messages = evidence_rag.build_rag_messages("вопрос", [FRAGMENT])
+    system = messages[0]["content"]
+    assert "ТОЛЬКО" in system
+    assert "[2]" in system or "квадратных скобках" in system
+    for forbidden in ("диагноз", "лечение", "дозу"):
+        assert forbidden in system, f"промпт должен явно запрещать: {forbidden}"
+    assert "[1]" in messages[1]["content"], "в контексте обязателен номер фрагмента"
+
+
+def test_retrieve_rejects_empty_question():
+    with pytest.raises(ValueError):
+        evidence_rag.retrieve_fragments("   ", date_from=DAY, date_to=DAY)
+
+
+def test_retrieve_rejects_oversized_rows():
+    with pytest.raises(ValueError):
+        evidence_rag.retrieve_fragments("тема", date_from=DAY, date_to=DAY, rows=999)
+
+# ---------------------------------------------------------------- SSRF regression
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://169.254.169.254/latest/meta-data",
+        "http://metadata.google.internal/computeMetadata/v1",
+        "http://[::ffff:169.254.169.254]/",
+    ],
+)
+def test_cloud_metadata_endpoint_is_never_treated_as_local(url):
+    """Link-local must not pass as a trusted local model: that would be SSRF."""
+    assert llm_client.is_local_url(url) is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["http://localhost:11434/v1", "http://127.0.0.1:8080", "http://192.168.1.5:8000/v1", "http://10.0.0.7:9000/v1"],
+)
+def test_genuine_local_endpoints_are_accepted(url):
+    assert llm_client.is_local_url(url) is True
+
+
+def test_metadata_endpoint_is_rejected_by_the_policy():
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config(
+            {"provider": "remote", "api_key": "x", "base_url": "http://169.254.169.254/", "allow_remote": True}
+        )
+
+def test_empty_model_answer_is_replaced_by_cited_fragments(monkeypatch):
+    """Пустая строка от модели не должна превращаться в пустой ответ врачу."""
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+    monkeypatch.setattr(
+        evidence_rag,
+        "chat_completion",
+        lambda *a, **k: {"text": "   ", "model": "m", "provider": "local", "in_perimeter": True},
+    )
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY)
+    assert result["answer"].strip(), "ответ не должен быть пустым"
+    assert "[1]" in result["answer"] or "фрагменты" in result["answer"].lower()
+    assert result["citations"], "фрагменты обязаны остаться в выдаче"
+
+def test_select_honours_top_and_does_not_return_more_than_asked():
+    """Регрессия: select игнорировал top и отдавал больше фрагментов, чем просили."""
+    records = [record(f"pmid:{i}", title=f"Metformin renal dialysis {i}") for i in range(1, 8)]
+    index = build_index(records)
+    picked = index.select("metformin renal", top=2, budget=100_000, max_chunks=10)
+    assert len(picked) == 2
+    assert picked == index.search("metformin renal", top=2)

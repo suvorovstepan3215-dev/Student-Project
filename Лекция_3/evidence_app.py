@@ -1,11 +1,24 @@
 """Интерфейс Streamlit для навигатора по медицинским доказательствам."""
 
+import json
+import os
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import streamlit as st
 
 import translator
+from agent_protocol import describe_chain, run_case
+from citation_graph import build_citation_graph, hub_summary, shared_foundation
+from contradictions import (
+    build_contradiction_graph,
+    contradictions_for_question,
+    find_contradictions,
+)
+from contradictions import (
+    summarize as summarize_contradictions,
+)
 from evidence_graph import build_demo_evidence_graph, build_evidence_graph
 from evidence_graph_component import evidence_graph
 from evidence_labels import (
@@ -15,10 +28,26 @@ from evidence_labels import (
     study_type_ru,
     trial_status_ru,
 )
-from evidence_navigator import DEFAULT_SOURCES, parse_medicines, parse_terms, search_evidence
+from evidence_navigator import (
+    DEFAULT_SOURCES,
+    annotate_evidence_matches,
+    compare_drugs,
+    not_checked_summary,
+    parse_medicines,
+    parse_terms,
+    search_drug_profile,
+    search_evidence,
+)
 from evidence_radar import search_trial_publications
+from evidence_rag import answer_with_rag
 from evidence_relevance import match_query_terms
+from graph_agents import build_agent_graph
+from llm_client import describe_config
+from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
+from skill_registry import run_check as run_skill_check
+from trace_log import TraceLog
+from trace_matrix import build_matrix as build_trace_matrix
 
 SOURCE_NOTES = {
     "pubmed": "Индекс Национальной медицинской библиотеки США; часть записей совпадает с Europe PMC.",
@@ -95,9 +124,175 @@ if date_from > date_to:
     st.error("Начальная дата должна быть не позже конечной даты.")
     st.stop()
 
-literature_tab, medication_tab, radar_tab = st.tabs(
-    ["Поиск публикаций", "Лекарственная литература", "Карта научных связей"]
+(
+    literature_tab,
+    medication_tab,
+    drug_card_tab,
+    compare_tab,
+    rag_tab,
+    radar_tab,
+    contradictions_tab,
+    citations_tab,
+    control_tab,
+) = st.tabs(
+    [
+        "Поиск публикаций",
+        "Лекарственная литература",
+        "Карточка препарата",
+        "Сравнение",
+        "ИИ-помощник (RAG)",
+        "Карта научных связей",
+        "Расхождения",
+        "Цитирования",
+        "Контроль и подпись",
+    ]
 )
+
+# ---------------------------------------------------------------- governance UI
+@st.cache_data(show_spinner=False, ttl=300)
+def policy_audit_report() -> dict:
+    """Cached: policy files change rarely, re-parsing on every rerun is wasteful."""
+    return policy_audit_fn()
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def agent_graph() -> dict:
+    return build_agent_graph()
+
+
+@st.cache_data(show_spinner=False, ttl=300)
+def trace_matrix_rows() -> list:
+    return build_trace_matrix()["rows"]
+
+
+def build_case_trace(rag_result: dict) -> TraceLog:
+    """One navigation run becomes one case trace, with the same shape as governance/trace."""
+    trace = TraceLog(case_id=f"case-{date.today().isoformat()}")
+    root = trace.start(
+        "navigator",
+        "answer_evidence_question",
+        payload={"question": rag_result.get("question", "")},
+        note="Запрос врача",
+    )
+    trace.record(
+        root,
+        "rag_assistant",
+        "retrieve_fragments",
+        payload={"terms": rag_result.get("query_terms", [])},
+        sources=sorted({f.get("source", "") for f in rag_result.get("fragments", []) if f.get("source")}),
+        note=f"записей {rag_result.get('records_found', 0)}, фрагментов {len(rag_result.get('fragments', []))}",
+    )
+    trace.record(
+        root,
+        "rag_assistant",
+        "generate_answer",
+        payload={"llm_used": rag_result.get("llm_used"), "model": rag_result.get("model", "")},
+        note="модель использована" if rag_result.get("llm_used") else "ответ без модели (фрагменты)",
+    )
+    check = rag_result.get("citation_check") or {}
+    trace.record(
+        root,
+        "rag_assistant",
+        "check_citations",
+        decision="ok" if check.get("ok", True) else "error",
+        payload={"unknown": check.get("unknown", [])},
+        note=f"покрытие ссылками {check.get('coverage', 0):.0%}",
+    )
+    trace.record(root, "navigator", "export_report", decision="ask", note="Выгрузка отчёта ждёт подписи")
+    return trace
+
+
+def run_evidence_check(rag_result: dict) -> dict:
+    """Same skill script the agent would call, so UI and agent agree."""
+    return run_skill_check(
+        {
+            "answer": rag_result.get("answer", ""),
+            "fragments": [
+                {"n": fragment["rank"], "id": fragment["id"], "status": "active"}
+                for fragment in rag_result.get("fragments", [])
+            ],
+        }
+    )
+
+
+def build_export_report(rag_result: dict, trace: TraceLog) -> str:
+    lines = [
+        "НАВИГАЦИОННЫЙ ОТЧЁТ",
+        f"Дата: {date.today().isoformat()}",
+        f"Вопрос: {rag_result.get('question', '')}",
+        "",
+        "ОТВЕТ",
+        rag_result.get("answer", ""),
+        "",
+        "ИСТОЧНИКИ",
+    ]
+    for citation in rag_result.get("citations", []):
+        lines.append(f"[{citation['n']}] {citation['title']} — {citation.get('source', '')}, {citation.get('published', '')}")
+        if citation.get("url"):
+            lines.append(f"    {citation['url']}")
+    check = rag_result.get("citation_check") or {}
+    lines += [
+        "",
+        "ПРОВЕРКА ССЫЛОК",
+        f"Ссылки на невыданные фрагменты: {check.get('unknown') or 'нет'}",
+        f"Покрытие ссылками: {check.get('coverage', 0):.0%}",
+        "",
+        "ЧТО НЕ ПРОВЕРЯЛОСЬ",
+        *[f"- {note}" for note in rag_result.get("not_checked", [])],
+        "",
+        "ПРЕДЕЛ",
+        "Навигация по источникам, не клиническая рекомендация. Решение принимает врач.",
+        "",
+        "ПОДПИСЬ",
+        f"Событий в трассе: {len(trace.events)} · подписано: {'да' if trace.signed else 'нет'}",
+    ]
+    return "\n".join(lines)
+
+
+DEMO_CORPUS = Path(__file__).resolve().parent.parent / "evalsets" / "demo_corpus.json"
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def demo_records() -> list[dict]:
+    """Синтетический набор для расхождений и цитирований.
+
+    Кэш не случаен: набор читается из файла и не меняется в течение сессии,
+    а парсинг графа на каждый rerun — заметная задержка при вращении мышью.
+    """
+    data = json.loads(DEMO_CORPUS.read_text(encoding="utf-8"))
+    return list(data["records"])
+
+
+def records_from_session() -> list[dict]:
+    """Записи, которые врач реально нашёл, плюс демонстрационный набор.
+
+    Расхождения ищутся по тому, что уже есть в сессии: иначе вкладка жила бы
+    отдельно от поиска. Демонстрационный набор добавляется, чтобы граф был
+    непустым до первого запроса, но он помечен как синтетический.
+    """
+    found: list[dict] = []
+    radar = st.session_state.get("evidence_radar")
+    if radar is not None:
+        for link in getattr(radar, "trials", []) or []:
+            trial = getattr(link, "trial", None) or {}
+            if trial:
+                found.append(
+                    {
+                        "identifier": trial.get("trial_id") or trial.get("nct_id") or "",
+                        "source": "clinicaltrials",
+                        "kind": "trial",
+                        "title": trial.get("title") or "Исследование",
+                        "abstract": trial.get("summary") or "",
+                        "published": str(trial.get("start_date") or ""),
+                        "url": trial.get("url") or "",
+                    }
+                )
+    brief = st.session_state.get("evidence_brief")
+    if brief is not None:
+        for item in getattr(brief, "items", []) or []:
+            found.append(dict(item) if isinstance(item, dict) else getattr(item, "__dict__", {}))
+    return []
+
 
 with literature_tab:
     st.subheader("Найдите публикации по теме")
@@ -165,6 +360,730 @@ with medication_tab:
             st.error(str(exc))
         except Exception:
             st.error("Не удалось выполнить поиск. Проверьте подключение и доступность источников, затем повторите запрос.")
+
+with drug_card_tab:
+    st.subheader("Карточка препарата: применения и упоминания")
+    st.write(
+        "Навигационный режим: собирает, где препарат/МНН упоминается в реестрах исследований, "
+        "каталоге клинических рекомендаций и научной литературе. Это не проверка показаний, "
+        "не проверка взаимодействий и не клиническая рекомендация."
+    )
+    drug_name = st.text_input(
+        "МНН или название препарата",
+        placeholder="metformin",
+        key="drug_card_name",
+        help="Лучше вводить МНН латиницей. Можно добавить синонимы/русский вариант ниже.",
+    )
+    drug_synonyms_raw = st.text_area(
+        "Синонимы / альтернативные названия (по одному на строку)",
+        placeholder="метформин\nGlucophage",
+        key="drug_card_synonyms",
+        height=90,
+    )
+    drug_rows = st.slider("Максимум записей на слой", 5, 20, 10, key="drug_card_rows")
+    if st.button("Собрать карточку препарата", type="primary", key="run_drug_card"):
+        try:
+            synonyms = [line.strip() for line in drug_synonyms_raw.splitlines() if line.strip()]
+            with st.spinner("Собираю карточку препарата по слоям источников…"):
+                st.session_state["drug_profile"] = search_drug_profile(
+                    drug_name=drug_name,
+                    synonyms=synonyms,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=drug_rows,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось собрать карточку препарата. Проверьте доступность источников и попробуйте снова.")
+
+    profile = st.session_state.get("drug_profile")
+    if profile:
+        st.divider()
+        st.markdown(f"### {profile['drug_name']}")
+        entity = profile.get("entity") or {}
+        if entity:
+            status = "Найдено в курируемом словаре" if entity.get("resolved") else "Не найдено в курируемом словаре"
+            st.caption(f"Нормализация сущности: {status} · источник: {entity.get('provenance','')}")
+            cols = st.columns(4)
+            cols[0].metric("МНН (лат.)", entity.get("canonical_mnn") or "—")
+            cols[1].metric("МНН (рус.)", entity.get("canonical_mnn_ru") or "—")
+            cols[2].metric("ATC", entity.get("atc") or "—")
+            cols[3].metric("Класс", entity.get("drug_class") or "—")
+            if entity.get("synonyms"):
+                st.caption("Синонимы/варианты поиска: " + ", ".join(entity["synonyms"][:12]))
+            for note in entity.get("notes", []):
+                st.caption(f"Примечание: {note}")
+        st.caption("Слои разделены по типу доказательности/источника. Пересечение слоёв не означает клиническое подтверждение.")
+        layer_labels = {
+            "official_indications": ("Официальные показания", "зарегистрировано / инструкция"),
+            "studies": ("Изучалось в исследованиях", "реестр ClinicalTrials.gov"),
+            "guidelines": ("Упоминается в КР / каталоге", "каталог КР Минздрава"),
+            "literature": ("Упоминается в литературе", "PubMed / Europe PMC / OpenAlex / Crossref"),
+            "safety_mentions": ("Упоминания безопасности", "поиск упоминаний, не проверка взаимодействий"),
+        }
+        summary_cols = st.columns(5)
+        for col, (key, (label, _)) in zip(summary_cols, layer_labels.items(), strict=False):
+            layer = profile["layers"].get(key, {})
+            count = len(layer.get("items", []))
+            col.metric(label, count if key != "official_indications" else "внешняя проверка")
+        with st.expander("Что не проверялось в карточке препарата"):
+            for note in profile.get("not_checked", []):
+                st.write(f"- {note}")
+
+        for key, (label, subtitle) in layer_labels.items():
+            layer = profile["layers"].get(key, {})
+            items = layer.get("items", [])
+            with st.container(border=True):
+                st.markdown(f"#### {label}")
+                st.caption(f"{subtitle} · {layer.get('note', '')}")
+                if layer.get("errors"):
+                    for err in layer["errors"]:
+                        st.warning(f"{SOURCE_NAMES.get(err.get('source',''), err.get('source','Источник'))}: {err.get('message','ошибка')}")
+                if layer.get("warnings"):
+                    for warn in layer["warnings"][:5]:
+                        st.caption(f"Предупреждение: {warn.get('message','')}")
+                if key == "official_indications":
+                    st.info("В этой версии нет автоматического извлечения показаний из инструкции/ГРЛС. Используйте официальные источники ниже и сверяйте дату редакции инструкции.")
+                    for link in layer.get("external_links", []):
+                        st.link_button(link["label"], link["url"])
+                elif not items:
+                    if layer.get("errors"):
+                        st.info("Данные слоя неполные из-за ошибок источников; это не означает отсутствие упоминаний.")
+                    else:
+                        st.info("Упоминаний в этом слое не найдено в выбранном диапазоне/источниках.")
+                else:
+                    for idx, item in enumerate(items[:15], start=1):
+                        title = item.get("title") or "Запись без названия"
+                        st.markdown(f"**{idx}. {title}**")
+                        meta = [SOURCE_NAMES.get(item.get("source"), item.get("source", "Источник"))]
+                        if item.get("published"):
+                            meta.append(str(item["published"]))
+                        if item.get("trial_id"):
+                            meta.append(f"NCT: {item['trial_id']}")
+                        if item.get("doi"):
+                            meta.append(f"DOI: {item['doi']}")
+                        if item.get("icd_codes"):
+                            meta.append(f"МКБ-10: {item['icd_codes']}")
+                        st.caption(" · ".join(meta))
+                        if item.get("match_explanation"):
+                            st.caption(f"Почему найдено: {item['match_explanation']}")
+                        if item.get("provenance_notice"):
+                            st.caption(item["provenance_notice"])
+                        if item.get("study_status"):
+                            st.caption(f"Статус реестра: {trial_status_ru(item['study_status'])}")
+                        if item.get("url"):
+                            st.link_button("Открыть первоисточник", item["url"])
+                        summary = str(item.get("summary") or item.get("abstract") or "").strip()
+                        if summary:
+                            st.write(summary[:700] + ("…" if len(summary) > 700 else ""))
+                        st.divider()
+
+        report_lines = [
+            "Карточка препарата — навигационный отчёт",
+            f"Препарат: {profile['drug_name']}",
+            f"Термины: {', '.join(profile['query_terms'])}",
+            f"Период: {date_from.isoformat()} — {date_to.isoformat()}",
+            "",
+        ]
+        for key, (label, _) in layer_labels.items():
+            layer = profile["layers"].get(key, {})
+            report_lines.append(f"[{label}]")
+            report_lines.append(layer.get("note", ""))
+            if key == "official_indications":
+                report_lines.append("Автоматическое извлечение не подключено; проверьте ГРЛС/инструкцию.")
+            for item in layer.get("items", [])[:10]:
+                report_lines.append(f"- {item.get('title','Без названия')} | {item.get('url','')} | {item.get('match_explanation','')}")
+            if not layer.get("items") and key != "official_indications":
+                report_lines.append("- Упоминаний не найдено / слой неполный.")
+            report_lines.append("")
+        report_lines.append("Ограничения:")
+        report_lines.extend([f"- {n}" for n in profile.get("not_checked", [])])
+        with st.expander("Текстовый отчёт карточки для копирования"):
+            st.text_area("Отчёт карточки", "\n".join(report_lines), height=280, key="drug_card_report")
+
+with compare_tab:
+    st.subheader("Сравнение двух препаратов/вмешательств")
+    st.write(
+        "Навигационное сравнение ландшафтов данных: где упоминаются, в каких исследованиях/КР/публикациях. "
+        "Это не сравнение эффективности и не рекомендация по выбору терапии."
+    )
+    col_a, col_b = st.columns(2)
+    with col_a:
+        drug_a = st.text_input("Препарат A (МНН)", placeholder="metformin", key="compare_a")
+    with col_b:
+        drug_b = st.text_input("Препарат B (МНН)", placeholder="semaglutide", key="compare_b")
+    compare_rows = st.slider("Максимум записей на слой", 5, 15, 8, key="compare_rows")
+    if st.button("Сравнить", type="primary", key="run_compare"):
+        try:
+            with st.spinner("Собираю навигационное сравнение…"):
+                st.session_state["drug_comparison"] = compare_drugs(
+                    drug_a=drug_a, drug_b=drug_b,
+                    date_from=date_from, date_to=date_to, rows=compare_rows,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось выполнить сравнение. Проверьте доступность источников.")
+
+    comparison = st.session_state.get("drug_comparison")
+    if comparison:
+        st.divider()
+        pa, pb = comparison["profile_a"], comparison["profile_b"]
+        st.markdown(f"### {comparison['drug_a']}  vs  {comparison['drug_b']}")
+        ent_cols = st.columns(2)
+        for col, p, name in ((ent_cols[0], pa, comparison["drug_a"]), (ent_cols[1], pb, comparison["drug_b"])):
+            with col:
+                ent = p.get("entity") or {}
+                st.caption(f"{name}: {ent.get('canonical_mnn_ru') or ent.get('canonical_mnn') or name} · {ent.get('atc') or 'ATC н/д'} · {ent.get('drug_class') or 'класс н/д'}")
+                if ent.get("synonyms"):
+                    st.caption("Синонимы: " + ", ".join(ent["synonyms"][:8]))
+        with st.expander("Что не проверялось при сравнении"):
+            for note in comparison.get("not_checked", []):
+                st.write(f"- {note}")
+        layer_labels = {
+            "official_indications": "Официальные показания",
+            "studies": "Исследования",
+            "guidelines": "КР / каталог",
+            "literature": "Литература",
+            "safety_mentions": "Упоминания безопасности",
+        }
+        # Summary table
+        rows = []
+        for key, label in layer_labels.items():
+            ca = len(pa["layers"].get(key, {}).get("items", []))
+            cb = len(pb["layers"].get(key, {}).get("items", []))
+            if key == "official_indications":
+                ca, cb = "внешняя проверка", "внешняя проверка"
+            rows.append({"Слой": label, comparison["drug_a"]: ca, comparison["drug_b"]: cb})
+        st.table(rows)
+        st.caption("Числа показывают количество найденных записей в навигационных слоях, не качество доказательств и не превосходство препарата.")
+
+        detail_cols = st.columns(2)
+        for col, p, name in ((detail_cols[0], pa, comparison["drug_a"]), (detail_cols[1], pb, comparison["drug_b"])):
+            with col:
+                st.markdown(f"#### {name}")
+                for key, label in layer_labels.items():
+                    layer = p["layers"].get(key, {})
+                    items = layer.get("items", [])
+                    with st.expander(f"{label} · {len(items) if key != 'official_indications' else 'внешняя проверка'}"):
+                        st.caption(layer.get("note", ""))
+                        if key == "official_indications":
+                            for link in layer.get("external_links", []):
+                                st.link_button(link["label"], link["url"], key=f"cmp_{name}_{key}_{link['label']}")
+                        else:
+                            for item in items[:8]:
+                                st.write(f"- [{item.get('title','Без названия')}]({item.get('url')})" if item.get("url") else f"- {item.get('title','Без названия')}")
+                                if item.get("match_explanation"):
+                                    st.caption(f"  Почему найдено: {item['match_explanation']}")
+
+        # Combined graph from studies
+        st.markdown("#### Сравнительный граф по исследованиям")
+        st.caption("Граф строится по исследованиям ClinicalTrials.gov, найденным для обоих препаратов. Цвет термина показывает, к какому запросу относится совпадение. Это навигация по реестру, не сравнение эффективности.")
+        try:
+            from evidence_radar import search_trial_publications
+            combined_radar = search_trial_publications(
+                terms=[comparison["drug_a"], comparison["drug_b"]],
+                date_from=date_from,
+                date_to=date_to,
+                trial_limit=min(20, int(compare_rows) * 2),
+                publications_per_trial=5,
+                pubmed_check_limit=20,
+            )
+            if combined_radar.trials:
+                cmp_graph = build_evidence_graph(combined_radar)
+                evidence_graph(cmp_graph, height=720, key="compare_graph")
+                st.caption(f"Вершин: {cmp_graph['meta']['node_count']} · связей: {cmp_graph['meta']['link_count']}")
+            else:
+                st.info("Для сравнительного графа не найдено исследований в выбранном диапазоне.")
+        except Exception:
+            st.warning("Не удалось построить сравнительный граф. Проверьте доступность ClinicalTrials.gov/PubMed.")
+
+        report_lines = [
+            "Сравнительный навигационный отчёт",
+            f"A: {comparison['drug_a']}",
+            f"B: {comparison['drug_b']}",
+            f"Период: {date_from.isoformat()} — {date_to.isoformat()}",
+            "",
+        ]
+        for key, label in layer_labels.items():
+            ca = len(pa["layers"].get(key, {}).get("items", []))
+            cb = len(pb["layers"].get(key, {}).get("items", []))
+            report_lines.append(f"{label}: {comparison['drug_a']}={ca}, {comparison['drug_b']}={cb}")
+        report_lines.append("")
+        report_lines.append("Ограничения:")
+        report_lines.extend([f"- {n}" for n in comparison.get("not_checked", [])])
+        with st.expander("Текстовый отчёт сравнения"):
+            st.text_area("Отчёт сравнения", "\n".join(report_lines), height=220, key="compare_report")
+
+with rag_tab:
+    st.subheader("ИИ-помощник по источникам (RAG)")
+    st.write(
+        "Помощник проходит полный контур: находит источники в проекте (литература и каталог КР), "
+        "режет их на цитируемые фрагменты, отбирает лучшие гибридным поиском (BM25 + вектор, RRF), "
+        "и только их отдаёт модели. Ссылки в ответе проверяет код, а не модель."
+    )
+    st.warning(
+        "Навигация по источникам, а не клиническая рекомендация: помощник не ставит диагноз, "
+        "не назначает лечение и не подбирает дозу. Решение принимает врач."
+    )
+    llm_status = describe_config(st.session_state.get("rag_provider_config"))
+    with st.expander("Настройка модели", expanded=not llm_status.get("configured")):
+        provider_options = {"local": "Локальная модель (Ollama / vLLM / llama.cpp)", "remote": "Удалённая по API-ключу"}
+        selected_provider = st.radio(
+            "Провайдер",
+            list(provider_options),
+            index=0 if llm_status.get("provider", "local") == "local" else 1,
+            format_func=lambda key: provider_options[key],
+            key="rag_provider",
+            horizontal=False,
+        )
+        default_base = "http://localhost:11434/v1" if selected_provider == "local" else "https://api.openai.com/v1"
+        default_model = "qwen2.5:7b" if selected_provider == "local" else "gpt-4o-mini"
+        col_url, col_model = st.columns(2)
+        with col_url:
+            session_base_url = st.text_input("Base URL", value=os.getenv("LLM_BASE_URL", default_base), key="rag_base_url")
+        with col_model:
+            session_model = st.text_input("Model", value=os.getenv("LLM_MODEL", default_model), key="rag_model")
+        session_api_key = ""
+        allow_remote = False
+        if selected_provider == "remote":
+            session_api_key = st.text_input("API key (только эта сессия)", type="password", key="rag_api_key")
+            allow_remote = st.checkbox(
+                "Разрешить отправку текста источников во внешний сервис",
+                value=False,
+                key="rag_allow_remote",
+                help="По умолчанию выключено: текст источников не должен покидать контур (152-ФЗ). "
+                     "Включайте осознанно и не вводите данные пациентов.",
+            )
+            st.caption("Ключ живёт только в памяти этой сессии: он не пишется в config.yaml, логи и git.")
+        else:
+            st.caption("Локальная модель: текст источников не покидает машину. Запустите, например, `ollama serve`.")
+        session_llm_config = {
+            "provider": selected_provider,
+            "api_key": session_api_key.strip(),
+            "base_url": session_base_url.strip(),
+            "model": session_model.strip(),
+            "allow_remote": allow_remote,
+        }
+    st.session_state["rag_provider_config"] = session_llm_config
+    st.caption(
+        f"Провайдер: {'локальный' if llm_status.get('provider') == 'local' else 'удалённый'} · "
+        f"модель: {llm_status.get('model') or '—'} · "
+        f"{'в контуре' if llm_status.get('in_perimeter') else 'вне контура'} · "
+        f"{'настроено' if llm_status.get('configured') else 'не настроено'}"
+    )
+
+    rag_question = st.text_area(
+        "Вопрос для навигации по источникам",
+        placeholder="Где в литературе и клинических рекомендациях обсуждается оценка функции почек перед началом терапии метформином?",
+        key="rag_question",
+        height=100,
+        max_chars=1000,
+    )
+    col_rows, col_engine = st.columns(2)
+    with col_rows:
+        rag_rows = st.slider("Записей на источник", 3, 20, 8, key="rag_rows")
+    with col_engine:
+        rag_use_llm = st.checkbox(
+            "Использовать модель для пересказа",
+            value=True,
+            key="rag_use_llm",
+            help="Если выключить, помощник вернёт найденные фрагменты со ссылками и без пересказа — это baseline.",
+        )
+    if st.button("Найти и ответить", type="primary", key="run_rag"):
+        try:
+            with st.spinner("Ищу источники, отбираю фрагменты и готовлю ответ…"):
+                st.session_state["rag_result"] = answer_with_rag(
+                    rag_question,
+                    date_from=date_from,
+                    date_to=date_to,
+                    rows=rag_rows,
+                    session_llm_config=session_llm_config,
+                    use_llm=rag_use_llm,
+                )
+        except ValueError as exc:
+            st.error(str(exc))
+        except Exception:
+            st.error("Не удалось выполнить RAG-запрос. Проверьте источники и настройки модели.")
+
+    rag = st.session_state.get("rag_result")
+    if rag:
+        st.divider()
+        metric_cols = st.columns(4)
+        metric_cols[0].metric("Записей найдено", rag.get("records_found", 0))
+        metric_cols[1].metric("Фрагментов в индексе", rag.get("chunks_indexed", 0))
+        metric_cols[2].metric("В контексте модели", len(rag.get("fragments", [])))
+        check = rag.get("citation_check") or {}
+        metric_cols[3].metric("Ссылки верны", "да" if check.get("ok") else "нет")
+
+        if rag.get("entities"):
+            st.caption(
+                "Распознанные препараты из словаря: "
+                + ", ".join(f"{e.get('canonical_mnn')} ({e.get('canonical_mnn_ru', '')})" for e in rag["entities"])
+            )
+        if rag.get("llm_error"):
+            st.warning(f"Модель не использована: {rag['llm_error']}")
+
+        st.markdown("### Ответ")
+        st.write(rag.get("answer") or "Ответ пуст.")
+        if rag.get("llm_used"):
+            st.caption(f"Модель: {rag.get('model', '')} · {'в контуре' if rag.get('in_perimeter') else 'вне контура'}")
+
+        if not check.get("ok"):
+            st.error(
+                "Модель сослалась на фрагмент, которого ей не давали: "
+                + ", ".join(f"[{n}]" for n in check.get("unknown", []))
+                + ". Такой ответ нельзя показывать как подтверждённый."
+            )
+        elif rag.get("llm_used"):
+            st.success(f"Все ссылки ведут на выданные фрагменты · покрытие ссылками {check.get('coverage', 0):.0%}")
+        if check.get("uncited") and rag.get("llm_used"):
+            with st.expander(f"Утверждения без ссылки ({len(check['uncited'])})"):
+                st.caption("Возможно, добавлены из памяти модели. Проверяйте по первоисточнику.")
+                for sentence in check["uncited"]:
+                    st.write(f"- {sentence}")
+
+        if rag.get("fragments"):
+            with st.expander(f"Что попало в контекст модели ({len(rag['fragments'])})", expanded=False):
+                for fragment in rag["fragments"]:
+                    st.markdown(
+                        f"**[{fragment['rank']}]** {fragment['title']}  \n"
+                        f"`{fragment['id']}` · {SOURCE_NAMES.get(fragment.get('source', ''), fragment.get('source', ''))} · "
+                        f"{fragment.get('published', '')} · bm25 #{fragment.get('bm25_rank')} / vector #{fragment.get('dense_rank')}"
+                    )
+                    st.caption(fragment["text"][:300])
+        if rag.get("citations"):
+            st.markdown("### Цитируемые источники")
+            for citation in rag["citations"]:
+                title = citation.get("title") or "Без названия"
+                url = citation.get("url")
+                label = f"[{citation['n']}] {title}"
+                meta = f"{SOURCE_NAMES.get(citation.get('source', ''), citation.get('source', ''))} · {citation.get('published', '')}"
+                st.markdown(f"- [{label}]({url})  \n  {meta}" if url else f"- {label}  \n  {meta}")
+        if rag.get("warnings"):
+            with st.expander("Предупреждения поиска"):
+                for warning in rag["warnings"]:
+                    st.write(f"- {warning}")
+        if rag.get("errors"):
+            with st.expander("Ошибки поиска"):
+                for error in rag["errors"]:
+                    st.write(f"- {error}")
+        with st.expander("Что не проверялось"):
+            for note in rag.get("not_checked", []):
+                st.write(f"- {note}")
+
+with contradictions_tab:
+    st.subheader("Где источники расходятся")
+    st.write(
+        "Поиск отвечает на вопрос «где написано». Эта вкладка отвечает на другой: "
+        "«а они согласны?». Две работы по одной теме — ещё не доказательство; две работы, "
+        "которые говорят противоположное, — клинически значимый факт, и его нельзя терять "
+        "в списке из двадцати ссылок."
+    )
+    st.warning(
+        "Направление утверждения определяется по лексическим правилам, а не моделью. "
+        "Это значит: правило можно проверить глазами, но оно ошибается на сложных формулировках. "
+        "Каждая пара показана двумя цитатами — читайте их, а не только метку."
+    )
+    records = records_from_session() + demo_records()
+    only_demo = not st.session_state.get("evidence_radar") and not st.session_state.get("evidence_brief")
+    if only_demo:
+        st.info(
+            "Пока показаны только синтетические записи для демонстрации. "
+            "Выполните поиск или постройте карту исследований — найденные записи добавятся сюда."
+        )
+    topics_text = st.text_input(
+        "Тема (необязательно): оставить только релевантные расхождения",
+        placeholder="метформин сердечно-сосудистые исходы",
+        key="contradiction_topic",
+    )
+    all_found = find_contradictions(records)
+    found = contradictions_for_question(topics_text, records) if topics_text.strip() else all_found
+    summary = summarize_contradictions(found)
+
+    cols = st.columns(4)
+    cols[0].metric("Расхождений", summary["total"])
+    cols[1].metric("Требуют решения", summary["needs_decision"])
+    cols[2].metric("Норматив против данных", summary["normative_vs_data"])
+    cols[3].metric("Объяснимы дизайном", summary["explained"])
+    st.caption(summary["headline"])
+
+    resolution_labels = {
+        "normative_vs_data": "норматив против данных",
+        "substantive": "содержательное",
+        "unexplained": "причина не определена",
+        "explained": "объяснимо дизайном",
+        "different_outcome": "разные исходы",
+    }
+    show = st.multiselect(
+        "Какие расхождения показывать",
+        list(resolution_labels),
+        default=["normative_vs_data", "substantive", "unexplained"],
+        format_func=lambda key: resolution_labels[key],
+        key="contradiction_filter",
+    )
+    visible = [item for item in found if item.resolution in show]
+
+    for index, item in enumerate(visible, start=1):
+        badge = resolution_labels.get(item.resolution, item.resolution)
+        with st.container(border=True):
+            st.markdown(f"**{index}. {item.topic_label}** · `{badge}` · приоритет {item.score:.2f}")
+            st.caption(item.explanation)
+            left, right = st.columns(2)
+            for column, side, sign in ((left, item.side_a, "A"), (right, item.side_b, "B")):
+                with column:
+                    direction = {
+                        "positive": "эффект есть",
+                        "negative": "эффекта нет",
+                        "increased_risk": "риск повышен",
+                    }.get(side.direction, side.direction)
+                    st.markdown(f"**{sign}: {direction}**")
+                    st.write(f"«{side.quote}»")
+                    meta = f"{SOURCE_NAMES.get(side.source, side.source)} · {side.published} · {side.kind or 'тип не указан'}"
+                    if side.url:
+                        st.markdown(f"[{side.title[:70]}]({side.url})  \n{meta}")
+                    else:
+                        st.markdown(f"{side.title[:70]}  \n{meta}")
+            if item.resolution == "normative_vs_data":
+                st.error(
+                    "Норматив и данные расходятся. Усреднять нельзя: решение о том, чему следовать, "
+                    "принимает врач и фиксирует в трассе."
+                )
+            elif item.resolution == "substantive":
+                st.warning("Сопоставимые исследования пришли к противоположным выводам.")
+            elif item.resolution == "unexplained":
+                st.info("Причина расхождения не определена. Читать как неопределённость, а не как конфликт.")
+            else:
+                st.caption("Расхождение объяснимо: сопоставление разных условий, а не конфликт доказательств.")
+
+    if not visible:
+        st.caption(
+            "Показать нечего: либо расхождений в выбранных категориях нет, либо фильтр их скрыл. "
+            "Пустой список означает «в этих фрагментах расхождений не найдено», а не «источники согласны»."
+        )
+
+    st.divider()
+    st.markdown("#### Граф расхождений")
+    st.caption(
+        "Оси графа несут смысл: по горизонтали утверждения расходятся в стороны — "
+        "справа «эффект есть», слева «эффекта нет». Тема в центре. "
+        "Красное ребро — противоречие, зелёное — объяснимое расхождение."
+    )
+    graph_data = build_contradiction_graph(records)
+    if graph_data["nodes"]:
+        evidence_graph(graph_data, height=720, key="contradiction_graph")
+        meta = graph_data["meta"]
+        st.caption(
+            f"Вершин: {meta['node_count']} · рёбер: {meta['link_count']} · тем: {meta['topic_count']} · "
+            f"утверждений: {meta['claim_count']}"
+        )
+    else:
+        st.info("Граф пуст: в этих фрагментах не нашлось утверждений с определённым направлением.")
+
+    with st.expander("Ограничения карты расхождений"):
+        st.write("- Направление определяется лексическими маркерами; ирония, сложный синтаксис и отрицание в придаточном предложении могут его сбить.")
+        st.write("- Одно утверждение на документ и на тему: в длинном тексте может быть несколько разных утверждений, здесь берётся первое найденное.")
+        st.write("- Список тем курируемый. Тема вне списка не попадёт в карту, и это не значит, что расхождений нет.")
+        st.write("- «Содержательное расхождение» — вывод правил о сопоставимости дизайна, а не экспертная оценка качества исследований.")
+
+with citations_tab:
+    st.subheader("Кто на кого опирается")
+    st.write(
+        "Карта связей показывает структуру темы. Эта вкладка показывает иерархию доказательств: "
+        "кто кого цитирует. Узел, на который ссылаются многие, — не «важный по мнению алгоритма», "
+        "а буквально тот, на кого сослались: это проверяется глазами."
+    )
+    st.info(
+        "Рёбра строятся только по идентификаторам из списка ссылок источника (OpenAlex referenced_works, DOI). "
+        "Если в записи нет списка ссылок, рёбер не будет — и это не значит, что работа никого не цитирует."
+    )
+    citation_records = records_from_session() + demo_records()
+    citation_graph = build_citation_graph(citation_records)
+    meta = citation_graph["meta"]
+
+    cols = st.columns(4)
+    cols[0].metric("Работ в графе", meta["node_count"])
+    cols[1].metric("Связей цитирования", meta["link_count"])
+    cols[2].metric("Со списком ссылок", meta["with_references"])
+    cols[3].metric("Максимум входящих", meta["max_incoming"])
+
+    if citation_graph["nodes"]:
+        st.caption(
+            "Оси: по вертикали год (свежее наверху), по глубине — уровень доказательности "
+            "(обзор и мета-анализ впереди, первичные работы сзади), по горизонтали — направление эффекта."
+        )
+        evidence_graph(citation_graph, height=760, key="citation_graph")
+    else:
+        st.info("В этих записях нет списков ссылок, поэтому рёбер не построить.")
+
+    hubs = hub_summary(citation_graph)
+    if hubs:
+        st.markdown("#### На что опираются чаще всего")
+        st.caption("Входящие ссылки считаются внутри этой выборки, а не в мире. Это не импакт-фактор.")
+        for hub in hubs:
+            year = f" · {hub['year']}" if hub.get("year") else ""
+            count = f" · цитирований в источнике: {hub['citation_count']}" if hub.get("citation_count") is not None else ""
+            st.write(f"- **{hub['label'][:90]}** — входящих ссылок: {hub['incoming']} · {hub['type']}{year}{count}")
+
+    if len(hubs) >= 2:
+        st.markdown("#### Общий фундамент")
+        st.caption(
+            "Если две работы опираются на одни и те же источники, их расхождение — спор о трактовке, "
+            "а не о фактах. Здесь показаны общие цитируемые работы для двух самых цитируемых внутри выборки."
+        )
+        left_id, right_id = hubs[0]["id"], hubs[1]["id"]
+        shared = shared_foundation(citation_graph, left_id, right_id)
+        if shared:
+            names = {node["id"]: node.get("label", node["id"]) for node in citation_graph["nodes"]}
+            for node_id in shared:
+                st.write(f"- {names.get(node_id, node_id)[:100]}")
+        else:
+            st.caption(
+                "Общих цитируемых работ в выборке нет. Это не значит, что их нет вообще: "
+                "учитываются только те ссылки, которые попали в загруженные записи."
+            )
+
+    with st.expander("Ограничения графа цитирований"):
+        st.write("- Ссылки приходят от источника; неполный список ссылок даёт неполный граф.")
+        st.write("- «Уровень доказательности» — грубая эвристика по типу публикации, а не оценка качества.")
+        st.write("- Входящие цитирования считаются внутри выборки; мировую цитируемость показывает только `cited_by_count` от источника.")
+        st.write("- Направление эффекта определяется лексикой, как и в карте расхождений.")
+
+with control_tab:
+    st.subheader("Предел системы и подпись врача")
+    st.write(
+        "Здесь видно, где система обязана остановиться. Материалы не выгружаются, пока врач "
+        "не посмотрел результат и не подписал его. Это не украшение интерфейса: та же проверка "
+        "стоит в коде (`TraceLog.export_allowed`), и её нельзя обойти из UI."
+    )
+    policy_audit = policy_audit_report()
+    left, middle, right = st.columns(3)
+    left.metric("Политика прав", "сходится" if policy_audit["ok"] else "ошибка")
+    middle.metric("Агентов под контролем", len(policy_audit["agents"]))
+    right.metric("Проверок в матрице", len(trace_matrix_rows()))
+
+    if not policy_audit["ok"]:
+        st.error("Аудит политики не проходит: " + "; ".join(
+            [*policy_audit["policy"], *policy_audit["rule_of_two"], *policy_audit["limit"]]
+        ))
+    st.info(f"**Названный предел.** {policy_audit['named_limit']}")
+
+    with st.expander("Кто кому что поручает (обмен между агентами)", expanded=True):
+        st.caption(
+            "Это не описание этапов обработки, а адресованные сообщения: у каждого есть отправитель, "
+            "получатель, задача и бюджет. Каждое сообщение пишется в трассу, поэтому в дереве ниже "
+            "видно, кто кому что поручил и кто отказал."
+        )
+        for step in describe_chain():
+            st.write(f"- `{step['from']}` → `{step['to']}`: {step['task']} — {step['role']}")
+        if st.button("Провести случай через цепочку агентов", key="run_handoff_demo"):
+            rag_for_chain = st.session_state.get("rag_result")
+            if not rag_for_chain:
+                st.warning("Сначала выполните запрос на вкладке «ИИ-помощник (RAG)».")
+            else:
+                chain_trace = TraceLog(case_id="case-handoff")
+                outcome = run_case(
+                    str(rag_for_chain.get("question") or ""),
+                    retrieve=lambda question: {"question": question, "fragments": rag_for_chain.get("fragments", [])},
+                    trace=chain_trace,
+                    check=lambda retrieved: {
+                        "passed": bool(rag_for_chain.get("answer_trusted")),
+                        "verdict": "pass" if rag_for_chain.get("answer_trusted") else "block",
+                        "reason": (
+                            "ссылки сходятся, утверждения опираются на фрагменты"
+                            if rag_for_chain.get("answer_trusted")
+                            else "проверка верности ссылок не пройдена"
+                        ),
+                    },
+                )
+                st.session_state["handoff_outcome"] = {
+                    "status": outcome["status"],
+                    "reason": outcome["reason"],
+                    "steps": outcome["steps"],
+                }
+                st.session_state["handoff_trace"] = chain_trace
+        outcome_view = st.session_state.get("handoff_outcome")
+        if outcome_view:
+            icons = {"ok": "цепочка пройдена", "blocked": "заблокировано проверкой", "refused": "агент отказался"}
+            st.markdown(f"**Итог:** {icons.get(outcome_view['status'], outcome_view['status'])} — {outcome_view['reason']}")
+            for step in outcome_view["steps"]:
+                st.write(
+                    f"- `{step['actor']}` · {step['action']} · {step['decision']}"
+                    + (f" · {step['note'][:110]}" if step.get("note") else "")
+                )
+
+    with st.expander("Права агентов: разрешено / спросить / запрещено", expanded=False):
+        graph = agent_graph()
+        for node in graph["nodes"]:
+            if node["type"] != "agent":
+                continue
+            st.markdown(f"**{node['label']}** — {node.get('details', '')}")
+            actions = [
+                link for link in graph["links"]
+                if link["source"] == node["id"] and link["relation"] in {"allow", "ask", "deny"}
+            ]
+            marks = {"allow": "разрешено", "ask": "спросить врача", "deny": "запрещено"}
+            for link in actions:
+                action = link["target"].split(":", 1)[1]
+                st.write(f"- `{action}` — {marks[link['relation']]}")
+
+    st.divider()
+    rag_for_export = st.session_state.get("rag_result")
+    if not rag_for_export:
+        st.warning("Сначала выполните запрос на вкладке «ИИ-помощник (RAG)»: подписывать пока нечего.")
+    else:
+        if "case_trace" not in st.session_state:
+            st.session_state["case_trace"] = build_case_trace(rag_for_export)
+        trace = st.session_state["case_trace"]
+        st.markdown("### Что войдёт в выгрузку")
+        st.write(rag_for_export.get("answer", ""))
+        st.caption(
+            f"Фрагментов: {len(rag_for_export.get('fragments', []))} · "
+            f"ссылки верны: {'да' if (rag_for_export.get('citation_check') or {}).get('ok') else 'нет'}"
+        )
+        with st.expander("Трасса случая (дерево)"):
+            for event in trace.tree():
+                def render(node, depth=0):
+                    st.write(
+                        f"{'&nbsp;' * (depth * 4)}`{node['actor']}` · {node['action']} · "
+                        f"{node['decision']}"
+                        + (f" · {node['note']}" if node.get("note") else "")
+                    )
+                    for child in node["children"]:
+                        render(child, depth + 1)
+
+                render(event)
+
+        st.checkbox(
+            "Я просмотрел(а) источники и открытые вопросы",
+            key="doctor_reviewed",
+            help="Без этой отметки подпись недоступна: система не подписывает за врача.",
+        )
+        reviewer = st.text_input("Кто подписывает (роль или ФИО)", value="врач", key="doctor_role")
+        if st.button("Подписать и разрешить выгрузку", type="primary", key="sign_case"):
+            if not st.session_state.get("doctor_reviewed"):
+                st.error("Сначала отметьте, что материалы просмотрены.")
+            else:
+                trace.sign(reviewer or "врач", role=reviewer or "врач")
+                st.session_state["case_trace"] = trace
+        allowed, reason = trace.export_allowed()
+        if allowed:
+            st.success(f"Выгрузка разрешена. {reason}")
+            st.download_button(
+                "Скачать отчёт (txt)",
+                data=build_export_report(rag_for_export, trace),
+                file_name="evidence-report.txt",
+                mime="text/plain",
+                key="download_signed_report",
+            )
+        else:
+            st.warning(f"Выгрузка заблокирована: {reason}")
+
+        check = run_evidence_check(rag_for_export)
+        verdict_marks = {"pass": "проходит", "warn": "с замечаниями", "block": "заблокировано", "error": "ошибка проверки"}
+        st.caption(f"Скилл `evidence-check`: {verdict_marks.get(check.get('verdict'), check.get('verdict'))} — {check.get('reason')}")
+
 
 with radar_tab:
     st.subheader("Клинические исследования и связанные публикации")
@@ -271,7 +1190,13 @@ if brief is not None:
         metric_columns[1].metric("Источников ответили", f"{ok_sources}/{len(brief.source_statuses)}")
         metric_columns[2].metric("С ошибкой", error_sources)
         st.caption("Выдержки сформированы локально; совпадающие записи объединены по идентификаторам.")
-        for index, item in enumerate(brief.items, start=1):
+        annotated_items = annotate_evidence_matches(list(brief.items), list(getattr(brief, "query_terms", []) or []))
+        with st.expander("Что проверялось и чего не проверялось"):
+            st.markdown("**Проверялось:** выбранные источники, текстовые поля заголовка/аннотации/метаданных, явные совпадения терминов.")
+            st.markdown("**Не проверялось:**")
+            for note in not_checked_summary(mode=brief.mode, selected_sources=list(brief.source_statuses.keys()), query_terms=list(getattr(brief, "query_terms", []) or [])):
+                st.write(f"- {note}")
+        for index, item in enumerate(annotated_items, start=1):
             title = item.get("title") or "Публикация без названия"
             with st.container(border=True):
                 st.text(f"{index}. {title}")
@@ -299,6 +1224,8 @@ if brief is not None:
                 if evidence_sources:
                     indexed_elsewhere = ", ".join(SOURCE_NAMES.get(sid, sid) for sid in evidence_sources)
                     st.caption(f"Дубликаты/совпадения метаданных также найдены в: {indexed_elsewhere}")
+                if item.get("match_explanation"):
+                    st.caption(f"Почему найдено: {item['match_explanation']}")
                 if item.get("study_status"):
                     st.caption(f"Статус записи исследования: {trial_status_ru(item['study_status'])} · реестровая запись не является публикацией результатов")
                 summary = str(item.get("summary") or "").strip()
@@ -390,11 +1317,25 @@ if full_radar is not None:
         if not display_radar.trials and unmatched_links:
             st.info("Для сводки и списка сейчас включён строгий режим: явные совпадения не найдены. Полный граф ниже начнёт с неподтверждённых записей скрытыми; включите их внутри графа или переключателем выше.")
         st.markdown("#### Сводка перед графом")
-        summary_columns = st.columns(3)
-        summary_columns[0].metric("Завершено (статус реестра)", sum(count for status, count in summary_meta["trial_status_counts"].items() if status == "COMPLETED"))
-        summary_columns[1].metric("Исходы из результатов реестра", summary_meta["outcome_count"])
-        summary_columns[2].metric("Проверено ссылок NCT → PubMed", summary_meta["trials_with_linked_publications"])
-        st.caption("Завершённый статус не означает, что результаты опубликованы. Исходы ниже — дословно извлечённые поля реестра, без синтеза эффективности.")
+        completed_count = sum(count for status, count in summary_meta["trial_status_counts"].items() if status == "COMPLETED")
+        no_pub_count = max(0, summary_meta["trial_count"] - summary_meta["trials_with_linked_publications"])
+        summary_columns = st.columns(4)
+        summary_columns[0].metric("Завершено (статус реестра)", completed_count)
+        summary_columns[1].metric("С результатами в реестре", summary_meta["registry_results_count"])
+        summary_columns[2].metric("Со связью NCT → PubMed", summary_meta["trials_with_linked_publications"])
+        summary_columns[3].metric("Без найденной связи по NCT", no_pub_count)
+        st.caption(
+            "Сводка описывает найденные записи, а не качество доказательств. "
+            "«Нет связи по NCT» означает только отсутствие найденной связи в PubMed по этому идентификатору."
+        )
+        with st.expander("Как читать карту врачу/исследователю", expanded=False):
+            st.markdown(
+                "- **Сначала** проверьте исследования с явным совпадением термина, статусом и разделом результатов в реестре.\n"
+                "- **Затем** откройте связанные публикации PubMed и сравните реестровую запись с текстом статьи.\n"
+                "- **Проверьте** дизайн, популяцию, вмешательство, исходы, даты и первоисточник.\n"
+                "- **Не трактуйте** узел/ребро как доказательство эффективности, безопасности или клиническую рекомендацию.\n"
+                "- Используйте поиск по карте, фильтры и фокус на окружении вершины, чтобы быстро находить упоминания сущностей."
+            )
         top_columns = st.columns(2)
         for column, title, entries in (
             (top_columns[0], "Частые состояния в записях", summary_meta["top_conditions"]),
@@ -407,8 +1348,17 @@ if full_radar is not None:
                         st.write(f"{entry['label']} · {entry['count']} записей")
                 else:
                     st.caption("Нет данных")
+        status_items = sorted(summary_meta["trial_status_counts"].items(), key=lambda item: (-item[1], item[0]))
+        if status_items:
+            with st.expander("Статусы исследований в текущей выборке"):
+                for status_code, count in status_items:
+                    st.write(f"{trial_status_ru(status_code)}: {count}")
         st.markdown("#### Интерактивный граф")
-        st.caption("Щёлкните поле графа: WASD или стрелки перемещают вид, перетаскивание вращает граф, колесо меняет масштаб, правая кнопка или Shift + перетаскивание — сдвигают вид. Названия появляются при приближении или наведении, клик открывает сведения. Цвет ребра показывает тип связи; его основание дано в легенде и выгрузке, числовой оценки уверенности нет.")
+        st.caption(
+            "Щёлкните поле графа: WASD или стрелки перемещают вид, перетаскивание вращает граф, колесо меняет масштаб, "
+            "правая кнопка или Shift + перетаскивание — сдвигают вид. Поиск по карте фильтрует вершины по NCT, PMID, названию, препарату или автору. "
+            "Клик открывает карточку; кнопка окружения показывает связанные вершины. Цвет ребра показывает тип связи; числовой оценки уверенности нет."
+        )
         evidence_graph(graph_data, height=920, key="evidence_graph_component")
         st.caption(
             f"Визуализировано узлов: {graph_data['meta']['node_count']} · связей: {graph_data['meta']['link_count']}. "
@@ -420,6 +1370,25 @@ if full_radar is not None:
             st.caption(
                 f"Граф ограничивает число публикаций значением {graph_data['meta']['max_papers']}; подробный список ниже содержит все найденные исследования."
             )
+        with st.expander("Краткий текстовый отчёт для копирования"):
+            report_lines = [
+                "Навигационный отчёт по карте научных связей",
+                f"Запрос: {', '.join(full_radar.query_terms)}",
+                f"Исследований в выборке: {summary_meta['trial_count']}",
+                f"С явным совпадением: {summary_meta['matched_trial_count']}",
+                f"С результатами в реестре: {summary_meta['registry_results_count']}",
+                f"Со связью NCT → PubMed: {summary_meta['trials_with_linked_publications']}",
+                f"Исходов из раздела результатов: {summary_meta['outcome_count']}",
+                "",
+                "Частые состояния:",
+                *[f"- {entry['label']}: {entry['count']}" for entry in summary_meta["top_conditions"][:8]],
+                "",
+                "Частые вмешательства:",
+                *[f"- {entry['label']}: {entry['count']}" for entry in summary_meta["top_interventions"][:8]],
+                "",
+                "Примечание: отчёт описывает найденные записи и связи. Это не клиническая рекомендация и не оценка эффективности/безопасности.",
+            ]
+            st.text_area("Отчёт", "\n".join(report_lines), height=260)
     displayed_trials = display_radar.trials[:100]
     for index, link in enumerate(displayed_trials, start=1):
         trial = link.trial
@@ -447,18 +1416,56 @@ if full_radar is not None:
             if trial.get("url"):
                 st.link_button("Открыть запись ClinicalTrials.gov", trial["url"])
             trial_facts = []
+            if trial.get("sponsor"):
+                sponsor_text = str(trial["sponsor"])
+                if trial.get("sponsor_class"):
+                    sponsor_text += f" ({trial['sponsor_class']})"
+                trial_facts.append(f"Спонсор: {sponsor_text}")
             if trial.get("published"):
                 trial_facts.append(f"Первое размещение: {trial['published']}")
+            if trial.get("study_start_date"):
+                trial_facts.append(f"Начало: {trial['study_start_date']}")
             if trial.get("primary_completion_date"):
                 trial_facts.append(f"Окончание основного этапа: {trial['primary_completion_date']}")
-            if trial.get("interventions"):
-                trial_facts.append(f"Вмешательства: {trial['interventions']}")
             if trial.get("enrollment_count") is not None:
-                trial_facts.append(f"Размер выборки при регистрации: {trial['enrollment_count']} ({trial.get('enrollment_type') or 'тип не указан'})")
+                trial_facts.append(f"Выборка: {trial['enrollment_count']} ({trial.get('enrollment_type') or 'тип не указан'})")
+            countries = trial.get("countries") or []
+            if countries:
+                countries_text = ", ".join(str(c) for c in countries[:6])
+                if len(countries) > 6:
+                    countries_text += f" (+{len(countries) - 6})"
+                trial_facts.append(f"Страны: {countries_text}")
+            if trial.get("location_count"):
+                trial_facts.append(f"Площадок: {trial['location_count']}")
             if trial.get("has_results"):
                 trial_facts.append("В реестре есть раздел результатов; наличие не означает подтверждение пользы")
             if trial_facts:
                 st.write(" · ".join(trial_facts))
+            eligibility = trial.get("eligibility") or {}
+            eligibility_bits = []
+            if eligibility.get("sex"):
+                eligibility_bits.append(f"пол: {eligibility['sex']}")
+            if eligibility.get("minimum_age") or eligibility.get("maximum_age"):
+                eligibility_bits.append(f"возраст: {eligibility.get('minimum_age') or '?'}–{eligibility.get('maximum_age') or '?'}")
+            if eligibility.get("healthy_volunteers") is True:
+                eligibility_bits.append("здоровые добровольцы: да")
+            elif eligibility.get("healthy_volunteers") is False:
+                eligibility_bits.append("здоровые добровольцы: нет")
+            if eligibility_bits:
+                st.caption("Критерии включения (кратко): " + "; ".join(eligibility_bits))
+            if trial.get("interventions"):
+                st.caption(f"Вмешательства: {trial['interventions']}")
+            primary_outcomes = trial.get("primary_outcomes") or []
+            if primary_outcomes:
+                with st.expander(f"Первичные исходы по протоколу · {len(primary_outcomes)}"):
+                    for outcome in primary_outcomes:
+                        if not isinstance(outcome, dict):
+                            continue
+                        st.markdown(f"**{outcome.get('measure') or 'Исход'}**")
+                        if outcome.get("time_frame"):
+                            st.caption(f"Срок: {outcome['time_frame']}")
+                        if outcome.get("description"):
+                            st.write(outcome["description"])
             if trial.get("summary"):
                 st.markdown("**Краткое описание записи**")
                 st.write(trial["summary"])

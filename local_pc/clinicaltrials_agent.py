@@ -93,6 +93,9 @@ def _to_item(study: dict) -> dict:
     conditions = protocol.get("conditionsModule") or {}
     design = protocol.get("designModule") or {}
     interventions = protocol.get("armsInterventionsModule") or {}
+    sponsor_module = protocol.get("sponsorCollaboratorsModule") or {}
+    contacts_locations = protocol.get("contactsLocationsModule") or {}
+    eligibility_module = protocol.get("eligibilityModule") or {}
     results_section = study.get("resultsSection") or {}
     outcome_measures = _outcome_items(results_section)
     enrollment = design.get("enrollmentInfo") or {}
@@ -109,6 +112,31 @@ def _to_item(study: dict) -> dict:
     summary = " ".join(str(description.get(key) or "").strip() for key in ("briefSummary", "detailedDescription") if description.get(key))
     if conditions_text:
         summary = f"Conditions: {conditions_text}. {summary}".strip()
+    lead_sponsor = sponsor_module.get("leadSponsor") or {}
+    sponsor_name = str(lead_sponsor.get("name") or "").strip()
+    sponsor_class = str(lead_sponsor.get("class") or "").strip()
+    locations = contacts_locations.get("locations") or []
+    countries = sorted({str(loc.get("country") or "").strip() for loc in locations if isinstance(loc, dict) and loc.get("country")})
+    eligibility = {
+        "sex": str(eligibility_module.get("sex") or "").strip(),
+        "minimum_age": str(eligibility_module.get("minimumAge") or "").strip(),
+        "maximum_age": str(eligibility_module.get("maximumAge") or "").strip(),
+        "healthy_volunteers": eligibility_module.get("healthyVolunteers"),
+        "std_ages": [str(age) for age in (eligibility_module.get("stdAges") or []) if age],
+    }
+    primary_outcomes = []
+    for outcome in (protocol.get("outcomesModule") or {}).get("primaryOutcomes") or []:
+        if not isinstance(outcome, dict):
+            continue
+        measure = str(outcome.get("measure") or "").strip()
+        if measure:
+            primary_outcomes.append({
+                "measure": measure,
+                "time_frame": str(outcome.get("timeFrame") or "").strip(),
+                "description": str(outcome.get("description") or "").strip(),
+            })
+        if len(primary_outcomes) >= 5:
+            break
     return {
         "source": SOURCE_ID,
         "identifier": f"clinicaltrials:{nct_id}" if nct_id else SOURCE_ID,
@@ -129,10 +157,18 @@ def _to_item(study: dict) -> dict:
         ],
         "interventions": treatment_names,
         "primary_completion_date": _date((status.get("primaryCompletionDateStruct") or {}).get("date")),
+        "study_start_date": _date((status.get("startDateStruct") or {}).get("date")),
+        "completion_date": _date((status.get("completionDateStruct") or {}).get("date")),
         "enrollment_count": enrollment.get("count"),
         "enrollment_type": str(enrollment.get("type") or ""),
         "has_results": study.get("hasResults") is True or bool(outcome_measures),
         "outcome_measures": outcome_measures,
+        "primary_outcomes": primary_outcomes,
+        "sponsor": sponsor_name,
+        "sponsor_class": sponsor_class,
+        "location_count": len(locations),
+        "countries": countries[:12],
+        "eligibility": eligibility,
     }
 
 
