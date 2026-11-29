@@ -998,3 +998,174 @@ def test_offline_demo_keeps_relevant_fragments_after_concept_filter():
     assert titles, "демо-корпус должен давать фрагменты"
     assert any("Metformin" in title or "сахарный диабет" in title for title in titles)
     assert result["records_dropped"] > 0
+
+
+# ------------------------------------ статус записи: «0 фрагментов при 54 записях»
+def test_pipeline_status_text_does_not_retire_every_record():
+    """Ровно этот сбой видел пользователь: 54 записи, 0 фрагментов в индексе.
+
+    Конвейер кладёт в поле ``status`` человеческую подпись («Резюме готово;
+    почта выключена»), а индекс считал статусом редакции любое значение и
+    выбрасывал все фрагменты.
+    """
+    records = [
+        {
+            "identifier": "pmid:1",
+            "title": "Metformin and cardiovascular outcomes",
+            "abstract": "Metformin reduced major cardiovascular events in type 2 diabetes.",
+            "source": "pubmed",
+            "url": "https://e.org/1",
+            "status": "Резюме готово; почта выключена",
+        },
+        {
+            "identifier": "kr:1",
+            "title": "Клиническая рекомендация: сахарный диабет 2 типа",
+            "abstract": "Метформин рекомендован как препарат первой линии.",
+            "source": "minzdrav",
+            "url": "https://e.org/2",
+            "status": "Описание карточки, не резюме полного текста КР",
+        },
+    ]
+    index = build_index(records)
+    assert len(index.chunks) == 2
+    assert [hit["id"] for hit in index.search("metformin", top=2)]
+
+
+def test_retired_edition_is_still_excluded():
+    """Защита от старой редакции остаётся: она управляется явным статусом."""
+    active = {
+        "identifier": "kr:new",
+        "title": "Метформин и СКФ",
+        "abstract": "актуальная редакция",
+        "source": "minzdrav",
+        "url": "https://e.org/new",
+        "status": "active",
+    }
+    old = {**active, "identifier": "kr:old", "url": "https://e.org/old", "status": "retired"}
+    index = build_index([active, old])
+    assert [chunk.id for chunk in index.chunks] == ["kr:new#1"]
+    assert [chunk.id for chunk in build_index([active, old], include_retired=True).chunks] == [
+        "kr:new#1",
+        "kr:old#1",
+    ]
+
+
+def test_edition_status_falls_back_to_active_for_unknown_labels():
+    from evidence_index import edition_status
+
+    assert edition_status({"status": "Резюме готово"}) == "active"
+    assert edition_status({"status": None, "registry_status": "Действует"}) == "действует"
+    assert edition_status({}) == "active"
+
+
+# ------------------------------------------- второй поиск: запросы формулирует модель
+def test_model_terms_are_parsed_and_sanitized():
+    answer = (
+        "1. Metformin cardiovascular outcomes\n"
+        '2) metformin" OR "cancer\n'
+        "OR 11\n"
+        "NONE\n"
+    )
+    terms = evidence_rag.parse_synth_terms(answer)
+    assert terms[0] == "Metformin cardiovascular outcomes"
+    # Кавычки и служебные слова вырезаны: подмешать синтаксис источника нельзя.
+    assert terms[1] == "metformin OR cancer"
+    assert "OR 11" not in terms
+    assert all(len(term) <= evidence_rag.MAX_SYNTH_TERM_CHARS for term in terms)
+
+
+def test_model_answer_without_terms_is_not_used():
+    for answer in ("", "NONE", "   ", "1.\n2."):
+        assert evidence_rag.parse_synth_terms(answer) == []
+
+
+def test_second_search_adds_records_and_drops_duplicates(monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake_literature(terms, date_from, date_to, rows):
+        calls.append(list(terms))
+        if len(calls) == 1:
+            items = [
+                {"identifier": "pmid:1", "title": "Metformin and CVD", "abstract": "Metformin and CVD. " * 5,
+                 "source": "pubmed", "url": "https://e.org/1"}
+            ]
+        else:
+            items = [
+                {"identifier": "pmid:1", "title": "Metformin and CVD", "abstract": "dup",
+                 "source": "pubmed", "url": "https://e.org/1"},
+                {"identifier": "pmid:2", "title": "Metformin randomized trial",
+                 "abstract": "Metformin randomized trial in diabetes. " * 5,
+                 "source": "pubmed", "url": "https://e.org/2"},
+            ]
+        return {"items": items, "errors": [], "warnings": [], "source_statuses": {"pubmed": "ok"}}
+
+    monkeypatch.setattr(evidence_rag, "_collect_literature", fake_literature)
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_guidelines",
+        lambda *a, **k: {"items": [], "errors": [], "warnings": [], "source_statuses": {}},
+    )
+    monkeypatch.setattr(
+        evidence_rag,
+        "synthesize_query_terms",
+        lambda question, session_llm_config=None: {
+            "terms": ["metformin randomized trial"], "ok": True, "error": "", "kind": "ok", "model": "GigaChat-3-Pro",
+        },
+    )
+    result = evidence_rag.retrieve_fragments(
+        "Что известно о влиянии метформина?",
+        date_from=DAY,
+        date_to=DAY,
+        rows=5,
+        session_llm_config={"provider": "gigachat", "api_key": "k", "allow_remote": True},
+    )
+    assert calls == [["metformin", "метформин"], ["metformin randomized trial"]]
+    assert result["query_synth"]["ok"] is True
+    assert result["query_synth"]["new_records"] == 1
+    # Дубль не удвоил выдачу.
+    assert result["records_found"] == 2
+
+
+def test_second_search_is_off_when_no_model_configured(monkeypatch):
+    monkeypatch.setattr(
+        evidence_rag,
+        "synthesize_query_terms",
+        lambda *a, **k: pytest.fail("без конфигурации модели второй поиск не должен вызываться"),
+    )
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_literature",
+        lambda *a, **k: {"items": [], "errors": [], "warnings": [], "source_statuses": {}},
+    )
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_guidelines",
+        lambda *a, **k: {"items": [], "errors": [], "warnings": [], "source_statuses": {}},
+    )
+    result = evidence_rag.retrieve_fragments("метформин", date_from=DAY, date_to=DAY)
+    assert result["query_synth"]["ok"] is False
+
+
+def test_records_without_abstract_are_listed_instead_of_looking_like_nothing_found(monkeypatch):
+    """Записи есть, аннотаций нет: интерфейс должен показать хотя бы ссылки."""
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_literature",
+        lambda *a, **k: {
+            "items": [
+                {"identifier": "pmid:9", "title": "Metformin and CVD", "abstract": "",
+                 "source": "pubmed", "url": "https://e.org/9", "status": "Резюме готово"},
+            ],
+            "errors": [],
+            "warnings": [],
+            "source_statuses": {"pubmed": "ok"},
+        },
+    )
+    monkeypatch.setattr(
+        evidence_rag,
+        "_collect_guidelines",
+        lambda *a, **k: {"items": [], "errors": [], "warnings": [], "source_statuses": {}},
+    )
+    result = evidence_rag.retrieve_fragments("метформин", date_from=DAY, date_to=DAY)
+    assert result["fragments"], "из названия тоже собирается цитируемый фрагмент"
+    assert result["found_records"][0]["url"] == "https://e.org/9"

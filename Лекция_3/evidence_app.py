@@ -986,6 +986,14 @@ with rag_tab:
             key="rag_use_llm",
             help="Если выключить, помощник вернёт найденные фрагменты со ссылками и без пересказа — это baseline.",
         )
+    rag_use_model_queries = st.checkbox(
+        "Второй поиск: английские запросы формулирует модель",
+        value=True,
+        key="rag_model_queries",
+        help="Первый поиск строится из словаря проекта. Второй — модель переформулирует вопрос "
+        "в 3–5 английских запросов, и по ним делается дополнительный проход по источникам. "
+        "Наружу уходит только вопрос, без данных пациентов. Если модели нет — поиск работает как раньше.",
+    )
     if st.button("Найти и ответить", type="primary", key="run_rag"):
         try:
             with st.spinner("Ищу источники, отбираю фрагменты и готовлю ответ…"):
@@ -997,6 +1005,7 @@ with rag_tab:
                     session_llm_config=session_llm_config,
                     use_llm=rag_use_llm,
                     offline=rag_offline,
+                    use_model_queries=rag_use_model_queries,
                 )
         except ValueError as exc:
             st.error(str(exc))
@@ -1060,6 +1069,18 @@ with rag_tab:
             else:
                 st.warning(message)
 
+        # Второй поиск: что именно сформулировала модель и что это дало.
+        synth = rag.get("query_synth") or {}
+        if synth.get("ok"):
+            added = synth.get("new_records", 0)
+            st.caption(
+                f"Второй поиск (запросы от модели, {synth.get('model') or 'модель'}): "
+                + " · ".join(f"`{term}`" for term in synth["terms"][:5])
+                + f" — добавил записей: {added}."
+            )
+        elif synth.get("error") and synth.get("kind") not in {None, "off"}:
+            st.caption(f"Второй поиск не выполнен: {synth['error']}")
+
         st.markdown("### Ответ")
         answer_text = rag.get("answer") or "Ответ пуст."
         # Номера [1], [3] в ответе модели — это ссылки на выданные фрагменты.
@@ -1105,6 +1126,29 @@ with rag_tab:
                 )
                 for sentence in explanatory:
                     st.write(f"- {sentence}")
+
+        # Записи, которые не дали цитируемого фрагмента: у многих источников нет
+        # аннотации, и «ничего не найдено» было бы неправдой. Показываем их списком.
+        uncited_records = rag.get("found_records") or []
+        if uncited_records:
+            with st.expander(f"Найденные записи без аннотации ({len(uncited_records)})", expanded=True):
+                st.caption(
+                    "Эти записи источники вернули, но текста в них нет: только название и ссылка. "
+                    "Цитировать нечего, поэтому они не попали в контекст модели. Откройте первоисточник."
+                )
+                for record in uncited_records[:30]:
+                    title = record.get("title") or "Без названия"
+                    url = record.get("url") or ""
+                    meta = " · ".join(
+                        part
+                        for part in (
+                            SOURCE_NAMES.get(record.get("source", ""), record.get("source", "")),
+                            str(record.get("published") or ""),
+                            str(record.get("venue") or ""),
+                        )
+                        if part
+                    )
+                    st.markdown(f"- [{title}]({url})  \n  {meta}" if url else f"- {title}  \n  {meta}")
 
         if rag.get("fragments"):
             with st.expander(f"Что попало в контекст модели ({len(rag['fragments'])})", expanded=False):
