@@ -16,6 +16,16 @@ const NODE_COLORS = {
   intervention: "#C33472",
   condition: "#4E8700",
   outcome: "#0072CE",
+  // Карта противоречий
+  topic: "#7B1FA2",
+  claim: "#00695C",
+  // Граф цитирований: тип публикации, а не роль в графе
+  review: "#6A1B9A",
+  meta: "#4527A0",
+  rct: "#0072CE",
+  cohort: "#00838F",
+  case: "#8D6E63",
+  guideline: "#00695C",
 };
 const TYPE_LABELS = {
   trial: "Клиническое исследование",
@@ -24,6 +34,14 @@ const TYPE_LABELS = {
   intervention: "Вмешательство / препарат",
   condition: "Изучаемое состояние",
   outcome: "Исход / результат",
+  topic: "Тема расхождения",
+  claim: "Утверждение источника",
+  review: "Обзор",
+  meta: "Мета-анализ",
+  rct: "Рандомизированное исследование",
+  cohort: "Когортное исследование",
+  case: "Описание случая",
+  guideline: "Клиническая рекомендация",
 };
 const RELATION_LABELS = {
   trial_publication: "Точное совпадение NCT в PubMed",
@@ -33,6 +51,10 @@ const RELATION_LABELS = {
   registered_condition: "Состояние указано в реестре",
   reported_outcome: "Исход из раздела результатов реестра",
   cites: "Цитирование по OpenAlex",
+  topic_claim: "Утверждение относится к теме",
+  agrees: "Расхождение объяснимо",
+  contradicts: "Противоречит",
+  shared_reference: "Ссылка на работу вне выборки",
 };
 const RELATION_COLORS = {
   trial_publication: "#0072CE",
@@ -42,6 +64,10 @@ const RELATION_COLORS = {
   registered_condition: "#F57C00",
   reported_outcome: "#00A3A3",
   cites: "#303F9F",
+  topic_claim: "#9575CD",
+  agrees: "#2E7D32",
+  contradicts: "#C62828",
+  shared_reference: "#90A4AE",
 };
 
 function colorForNode(node) {
@@ -806,6 +832,7 @@ function createGraph(initialData) {
     termColorMap = raw?.meta?.query_term_colors || {};
     renderRelationLegend();
     const rawNodes = Array.isArray(raw?.nodes) ? raw.nodes : [];
+    const graphKind = raw?.meta?.kind || "evidence";
     const layoutTargets = {
       trial: { x: -540, y: 0, z: 0, level: 0 },
       paper: { x: 0, y: 0, z: 0, level: 1 },
@@ -813,9 +840,37 @@ function createGraph(initialData) {
       intervention: { x: -160, y: -430, z: 0, level: 1 },
       condition: { x: -160, y: 430, z: 0, level: 1 },
       outcome: { x: 0, y: 0, z: 380, level: 2 },
+      topic: { x: 0, y: 0, z: 0, level: 0 },
+      claim: { x: 0, y: 0, z: 0, level: 1 },
     };
+    // Оси не должны быть декоративными. Для каждого графа они означают своё,
+    // и это же подписано в интерфейсе над графом.
+    const yearRange = (() => {
+      const years = rawNodes.map((node) => Number(node.year)).filter((year) => Number.isFinite(year) && year > 1900);
+      if (!years.length) return null;
+      return { min: Math.min(...years), max: Math.max(...years) };
+    })();
+    function layoutFor(node) {
+      if (graphKind === "contradictions") {
+        // X — направление: сторонники расходятся влево и вправо от темы.
+        const side = node.type === "claim"
+          ? (node.direction === "positive" ? 1 : node.direction === "negative" ? -1 : 0)
+          : 0;
+        return { x: side * 430, y: node.type === "topic" ? 0 : 120, z: node.type === "topic" ? 0 : side * 160 };
+      }
+      if (graphKind === "citations") {
+        const side = node.direction === "positive" ? 1 : node.direction === "negative" ? -1 : 0;
+        const year = Number(node.year);
+        const y = yearRange && Number.isFinite(year)
+          ? ((year - yearRange.min) / Math.max(1, yearRange.max - yearRange.min) - 0.5) * 900
+          : 0;
+        const level = Number.isFinite(Number(node.level)) ? Number(node.level) : 1;
+        return { x: side * 380, y, z: (level - 1.5) * 300 };
+      }
+      return layoutTargets[node.type] || layoutTargets.paper;
+    }
     nodes = rawNodes.map((node) => {
-      const target = layoutTargets[node.type] || layoutTargets.paper;
+      const target = layoutFor(node);
       return { ...node, ...target, layoutX: target.x, layoutY: target.y, layoutZ: target.z };
     });
     nodeById = new Map(nodes.map((node) => [node.id, node]));
@@ -849,6 +904,10 @@ function createGraph(initialData) {
       if (link.type === "trial_publication") return 320;
       if (["authored_by", "author_name_unmatched"].includes(link.type)) return 285;
       if (["registered_intervention", "registered_condition", "reported_outcome"].includes(link.type)) return 315;
+      if (link.type === "contradicts") return 300;
+      if (link.type === "topic_claim") return 260;
+      if (link.type === "agrees") return 340;
+      if (link.type === "shared_reference") return 220;
       return 245;
     }).strength(0.24);
     const chargeForce = forceManyBody()
@@ -859,9 +918,9 @@ function createGraph(initialData) {
       .force("link", linkForce)
       .force("charge", chargeForce)
       .force("center", forceCenter(0, 0, 0))
-      .force("type-level-x", forceX((node) => node.layoutX).strength(0.075))
-      .force("branch-y", forceY((node) => node.layoutY).strength(0.065))
-      .force("depth-z", forceZ((node) => node.layoutZ).strength(0.045))
+      .force("type-level-x", forceX((node) => node.layoutX).strength(graphKind === "evidence" ? 0.075 : 0.16))
+      .force("branch-y", forceY((node) => node.layoutY).strength(graphKind === "evidence" ? 0.065 : 0.16))
+      .force("depth-z", forceZ((node) => node.layoutZ).strength(graphKind === "evidence" ? 0.045 : 0.12))
       .force("collision", forceCollide((node) => nodeRadius(node) + 34).iterations(nodes.length > 1500 ? 1 : 3))
       .alphaDecay(nodes.length > 5000 ? 0.06 : nodes.length > 1500 ? 0.045 : 0.035)
       .alphaMin(nodes.length > 3000 ? 0.02 : nodes.length > 800 ? 0.008 : 0.001)

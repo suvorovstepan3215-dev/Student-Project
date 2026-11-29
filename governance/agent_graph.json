@@ -145,6 +145,36 @@
       "type": "action",
       "color": "#2F6F4E",
       "decision": "allow"
+    },
+    {
+      "id": "agent:evidence_check",
+      "label": "evidence_check",
+      "type": "agent",
+      "color": "#4A5B8C",
+      "details": "Проверка прослеживаемости ответа; блокирует выгрузку при расхождении",
+      "properties": "A: недоверенный текст",
+      "closed_by": ""
+    },
+    {
+      "id": "action:verify_answer",
+      "label": "verify_answer",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:block_export",
+      "label": "block_export",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
+    },
+    {
+      "id": "action:read_artifact",
+      "label": "read_artifact",
+      "type": "action",
+      "color": "#2F6F4E",
+      "decision": "allow"
     }
   ],
   "links": [
@@ -351,14 +381,86 @@
       "target": "system:limit",
       "relation": "запрещено",
       "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "system:limit",
+      "relation": "останавливается_перед",
+      "relation_basis": "policy.yaml: human_in_the_loop"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:verify_answer",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: evidence_check.actions.verify_answer"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:block_export",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: evidence_check.actions.block_export"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:read_artifact",
+      "relation": "allow",
+      "relation_basis": "policy.yaml: evidence_check.actions.read_artifact"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:export_report",
+      "relation": "ask",
+      "relation_basis": "policy.yaml: evidence_check.actions.export_report"
+    },
+    {
+      "source": "action:export_report",
+      "target": "system:limit",
+      "relation": "требует_человека",
+      "relation_basis": "policy.yaml: ask"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:call_remote_model",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: evidence_check.actions.call_remote_model"
+    },
+    {
+      "source": "action:call_remote_model",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:write_patient_record",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: evidence_check.actions.write_patient_record"
+    },
+    {
+      "source": "action:write_patient_record",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
+    },
+    {
+      "source": "agent:evidence_check",
+      "target": "action:give_clinical_advice",
+      "relation": "deny",
+      "relation_basis": "policy.yaml: evidence_check.actions.give_clinical_advice"
+    },
+    {
+      "source": "action:give_clinical_advice",
+      "target": "system:limit",
+      "relation": "запрещено",
+      "relation_basis": "policy.yaml: deny"
     }
   ],
   "meta": {
     "release": "2026.11-evidence-navigator",
-    "agents": 3,
-    "actions": 16,
+    "agents": 4,
+    "actions": 19,
     "decisions": {
-      "allow": 11,
+      "allow": 14,
       "ask": 3,
       "deny": 2
     },

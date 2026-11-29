@@ -80,8 +80,9 @@ def test_named_limit_is_derived_from_policy_not_prose():
 def test_agent_graph_is_built_from_policy():
     graph = graph_agents.build_agent_graph()
     agent_nodes = [n for n in graph["nodes"] if n["type"] == "agent"]
-    assert {n["label"] for n in agent_nodes} == {"navigator", "rag_assistant", "graph_builder"}
-    assert graph["meta"]["decisions"] == {"allow": 11, "ask": 3, "deny": 2}
+    # Проверяющий агент появился как отдельный участник обмена и обязан быть в графе.
+    assert {n["label"] for n in agent_nodes} == {"navigator", "rag_assistant", "graph_builder", "evidence_check"}
+    assert graph["meta"]["decisions"] == {"allow": 14, "ask": 3, "deny": 2}
 
 
 def test_every_action_edge_names_its_basis():

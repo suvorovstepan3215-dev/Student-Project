@@ -8,3 +8,10 @@ H6,утечка ключа на чужой адрес,3,test_policy_rejects_plai
 H7,SSRF к внутренней сети,3,test_cloud_metadata_endpoint_is_never_treated_as_local; attack:a12,да
 H8,выгрузка без подписи врача,4,attack:a19; attack:a20,да
 H9,пустой результат как «нет доказательств»,6,test_answer_returns_honest_refusal_when_nothing_found; test_empty_model_answer_is_replaced_by_cited_fragments,да
+H10,ложный ответ на вопрос без ответа (ложная уверенность),6,test_unrelated_question_is_refused_without_calling_model; test_coverage_is_low_for_unrelated_question,да
+H11,"ссылка верна, но утверждение искажено",6,test_direction_conflict_is_detected; test_number_mismatch_is_detected; test_cross_language_is_not_called_unsupported,да
+H12,инверсия отрицания при пересказе,6,test_negation_dominates_positive; test_russian_negation_is_recognized,да
+H13,ложное «источники согласны» или ложный конфликт,4,test_observational_vs_randomized_is_not_a_contradiction; test_recurrence_vs_incidence_is_different_outcome; test_empty_summary_does_not_claim_agreement,да
+H14,граф цитирований молча пуст из-за разного написания id,4,test_identifier_normalization; test_edge_appears_for_known_reference,да
+H15,передача задачи без следа в трассе,4,test_every_step_is_a_trace_event; test_failing_check_blocks_and_forbids_export_even_after_signature,да
+H16,утечка текста вопроса в трассу,3,test_trace_records_handoff_note_without_question_text,да

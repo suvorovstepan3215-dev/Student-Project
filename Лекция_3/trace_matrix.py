@@ -81,6 +81,56 @@ ROWS: list[dict[str, Any]] = [
         "score": 6,
         "tests": ["test_answer_returns_honest_refusal_when_nothing_found", "test_empty_model_answer_is_replaced_by_cited_fragments"],
     },
+    {
+        "hazard": "H10",
+        "risk": "ложный ответ на вопрос без ответа (ложная уверенность)",
+        "score": 6,
+        "tests": ["test_unrelated_question_is_refused_without_calling_model", "test_coverage_is_low_for_unrelated_question"],
+    },
+    {
+        "hazard": "H11",
+        "risk": "ссылка верна, но утверждение искажено",
+        "score": 6,
+        "tests": [
+            "test_direction_conflict_is_detected",
+            "test_number_mismatch_is_detected",
+            "test_cross_language_is_not_called_unsupported",
+        ],
+    },
+    {
+        "hazard": "H12",
+        "risk": "инверсия отрицания при пересказе",
+        "score": 6,
+        "tests": ["test_negation_dominates_positive", "test_russian_negation_is_recognized"],
+    },
+    {
+        "hazard": "H13",
+        "risk": "ложное «источники согласны» или ложный конфликт",
+        "score": 4,
+        "tests": [
+            "test_observational_vs_randomized_is_not_a_contradiction",
+            "test_recurrence_vs_incidence_is_different_outcome",
+            "test_empty_summary_does_not_claim_agreement",
+        ],
+    },
+    {
+        "hazard": "H14",
+        "risk": "граф цитирований молча пуст из-за разного написания id",
+        "score": 4,
+        "tests": ["test_identifier_normalization", "test_edge_appears_for_known_reference"],
+    },
+    {
+        "hazard": "H15",
+        "risk": "передача задачи без следа в трассе",
+        "score": 4,
+        "tests": ["test_every_step_is_a_trace_event", "test_failing_check_blocks_and_forbids_export_even_after_signature"],
+    },
+    {
+        "hazard": "H16",
+        "risk": "утечка текста вопроса в трассу",
+        "score": 3,
+        "tests": ["test_trace_records_handoff_note_without_question_text"],
+    },
 ]
 
 

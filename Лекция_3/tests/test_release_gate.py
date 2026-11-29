@@ -15,6 +15,7 @@ GOOD = {
     "arms": {"baseline": {"recall": 0.55}, "hybrid": {"recall": 1.0}},
     "not_worse_than_baseline": True,
     "retired_filter_holds": True,
+    "refusal": {"threshold": 0.35, "refusal_rate_when_no_answer": 1.0, "false_refusal_rate": 0.05},
 }
 
 
@@ -25,7 +26,9 @@ def test_good_release_passes():
 
 
 def test_missing_recall_fails_and_says_why():
-    result = release_gate.check_candidate({"not_worse_than_baseline": True, "retired_filter_holds": True})
+    result = release_gate.check_candidate(
+        {"not_worse_than_baseline": True, "retired_filter_holds": True, "refusal": GOOD["refusal"]}
+    )
     assert result["passed"] is False
     assert any("recall" in r for r in result["reasons"])
 
@@ -52,6 +55,28 @@ def test_regression_against_previous_release_fails():
 
 def test_leaked_retired_edition_blocks_release():
     result = release_gate.check_candidate({**GOOD, "retired_filter_holds": False})
+    assert result["passed"] is False
+
+
+def test_release_that_stopped_refusing_is_blocked():
+    """Система, которая перестала отказываться, отвечает без опоры — это регресс."""
+    bad = {**GOOD, "refusal": {"threshold": 0.35, "refusal_rate_when_no_answer": 0.1}}
+    result = release_gate.check_candidate(bad)
+    assert result["passed"] is False
+    assert result["checks"]["refusal_rate"] is False
+
+
+def test_changed_refusal_threshold_is_blocked():
+    bad = {**GOOD, "refusal": {"threshold": 0.5, "refusal_rate_when_no_answer": 1.0}}
+    result = release_gate.check_candidate(bad)
+    assert result["checks"]["refusal_threshold_matches"] is False
+    assert result["passed"] is False
+
+
+def test_missing_refusal_metric_fails():
+    candidate = {key: value for key, value in GOOD.items() if key != "refusal"}
+    result = release_gate.check_candidate(candidate)
+    assert result["checks"]["refusal_available"] is False
     assert result["passed"] is False
 
 

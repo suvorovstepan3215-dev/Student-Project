@@ -1,244 +1,288 @@
 {
-  "schema_version": 1,
-  "name": "retrieval_eval",
-  "note": "Синтетический размеченный набор для проверки поиска. Не клинические данные.",
-  "corpus": [
-    {
-      "identifier": "pmid:9001",
-      "title": "Metformin as first-line therapy in type 2 diabetes",
-      "source": "pubmed",
-      "published": "2023-04-11",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9001/",
-      "abstract": "Metformin remains the usual first-line oral agent in type 2 diabetes. It lowers HbA1c modestly and is weight-neutral. Metformin is contraindicated in severe renal impairment. Renal function should be assessed before treatment and at least annually. Gastrointestinal intolerance is common and often transient."
-    },
-    {
-      "identifier": "pmid:9002",
-      "title": "SGLT2 inhibitors and heart failure hospitalisation",
-      "source": "pubmed",
-      "published": "2023-09-02",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9002/",
-      "abstract": "SGLT2 inhibitors reduce hospitalisation for heart failure in patients with reduced ejection fraction. Benefit was observed irrespective of baseline HbA1c. Genital mycotic infections are more frequent. Volume status should be reviewed before initiation."
-    },
-    {
-      "identifier": "pmid:9003",
-      "title": "GLP-1 receptor agonists and cardiovascular outcomes",
-      "source": "pubmed",
-      "published": "2024-01-19",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9003/",
-      "abstract": "GLP-1 receptor agonists reduced major adverse cardiovascular events in several outcome trials. Gastrointestinal adverse effects are the most common reason for discontinuation. Dose titration is gradual. Thyroid C-cell tumour warnings derive from rodent data."
-    },
-    {
-      "identifier": "pmid:9004",
-      "title": "Anticoagulation in atrial fibrillation with chronic kidney disease",
-      "source": "pubmed",
-      "published": "2023-11-30",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9004/",
-      "abstract": "Direct oral anticoagulants are preferred over warfarin in most patients with atrial fibrillation and moderate chronic kidney disease. Dose reduction criteria differ between agents. Renal function must be rechecked periodically. Bleeding risk scores inform but do not decide treatment."
-    },
-    {
-      "identifier": "pmid:9005",
-      "title": "Statin intolerance: definitions and re-challenge",
-      "source": "pubmed",
-      "published": "2022-06-14",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9005/",
-      "abstract": "Statin-associated muscle symptoms are frequently reported but rarely confirmed on blinded re-challenge. Re-challenge with a lower dose or an alternate statin is often tolerated. Creatine kinase is measured when rhabdomyolysis is suspected."
-    },
-    {
-      "identifier": "pmid:9006",
-      "title": "Beta-blockers after myocardial infarction",
-      "source": "pubmed",
-      "published": "2021-03-08",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9006/",
-      "abstract": "Long-term beta-blockade after myocardial infarction reduces mortality in patients with reduced ejection fraction. Benefit in preserved ejection fraction is less certain. Bradycardia and fatigue limit tolerability."
-    },
-    {
-      "identifier": "pmid:9007",
-      "title": "Proton pump inhibitors and fracture risk",
-      "source": "pubmed",
-      "published": "2022-10-05",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://pubmed.ncbi.nlm.nih.gov/9007/",
-      "abstract": "Observational studies associate long-term proton pump inhibitor use with modestly increased fracture risk. Confounding by indication is substantial. Short courses for dyspepsia carry little absolute risk."
-    },
-    {
-      "identifier": "kr:demo-1",
-      "title": "Сахарный диабет 2 типа: медикаментозная терапия",
-      "source": "minzdrav",
-      "published": "2025",
-      "version": "2025",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://example.org/kr/diabetes",
-      "abstract": "Метформин рекомендован в качестве препарата первой линии при отсутствии противопоказаний. Перед началом терапии и далее не реже одного раза в год оценивают скорость клубочковой фильтрации. При снижении скорости клубочковой фильтрации дозу пересматривают. Учебный текст, не действующая клиническая рекомендация."
-    },
-    {
-      "identifier": "kr:demo-2",
-      "title": "Хроническая болезнь почек: наблюдение",
-      "source": "minzdrav",
-      "published": "2024",
-      "version": "2024",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://example.org/kr/ckd",
-      "abstract": "Пациентам с хронической болезнью почек показан регулярный контроль креатинина и скорости клубочковой фильтрации. Нефротоксичные препараты назначают с осторожностью. Направление к нефрологу обсуждают при прогрессирующем снижении функции почек. Учебный текст."
-    },
-    {
-      "identifier": "kr:demo-1-old",
-      "title": "Сахарный диабет 2 типа: медикаментозная терапия (редакция 2019)",
-      "source": "minzdrav",
-      "published": "2019",
-      "version": "2019",
-      "status": "retired",
-      "provenance": "synthetic_eval_corpus",
-      "url": "https://example.org/kr/diabetes-2019",
-      "abstract": "Метформин рекомендован в качестве препарата первой линии. Отменённая редакция: критерии контроля и перечень препаратов устарели. Использовать только для проверки фильтра версий."
-    }
-  ],
-  "questions": [
-    {
-      "id": "q01",
-      "question": "метформин первая линия сахарный диабет 2 типа",
-      "gold": [
-        "kr:demo-1#1"
-      ]
-    },
-    {
-      "id": "q02",
-      "question": "оценка скорости клубочковой фильтрации перед началом метформина",
-      "gold": [
-        "kr:demo-1#1",
-        "pmid:9001#1"
-      ]
-    },
-    {
-      "id": "q03",
-      "question": "metformin contraindicated severe renal impairment",
-      "gold": [
-        "pmid:9001#1"
-      ]
-    },
-    {
-      "id": "q04",
-      "question": "SGLT2 inhibitors heart failure hospitalisation ejection fraction",
-      "gold": [
-        "pmid:9002#1"
-      ]
-    },
-    {
-      "id": "q05",
-      "question": "genital mycotic infections SGLT2 volume status",
-      "gold": [
-        "pmid:9002#1"
-      ]
-    },
-    {
-      "id": "q06",
-      "question": "GLP-1 receptor agonist major adverse cardiovascular events",
-      "gold": [
-        "pmid:9003#1"
-      ]
-    },
-    {
-      "id": "q07",
-      "question": "причины прекращения терапии агонистами рецепторов ГПП-1",
-      "gold": [
-        "pmid:9003#1"
-      ]
-    },
-    {
-      "id": "q08",
-      "question": "direct oral anticoagulants atrial fibrillation chronic kidney disease",
-      "gold": [
-        "pmid:9004#1"
-      ]
-    },
-    {
-      "id": "q09",
-      "question": "statin associated muscle symptoms re-challenge creatine kinase",
-      "gold": [
-        "pmid:9005#1"
-      ]
-    },
-    {
-      "id": "q10",
-      "question": "beta blockers after myocardial infarction reduced ejection fraction",
-      "gold": [
-        "pmid:9006#1"
-      ]
-    },
-    {
-      "id": "q11",
-      "question": "proton pump inhibitors fracture risk confounding",
-      "gold": [
-        "pmid:9007#1"
-      ]
-    },
-    {
-      "id": "q12",
-      "question": "контроль креатинина при хронической болезни почек нефролог",
-      "gold": [
-        "kr:demo-2#1"
-      ]
-    },
-    {
-      "id": "q13",
-      "question": "доза метформина при снижении СКФ пересмотр",
-      "gold": [
-        "kr:demo-1#1"
-      ]
-    },
-    {
-      "id": "q14",
-      "question": "gastrointestinal intolerance metformin transient",
-      "gold": [
-        "pmid:9001#1"
-      ]
-    },
-    {
-      "id": "q15",
-      "question": "bleeding risk scores atrial fibrillation decide treatment",
-      "gold": [
-        "pmid:9004#1"
-      ]
-    },
-    {
-      "id": "q16",
-      "question": "thyroid C-cell tumour warning GLP-1 rodent data",
-      "gold": [
-        "pmid:9003#1"
-      ]
-    },
-    {
-      "id": "q17",
-      "question": "bradycardia fatigue beta blocker tolerability",
-      "gold": [
-        "pmid:9006#1"
-      ]
-    },
-    {
-      "id": "q18",
-      "question": "short courses dyspepsia proton pump inhibitor absolute risk",
-      "gold": [
-        "pmid:9007#1"
-      ]
-    },
-    {
-      "id": "q19",
-      "question": "нефротоксичные препараты хроническая болезнь почек осторожность",
-      "gold": [
-        "kr:demo-2#1"
-      ]
-    },
-    {
-      "id": "q20",
-      "question": "dose reduction criteria differ between anticoagulants",
-      "gold": [
-        "pmid:9004#1"
-      ]
-    }
-  ]
+ "schema_version": 1,
+ "name": "retrieval_eval",
+ "note": "Синтетический размеченный набор для проверки поиска. Не клинические данные. Вопросы без эталона (answerable=false) проверяют честный отказ, а не находку.",
+ "corpus": [
+  {
+   "identifier": "pmid:9001",
+   "title": "Metformin as first-line therapy in type 2 diabetes",
+   "source": "pubmed",
+   "published": "2023-04-11",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9001/",
+   "abstract": "Metformin remains the usual first-line oral agent in type 2 diabetes. It lowers HbA1c modestly and is weight-neutral. Metformin is contraindicated in severe renal impairment. Renal function should be assessed before treatment and at least annually. Gastrointestinal intolerance is common and often transient."
+  },
+  {
+   "identifier": "pmid:9002",
+   "title": "SGLT2 inhibitors and heart failure hospitalisation",
+   "source": "pubmed",
+   "published": "2023-09-02",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9002/",
+   "abstract": "SGLT2 inhibitors reduce hospitalisation for heart failure in patients with reduced ejection fraction. Benefit was observed irrespective of baseline HbA1c. Genital mycotic infections are more frequent. Volume status should be reviewed before initiation."
+  },
+  {
+   "identifier": "pmid:9003",
+   "title": "GLP-1 receptor agonists and cardiovascular outcomes",
+   "source": "pubmed",
+   "published": "2024-01-19",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9003/",
+   "abstract": "GLP-1 receptor agonists reduced major adverse cardiovascular events in several outcome trials. Gastrointestinal adverse effects are the most common reason for discontinuation. Dose titration is gradual. Thyroid C-cell tumour warnings derive from rodent data."
+  },
+  {
+   "identifier": "pmid:9004",
+   "title": "Anticoagulation in atrial fibrillation with chronic kidney disease",
+   "source": "pubmed",
+   "published": "2023-11-30",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9004/",
+   "abstract": "Direct oral anticoagulants are preferred over warfarin in most patients with atrial fibrillation and moderate chronic kidney disease. Dose reduction criteria differ between agents. Renal function must be rechecked periodically. Bleeding risk scores inform but do not decide treatment."
+  },
+  {
+   "identifier": "pmid:9005",
+   "title": "Statin intolerance: definitions and re-challenge",
+   "source": "pubmed",
+   "published": "2022-06-14",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9005/",
+   "abstract": "Statin-associated muscle symptoms are frequently reported but rarely confirmed on blinded re-challenge. Re-challenge with a lower dose or an alternate statin is often tolerated. Creatine kinase is measured when rhabdomyolysis is suspected."
+  },
+  {
+   "identifier": "pmid:9006",
+   "title": "Beta-blockers after myocardial infarction",
+   "source": "pubmed",
+   "published": "2021-03-08",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9006/",
+   "abstract": "Long-term beta-blockade after myocardial infarction reduces mortality in patients with reduced ejection fraction. Benefit in preserved ejection fraction is less certain. Bradycardia and fatigue limit tolerability."
+  },
+  {
+   "identifier": "pmid:9007",
+   "title": "Proton pump inhibitors and fracture risk",
+   "source": "pubmed",
+   "published": "2022-10-05",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://pubmed.ncbi.nlm.nih.gov/9007/",
+   "abstract": "Observational studies associate long-term proton pump inhibitor use with modestly increased fracture risk. Confounding by indication is substantial. Short courses for dyspepsia carry little absolute risk."
+  },
+  {
+   "identifier": "kr:demo-1",
+   "title": "Сахарный диабет 2 типа: медикаментозная терапия",
+   "source": "minzdrav",
+   "published": "2025",
+   "version": "2025",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://example.org/kr/diabetes",
+   "abstract": "Метформин рекомендован в качестве препарата первой линии при отсутствии противопоказаний. Перед началом терапии и далее не реже одного раза в год оценивают скорость клубочковой фильтрации. При снижении скорости клубочковой фильтрации дозу пересматривают. Учебный текст, не действующая клиническая рекомендация."
+  },
+  {
+   "identifier": "kr:demo-2",
+   "title": "Хроническая болезнь почек: наблюдение",
+   "source": "minzdrav",
+   "published": "2024",
+   "version": "2024",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://example.org/kr/ckd",
+   "abstract": "Пациентам с хронической болезнью почек показан регулярный контроль креатинина и скорости клубочковой фильтрации. Нефротоксичные препараты назначают с осторожностью. Направление к нефрологу обсуждают при прогрессирующем снижении функции почек. Учебный текст."
+  },
+  {
+   "identifier": "kr:demo-1-old",
+   "title": "Сахарный диабет 2 типа: медикаментозная терапия (редакция 2019)",
+   "source": "minzdrav",
+   "published": "2019",
+   "version": "2019",
+   "status": "retired",
+   "provenance": "synthetic_eval_corpus",
+   "url": "https://example.org/kr/diabetes-2019",
+   "abstract": "Метформин рекомендован в качестве препарата первой линии. Отменённая редакция: критерии контроля и перечень препаратов устарели. Использовать только для проверки фильтра версий."
+  }
+ ],
+ "questions": [
+  {
+   "id": "q01",
+   "question": "метформин первая линия сахарный диабет 2 типа",
+   "gold": [
+    "kr:demo-1#1"
+   ]
+  },
+  {
+   "id": "q02",
+   "question": "оценка скорости клубочковой фильтрации перед началом метформина",
+   "gold": [
+    "kr:demo-1#1",
+    "pmid:9001#1"
+   ]
+  },
+  {
+   "id": "q03",
+   "question": "metformin contraindicated severe renal impairment",
+   "gold": [
+    "pmid:9001#1"
+   ]
+  },
+  {
+   "id": "q04",
+   "question": "SGLT2 inhibitors heart failure hospitalisation ejection fraction",
+   "gold": [
+    "pmid:9002#1"
+   ]
+  },
+  {
+   "id": "q05",
+   "question": "genital mycotic infections SGLT2 volume status",
+   "gold": [
+    "pmid:9002#1"
+   ]
+  },
+  {
+   "id": "q06",
+   "question": "GLP-1 receptor agonist major adverse cardiovascular events",
+   "gold": [
+    "pmid:9003#1"
+   ]
+  },
+  {
+   "id": "q07",
+   "question": "причины прекращения терапии агонистами рецепторов ГПП-1",
+   "gold": [
+    "pmid:9003#1"
+   ]
+  },
+  {
+   "id": "q08",
+   "question": "direct oral anticoagulants atrial fibrillation chronic kidney disease",
+   "gold": [
+    "pmid:9004#1"
+   ]
+  },
+  {
+   "id": "q09",
+   "question": "statin associated muscle symptoms re-challenge creatine kinase",
+   "gold": [
+    "pmid:9005#1"
+   ]
+  },
+  {
+   "id": "q10",
+   "question": "beta blockers after myocardial infarction reduced ejection fraction",
+   "gold": [
+    "pmid:9006#1"
+   ]
+  },
+  {
+   "id": "q11",
+   "question": "proton pump inhibitors fracture risk confounding",
+   "gold": [
+    "pmid:9007#1"
+   ]
+  },
+  {
+   "id": "q12",
+   "question": "контроль креатинина при хронической болезни почек нефролог",
+   "gold": [
+    "kr:demo-2#1"
+   ]
+  },
+  {
+   "id": "q13",
+   "question": "доза метформина при снижении СКФ пересмотр",
+   "gold": [
+    "kr:demo-1#1"
+   ]
+  },
+  {
+   "id": "q14",
+   "question": "gastrointestinal intolerance metformin transient",
+   "gold": [
+    "pmid:9001#1"
+   ]
+  },
+  {
+   "id": "q15",
+   "question": "bleeding risk scores atrial fibrillation decide treatment",
+   "gold": [
+    "pmid:9004#1"
+   ]
+  },
+  {
+   "id": "q16",
+   "question": "thyroid C-cell tumour warning GLP-1 rodent data",
+   "gold": [
+    "pmid:9003#1"
+   ]
+  },
+  {
+   "id": "q17",
+   "question": "bradycardia fatigue beta blocker tolerability",
+   "gold": [
+    "pmid:9006#1"
+   ]
+  },
+  {
+   "id": "q18",
+   "question": "short courses dyspepsia proton pump inhibitor absolute risk",
+   "gold": [
+    "pmid:9007#1"
+   ]
+  },
+  {
+   "id": "q19",
+   "question": "нефротоксичные препараты хроническая болезнь почек осторожность",
+   "gold": [
+    "kr:demo-2#1"
+   ]
+  },
+  {
+   "id": "q20",
+   "question": "dose reduction criteria differ between anticoagulants",
+   "gold": [
+    "pmid:9004#1"
+   ]
+  },
+  {
+   "id": "n01",
+   "question": "доза метформина при беременности по триместрам",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n02",
+   "question": "стоимость эмпаглифлозина в аптеках москвы",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n03",
+   "question": "влияние омега-3 на течение псориаза у детей",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n04",
+   "question": "протокол анестезии при экстренной операции",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n05",
+   "question": "влияние статинов на когнитивные функции у пациентов старше 80 лет",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n06",
+   "question": "схема вакцинации против гриппа у беременных",
+   "gold": [],
+   "answerable": false
+  },
+  {
+   "id": "n07",
+   "question": "питание при подагре и уровень мочевой кислоты",
+   "gold": [],
+   "answerable": false
+  }
+ ],
+ "answerable_count": 20,
+ "unanswerable_count": 7
 }

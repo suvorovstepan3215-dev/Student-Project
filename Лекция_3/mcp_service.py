@@ -398,3 +398,69 @@ def get_entity_neighbors(graph: dict, node_id: str = "", query: str = "", depth:
     sub_nodes = [node_by_id[nid] for nid in seen if nid in node_by_id]
     sub_links = [link for link in links if link.get("source") in seen and link.get("target") in seen]
     return {"focus_ids": sorted(focus_ids), "depth": depth, "nodes": sub_nodes, "links": sub_links}
+
+
+def find_contradictions_in_records(records: list, limit: int = 20) -> dict:
+    """Расхождения между источниками по одному вопросу.
+
+    Возвращает пары утверждений с цитатами и категорией сопоставимости. Это не
+    оценка качества исследований: «объяснимо» и «содержательное» — вывод правил
+    о дизайне, популяции и исходе.
+    """
+    from contradictions import find_contradictions, summarize
+
+    bounded_int(limit, "limit", 1, 50)
+    items = [dict(record) for record in (records or []) if isinstance(record, dict)]
+    found = find_contradictions(items, limit=limit)
+    return {
+        "contradictions": [item.as_dict(index=index) for index, item in enumerate(found)],
+        "summary": summarize(found),
+        "not_clinical_advice": True,
+        "limits": [
+            "Направление утверждения определяется лексическими правилами, а не моделью.",
+            "Одно утверждение на документ и на тему.",
+            "Пустой список означает «расхождений не найдено», а не «источники согласны».",
+        ],
+    }
+
+
+def build_contradiction_subgraph(records: list, limit: int = 20) -> dict:
+    """Граф расхождений: тема -> утверждения, рёбра «противоречит» / «согласуется»."""
+    from contradictions import build_contradiction_graph
+
+    bounded_int(limit, "limit", 1, 50)
+    items = [dict(record) for record in (records or []) if isinstance(record, dict)]
+    graph = build_contradiction_graph(items, max_claims=limit)
+    graph["not_clinical_advice"] = True
+    return graph
+
+
+def build_citation_subgraph(records: list, max_nodes: int = 200) -> dict:
+    """Граф цитирований: кто на кого опирается, с осями год/уровень/направление."""
+    from citation_graph import build_citation_graph, hub_summary
+
+    bounded_int(max_nodes, "max_nodes", 1, 500)
+    items = [dict(record) for record in (records or []) if isinstance(record, dict)]
+    graph = build_citation_graph(items, max_nodes=max_nodes)
+    graph["hubs"] = hub_summary(graph)
+    graph["not_clinical_advice"] = True
+    return graph
+
+
+def verify_answer_claims(answer: str, fragments: list) -> dict:
+    """Проверить, опирается ли каждое предложение на процитированный фрагмент.
+
+    Дополняет проверку существования ссылок: ссылка может быть верной, а
+    утверждение — искажённым. Ловятся инверсия отрицания, смена направления и
+    подмена числа; пересказ с другого языка помечается отдельно.
+    """
+    from claim_check import gate, verify_answer
+
+    if not isinstance(fragments, list) or not fragments:
+        return {"error": "нужен непустой список фрагментов с полями rank и text", "passed": False}
+    result = verify_answer(str(answer or ""), [fragment for fragment in fragments if isinstance(fragment, dict)])
+    allowed, reasons = gate(result)
+    result["gate_passed"] = allowed
+    result["gate_reasons"] = reasons
+    result["not_clinical_advice"] = True
+    return result

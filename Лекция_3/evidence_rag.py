@@ -17,14 +17,38 @@ import re
 from datetime import date
 from typing import Any, Sequence
 
-from drug_entity import CURATED_DRUGS, resolve_drug_entity
-from evidence_index import build_index, check_citations
+from claim_check import verify_answer
+from drug_entity import CURATED_DRUGS, expand_class_terms, resolve_drug_entity, resolve_term_class
+from evidence_index import _query_terms, build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, chat_completion
 
 MAX_CONTEXT_CHARS = 6000
 MAX_CITED_FRAGMENTS = 8
 MIN_FRAGMENT_CHARS = 40
+
+# Порог лексической опоры. Зафиксирован в governance/release.yaml и проверен
+# кривой в eval_retrieval.py: при 0.35 отклонено 100% неотвечаемых вопросов
+# ценой 5% ложных отказов. Менять «под результат» нельзя — только новым релизом.
+REFUSAL_THRESHOLD = 0.35
+
+
+def support_score(fragments: Sequence[dict[str, Any]], query_terms: Sequence[str]) -> float:
+    """Есть ли в найденном вообще то, о чём спросили.
+
+    Поиск всегда возвращает top-k. Если ответа в источниках нет, он вернёт
+    «лучшее из плохого», и врач получит уверенную выдачу по вопросу, которого
+    фрагмент не касается. Ложная уверенность хуже пустого экрана, поэтому
+    опора измеряется, а не предполагается.
+    """
+    terms = set(_query_terms(" ".join(query_terms)))
+    if not terms or not fragments:
+        return 1.0 if fragments else 0.0
+    best = 0.0
+    for fragment in fragments:
+        haystack = set(tokens(f"{fragment.get('title', '')} {fragment.get('text', '')}"))
+        best = max(best, len(terms & haystack) / len(terms))
+    return round(best, 3)
 
 
 def detect_drug_entities(question: str, limit: int = 3) -> list[dict[str, Any]]:
@@ -65,7 +89,13 @@ def build_query_terms(question: str, entities: Sequence[dict[str, Any]]) -> list
             text = str(value or "").strip()
             if text and text.casefold() not in {t.casefold() for t in terms}:
                 terms.append(text)
-    return terms[:5]
+    # Классы препаратов и термины вне МНН: «агонисты рецепторов ГПП-1» без этого
+    # не находит англоязычную литературу, и помощник отвечает «нет данных» там,
+    # где данные есть. Это ложноотрицательный ответ, а не мелкое неудобство.
+    for value in expand_class_terms(cleaned):
+        if value and value.casefold() not in {t.casefold() for t in terms}:
+            terms.append(value)
+    return terms[:8]
 
 
 def _collect_literature(terms: list[str], date_from: date, date_to: date, rows: int) -> dict[str, Any]:
@@ -127,6 +157,7 @@ def retrieve_fragments(
         raise ValueError("Число результатов на источник должно быть от 1 до 30.")
 
     entities = detect_drug_entities(question)
+    term_classes = resolve_term_class(question)
     terms = build_query_terms(question, entities)
 
     literature = _collect_literature(terms, date_from, date_to, int(rows))
@@ -142,10 +173,22 @@ def retrieve_fragments(
     errors = [*literature["errors"], *guidelines["errors"]]
     warnings = [*literature["warnings"], *guidelines["warnings"]]
 
+    support = support_score(fragments, terms)
+    refused = support < REFUSAL_THRESHOLD
+
     return {
         "question": question,
         "query_terms": terms,
+        "support": support,
+        "refused": refused,
+        "refusal_reason": (
+            f"В найденных фрагментах отражено {support:.0%} терминов запроса "
+            f"(порог {REFUSAL_THRESHOLD:.0%}). Скорее всего, в этих источниках ответа нет."
+            if refused
+            else ""
+        ),
         "entities": entities,
+        "term_classes": [{"id": c["id"], "label": c["label"]} for c in term_classes],
         "records_found": len(records),
         "chunks_indexed": len(index.chunks),
         "fragments": fragments,
@@ -194,6 +237,29 @@ def build_rag_messages(question: str, fragments: Sequence[dict[str, Any]]) -> li
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+EXPLANATORY = [
+    "во фрагментах нет",
+    "пересказ не выполняется",
+    "что можно сделать",
+    "найденные записи касаются",
+    "модель не используется",
+    "поиск не выполнен",
+    "во фрагментах отражено",
+]
+
+
+def is_explanatory(sentence: str) -> bool:
+    """Предложение описывает саму выдачу, а не медицинский факт.
+
+    Требовать ссылку на «пересказ не выполняется» бессмысленно: это мета-текст
+    о результате поиска. Посчитать его неподтверждённым — значит наказывать
+    систему за честный отказ. Но и молча пропускать нельзя: список маркеров
+    короткий и перечислен здесь, чтобы его можно было проверить глазами.
+    """
+    lowered = str(sentence or "").lower().replace("ё", "е")
+    return any(marker in lowered for marker in EXPLANATORY)
+
+
 def _fallback_answer(fragments: Sequence[dict[str, Any]]) -> str:
     """Deterministic, citation-correct answer used when no LLM is available."""
     if not fragments:
@@ -210,6 +276,28 @@ def _fallback_answer(fragments: Sequence[dict[str, Any]]) -> str:
     )
 
 
+def annotate_answer(result: dict[str, Any], fragments: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Единая проверка ответа: одна функция на все пути возврата.
+
+    Раньше проверка вызывалась в трёх местах по-разному, и путь отказа
+    возвращался раньше, чем считался итоговый вердикт. Одна функция убирает
+    это расхождение: проверка либо есть на всех путях, либо её нет нигде.
+    """
+    result["citation_check"] = check_citations(result["answer"], [f["rank"] for f in fragments])
+    checks = verify_answer(result["answer"], fragments)
+    checks["explanatory"] = [
+        verdict["sentence"] for verdict in checks["sentences"] if is_explanatory(verdict["sentence"])
+    ]
+    checks["problem_sentences"] = [
+        verdict
+        for verdict in checks["sentences"]
+        if verdict["verdict"] not in {"supported", "cross_language"} and not is_explanatory(verdict["sentence"])
+    ]
+    result["claim_check"] = checks
+    result["answer_trusted"] = bool(result["citation_check"]["ok"] and not checks["problem_sentences"])
+    return result
+
+
 def answer_with_rag(
     question: str,
     *,
@@ -224,6 +312,7 @@ def answer_with_rag(
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {
         **retrieved,
+        "is_refusal": False,
         "llm_used": False,
         "llm_error": "",
         "answer": "",
@@ -236,6 +325,38 @@ def answer_with_rag(
             "Во фрагментах нет ответа: по этому запросу релевантные источники не найдены. "
             "Уточните формулировку, добавьте МНН или английский эквивалент, расширьте диапазон дат."
         )
+        # «Не найдено» — проверяемое утверждение о выдаче, а не медицинский тезис.
+        annotate_answer(result, fragments)
+        result["answer_trusted"] = True
+        return result
+
+    if result.get("refused"):
+        # Отказ лучше ложной уверенности. Модель не вызывается намеренно: если
+        # опоры нет, пересказ только добавит уверенности там, где её быть не должно.
+        result["answer"] = (
+            "Во фрагментах нет ответа на этот вопрос. Найденные записи касаются темы лишь частично: "
+            f"в них отражено {result['support']:.0%} терминов запроса. Пересказ не выполняется намеренно, "
+            "чтобы не выдать частичное совпадение за ответ. "
+            "Что можно сделать: уточнить формулировку, указать МНН или класс препарата, "
+            "расширить диапазон дат или проверить другой источник."
+        )
+        result["llm_used"] = False
+        result["llm_error"] = "отказ: низкая лексическая опора найденных фрагментов"
+        result["is_refusal"] = True
+        result["citations"] = [
+            {
+                "n": fragment["rank"],
+                "id": fragment["id"],
+                "title": fragment["title"],
+                "url": fragment.get("url") or "",
+                "source": fragment.get("source") or "",
+                "published": fragment.get("published") or "",
+                "version": fragment.get("version") or "",
+                "snippet": fragment["text"][:400],
+            }
+            for fragment in fragments
+        ]
+        annotate_answer(result, fragments)
         return result
 
     if not use_llm:
@@ -268,8 +389,9 @@ def answer_with_rag(
             result["llm_error"] = f"Модель недоступна: {type(exc).__name__}"
             result["answer"] = _fallback_answer(fragments)
 
-    # Verification is independent of the model: it always runs.
-    result["citation_check"] = check_citations(result["answer"], [f["rank"] for f in fragments])
+    # Verification is independent of the model: it always runs. Two levels:
+    # do the cited fragments exist, and does each sentence actually rest on them.
+    annotate_answer(result, fragments)
     result["citations"] = [
         {
             "n": fragment["rank"],

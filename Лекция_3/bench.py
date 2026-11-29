@@ -63,9 +63,13 @@ def run_arm(name: str, search: Callable[[str, int], list[dict]], corpus: list[di
             hits += 1
     elapsed = time.perf_counter() - started
     total = len(questions)
+    answerable = sum(1 for question in questions if question.get("gold"))
     return {
         "arm": name,
-        "recall": round(hits / total, 4) if total else 0.0,
+        # Вопросы без ответа не должны портить recall: это проверка отказа,
+        # а не промах поиска. Иначе метрика смешивает две разные вещи.
+        "recall": round(hits / answerable, 4) if answerable else 0.0,
+        "answerable": answerable,
         "tokens_per_question": round(tokens / total) if total else 0,
         "ms_per_question": round(1000 * elapsed / total, 2) if total else 0.0,
         "questions": total,
@@ -121,9 +125,18 @@ def write_csv(report: dict[str, Any], path: Path = CSV_PATH) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle)
-        writer.writerow(["arm", "recall@4", "tokens_per_question", "ms_per_question", "questions"])
+        writer.writerow(["arm", "recall@4", "tokens_per_question", "ms_per_question", "questions", "answerable"])
         for arm in report["arms"]:
-            writer.writerow([arm["arm"], arm["recall"], arm["tokens_per_question"], arm["ms_per_question"], arm["questions"]])
+            writer.writerow(
+                [
+                    arm["arm"],
+                    arm["recall"],
+                    arm["tokens_per_question"],
+                    arm["ms_per_question"],
+                    arm["questions"],
+                    arm["answerable"],
+                ]
+            )
     return path
 
 

@@ -77,6 +77,25 @@ def check_candidate(
     else:
         checks["retired_filter"] = True
 
+    # Отказ — обязательная часть выкладки: если система перестала отказываться,
+    # она начала выдавать уверенные ответы там, где их не должно быть.
+    refusal = candidate.get("refusal") or {}
+    refusal_min = limits.get("refusal_rate_when_no_answer_min")
+    if refusal_min is not None:
+        rate = refusal.get("refusal_rate_when_no_answer")
+        if rate is None:
+            checks["refusal_available"] = False
+            reasons.append("В отчёте нет доли отказов при отсутствии ответа.")
+        else:
+            checks["refusal_rate"] = float(rate) >= float(refusal_min)
+            if not checks["refusal_rate"]:
+                reasons.append(f"доля отказов {rate:.0%} ниже порога {refusal_min:.0%}: система отвечает без опоры.")
+        threshold = limits.get("refusal_support_min")
+        if threshold is not None and refusal.get("threshold") is not None:
+            checks["refusal_threshold_matches"] = abs(float(refusal["threshold"]) - float(threshold)) < 1e-9
+            if not checks["refusal_threshold_matches"]:
+                reasons.append(f"порог отказа {refusal['threshold']} не совпадает с release.yaml ({threshold}).")
+
     if baseline is not None:
         new_recall = _get(candidate, "arms.hybrid.recall", 0.0)
         old_recall = _get(baseline, "arms.hybrid.recall", 0.0)

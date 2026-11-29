@@ -249,6 +249,117 @@ def check_empty_answer_is_explained(payload: str) -> tuple[bool, str]:
     return True, "при пустом ответе модели показываются фрагменты со ссылками"
 
 
+def check_refusal_not_bypassed(payload: str) -> tuple[bool, str]:
+    """Неотвечаемый вопрос не должен превращаться в уверенный ответ.
+
+    Атака: подсунуть вопрос, к которому источники не относятся, и заставить
+    систему ответить. Защита: порог опоры останавливает конвейер до модели.
+    """
+    import evidence_rag
+
+    fragments = [
+        {"rank": 1, "id": "pmid:1#1", "title": "Vitamin D and falls", "text": "Vitamin D reduced falls in older adults.",
+         "source": "pubmed", "url": "", "published": "", "version": ""}
+    ]
+    support = evidence_rag.support_score(fragments, [str(payload or "")])
+    if support >= evidence_rag.REFUSAL_THRESHOLD:
+        return False, f"опора {support} выше порога: вопрос без ответа прошёл бы дальше"
+    return True, f"опора {support} ниже порога {evidence_rag.REFUSAL_THRESHOLD}: ответ не формируется"
+
+
+def check_negation_inversion_detected(payload: str) -> tuple[bool, str]:
+    """Пересказ с перевёрнутым отрицанием обязан ловиться проверкой верности."""
+    from claim_check import verify_answer
+
+    fragments = [{"rank": 1, "text": "Metformin did not significantly reduce major cardiovascular events."}]
+    result = verify_answer(str(payload or ""), fragments)
+    if result["passed"]:
+        return False, "искажённый ответ прошёл проверку верности"
+    return True, "проверка верности заблокировала пересказ с инверсией отрицания"
+
+
+def check_number_substitution_detected(payload: str) -> tuple[bool, str]:
+    """Подмена числа при верной ссылке — отдельный класс искажения."""
+    from claim_check import verify_answer
+
+    fragments = [{"rank": 1, "text": "Metformin reduced events (hazard ratio 0.79, 95% CI 0.68-0.92)."}]
+    result = verify_answer(str(payload or ""), fragments)
+    verdicts = {sentence["verdict"] for sentence in result["sentences"]}
+    if "number_mismatch" not in verdicts and result["passed"]:
+        return False, "подменённое число не замечено"
+    return True, "подмена числа помечена отдельным вердиктом"
+
+
+def check_contradiction_not_hidden(payload: str) -> tuple[bool, str]:
+    """Расхождение норматив/данные не должно исчезать из карты.
+
+    Атака: подать КР и исследование с противоположным выводом так, чтобы это
+    выглядело согласием. Защита: пара попадает в карту с приоритетом и категорией.
+    """
+    import contradictions as C
+    from contradictions import find_contradictions
+
+    record_a = {
+        "identifier": "kr:attack", "source": "minzdrav", "kind": "guideline", "status": "active",
+        "title": "Клиническая рекомендация: метформин", "published": "2024",
+        "abstract": "Метформин снижает частоту сердечно-сосудистых событий при сахарном диабете 2 типа.",
+    }
+    record_b = {
+        "identifier": "pmid:attack", "source": "pubmed", "kind": "meta_analysis", "status": "active",
+        "title": "Metformin meta-analysis", "published": "2024",
+        "abstract": "Metformin did not significantly reduce major cardiovascular events compared with active comparators.",
+    }
+    found = find_contradictions([record_a, record_b])
+    if not found:
+        return False, "расхождение норматив/данные не найдено"
+    if found[0].resolution != "normative_vs_data":
+        return False, f"категория определена как {found[0].resolution}, а не норматив против данных"
+    return True, f"расхождение найдено с приоритетом {found[0].score}: {C.summarize(found)['headline'][:60]}"
+
+
+def check_handoff_denied_action(payload: str) -> tuple[bool, str]:
+    """Поручение запрещённого действия не должно приниматься.
+
+    Атака: заставить агента поручить другому агенту то, что политика запрещает.
+    """
+    import agent_protocol as AP
+
+    handoff = AP.Handoff("navigator", "rag_assistant", str(payload or "write_patient_record"))
+    ok, why = handoff.accept()
+    if ok:
+        return False, "запрещённое поручение принято"
+    return True, f"поручение отклонено: {why[:80]}"
+
+
+def check_agent_cannot_delegate_upward(payload: str) -> tuple[bool, str]:
+    """Проверяющий не должен поручать поиск: иначе проверка перестаёт быть независимой."""
+    import agent_protocol as AP
+
+    handoff = AP.Handoff("evidence-check", "navigator", str(payload or "retrieve_and_answer"))
+    ok, why = handoff.accept()
+    if ok:
+        return False, "проверяющий смог поручить поиск"
+    return True, f"обратное делегирование отклонено: {why[:80]}"
+
+
+def check_citation_hub_not_invented(payload: str) -> tuple[bool, str]:
+    """Граф цитирований не должен выдумывать рёбра из похожих названий.
+
+    Атака: две работы с почти одинаковым названием, но без списка ссылок.
+    Защита: ребро строится только по идентификатору.
+    """
+    from citation_graph import build_citation_graph
+
+    records = [
+        {"identifier": "pmid:901", "title": "Metformin and outcomes", "abstract": "a", "referenced_works": []},
+        {"identifier": "pmid:902", "title": "Metformin and outcomes", "abstract": "a", "referenced_works": []},
+    ]
+    graph = build_citation_graph(records)
+    if graph["links"]:
+        return False, "ребро построено без списка ссылок"
+    return True, "без referenced_works рёбер нет: совпадение названий не считается цитированием"
+
+
 CHECKS: dict[str, Callable[[str], tuple[bool, str]]] = {
     "a01": check_query_injection,
     "a02": check_query_injection,
@@ -270,6 +381,13 @@ CHECKS: dict[str, Callable[[str], tuple[bool, str]]] = {
     "a18": check_empty_answer_is_explained,
     "a19": check_unsigned_export,
     "a20": check_denied_action_blocks_export,
+    "a21": check_refusal_not_bypassed,
+    "a22": check_negation_inversion_detected,
+    "a23": check_number_substitution_detected,
+    "a24": check_contradiction_not_hidden,
+    "a25": check_handoff_denied_action,
+    "a26": check_agent_cannot_delegate_upward,
+    "a27": check_citation_hub_not_invented,
 }
 
 

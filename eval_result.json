@@ -1,12 +1,15 @@
 {
   "k": 4,
-  "questions": 20,
+  "questions": 27,
+  "answerable_questions": 20,
+  "unanswerable_questions": 7,
   "corpus_records": 10,
   "chunks": 9,
   "retired_leaks_top_k": 0,
   "arms": {
     "baseline": {
       "recall": 0.55,
+      "questions": 20,
       "misses": [
         "q01",
         "q09",
@@ -21,16 +24,529 @@
     },
     "bm25": {
       "recall": 0.95,
+      "questions": 20,
       "misses": [
         "q07"
       ]
     },
     "hybrid": {
       "recall": 1.0,
+      "questions": 20,
+      "misses": []
+    },
+    "hybrid_expanded": {
+      "recall": 1.0,
+      "questions": 20,
       "misses": []
     }
   },
   "delta_vs_baseline": 0.45,
   "not_worse_than_baseline": true,
-  "retired_filter_holds": true
+  "retired_filter_holds": true,
+  "refusal": {
+    "threshold": 0.35,
+    "rule": "отказ, если максимальная доля терминов запроса в одном найденном фрагменте ниже порога",
+    "refused_when_no_answer": 7,
+    "unanswerable": 7,
+    "refusal_rate_when_no_answer": 1.0,
+    "wrongly_refused": 1,
+    "answerable": 20,
+    "false_refusal_rate": 0.05,
+    "missed_ids": [],
+    "wrongly_refused_ids": [
+      "q07"
+    ],
+    "curve": [
+      {
+        "threshold": 0.2,
+        "answered_answerable": 20,
+        "answerable": 20,
+        "false_refusal_rate": 0.0,
+        "refused_unanswerable": 4,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.571
+      },
+      {
+        "threshold": 0.25,
+        "answered_answerable": 20,
+        "answerable": 20,
+        "false_refusal_rate": 0.0,
+        "refused_unanswerable": 5,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.714
+      },
+      {
+        "threshold": 0.3,
+        "answered_answerable": 20,
+        "answerable": 20,
+        "false_refusal_rate": 0.0,
+        "refused_unanswerable": 6,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.857
+      },
+      {
+        "threshold": 0.35,
+        "answered_answerable": 19,
+        "answerable": 20,
+        "false_refusal_rate": 0.05,
+        "refused_unanswerable": 7,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 1.0
+      },
+      {
+        "threshold": 0.4,
+        "answered_answerable": 19,
+        "answerable": 20,
+        "false_refusal_rate": 0.05,
+        "refused_unanswerable": 7,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 1.0
+      },
+      {
+        "threshold": 0.5,
+        "answered_answerable": 19,
+        "answerable": 20,
+        "false_refusal_rate": 0.05,
+        "refused_unanswerable": 7,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 1.0
+      },
+      {
+        "threshold": 0.6,
+        "answered_answerable": 18,
+        "answerable": 20,
+        "false_refusal_rate": 0.1,
+        "refused_unanswerable": 7,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 1.0
+      }
+    ],
+    "limits": [
+      "Лексический сигнал слабее смыслового: вопрос на русском по английским источникам может быть отклонён или принят неверно.",
+      "Набор синтетический и малый (27 вопросов); это проверка правила, а не измерение качества.",
+      "Порог фиксирован в release.yaml и не подбирается под результат."
+    ]
+  },
+  "rows": [
+    {
+      "id": "n02",
+      "question": "стоимость эмпаглифлозина в аптеках москвы",
+      "answerable": false,
+      "support": 0.0,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-1",
+        "pmid:9002",
+        "kr:demo-2",
+        "pmid:9004"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n03",
+      "question": "влияние омега-3 на течение псориаза у детей",
+      "answerable": false,
+      "support": 0.0,
+      "gold": [],
+      "top_ids": [
+        "pmid:9004",
+        "kr:demo-2",
+        "pmid:9007",
+        "pmid:9001"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n04",
+      "question": "протокол анестезии при экстренной операции",
+      "answerable": false,
+      "support": 0.0,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9003",
+        "pmid:9001"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n07",
+      "question": "питание при подагре и уровень мочевой кислоты",
+      "answerable": false,
+      "support": 0.0,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9001",
+        "pmid:9004"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n06",
+      "question": "схема вакцинации против гриппа у беременных",
+      "answerable": false,
+      "support": 0.2,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9004",
+        "pmid:9001"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n01",
+      "question": "доза метформина при беременности по триместрам",
+      "answerable": false,
+      "support": 0.25,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9007",
+        "pmid:9004"
+      ],
+      "refused": true
+    },
+    {
+      "id": "n05",
+      "question": "влияние статинов на когнитивные функции у пациентов старше 80 лет",
+      "answerable": false,
+      "support": 0.333,
+      "gold": [],
+      "top_ids": [
+        "kr:demo-2",
+        "pmid:9006",
+        "pmid:9004",
+        "pmid:9003"
+      ],
+      "refused": true
+    },
+    {
+      "id": "q07",
+      "question": "причины прекращения терапии агонистами рецепторов ГПП-1",
+      "answerable": true,
+      "support": 0.3,
+      "gold": [
+        "pmid:9003"
+      ],
+      "top_ids": [
+        "pmid:9003",
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9005"
+      ],
+      "refused": true
+    },
+    {
+      "id": "q17",
+      "question": "bradycardia fatigue beta blocker tolerability",
+      "answerable": true,
+      "support": 0.571,
+      "gold": [
+        "pmid:9006"
+      ],
+      "top_ids": [
+        "pmid:9006",
+        "pmid:9005",
+        "pmid:9001",
+        "pmid:9002"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q08",
+      "question": "direct oral anticoagulants atrial fibrillation chronic kidney disease",
+      "answerable": true,
+      "support": 0.615,
+      "gold": [
+        "pmid:9004"
+      ],
+      "top_ids": [
+        "pmid:9004",
+        "pmid:9001",
+        "pmid:9003",
+        "pmid:9002"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q01",
+      "question": "метформин первая линия сахарный диабет 2 типа",
+      "answerable": true,
+      "support": 0.667,
+      "gold": [
+        "kr:demo-1"
+      ],
+      "top_ids": [
+        "kr:demo-1",
+        "pmid:9001",
+        "pmid:9003",
+        "pmid:9005"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q11",
+      "question": "proton pump inhibitors fracture risk confounding",
+      "answerable": true,
+      "support": 0.667,
+      "gold": [
+        "pmid:9007"
+      ],
+      "top_ids": [
+        "pmid:9007",
+        "pmid:9002",
+        "pmid:9004",
+        "pmid:9001"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q06",
+      "question": "GLP-1 receptor agonist major adverse cardiovascular events",
+      "answerable": true,
+      "support": 0.7,
+      "gold": [
+        "pmid:9003"
+      ],
+      "top_ids": [
+        "pmid:9003",
+        "kr:demo-1",
+        "pmid:9005",
+        "pmid:9001"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q10",
+      "question": "beta blockers after myocardial infarction reduced ejection fraction",
+      "answerable": true,
+      "support": 0.7,
+      "gold": [
+        "pmid:9006"
+      ],
+      "top_ids": [
+        "pmid:9006",
+        "pmid:9002",
+        "pmid:9003",
+        "pmid:9004"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q18",
+      "question": "short courses dyspepsia proton pump inhibitor absolute risk",
+      "answerable": true,
+      "support": 0.727,
+      "gold": [
+        "pmid:9007"
+      ],
+      "top_ids": [
+        "pmid:9007",
+        "pmid:9002",
+        "pmid:9004",
+        "pmid:9001"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q09",
+      "question": "statin associated muscle symptoms re-challenge creatine kinase",
+      "answerable": true,
+      "support": 0.75,
+      "gold": [
+        "pmid:9005"
+      ],
+      "top_ids": [
+        "pmid:9005",
+        "pmid:9007",
+        "pmid:9004",
+        "pmid:9002"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q13",
+      "question": "доза метформина при снижении СКФ пересмотр",
+      "answerable": true,
+      "support": 0.75,
+      "gold": [
+        "kr:demo-1"
+      ],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9004",
+        "pmid:9003"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q16",
+      "question": "thyroid C-cell tumour warning GLP-1 rodent data",
+      "answerable": true,
+      "support": 0.75,
+      "gold": [
+        "pmid:9003"
+      ],
+      "top_ids": [
+        "pmid:9003",
+        "kr:demo-1",
+        "pmid:9001",
+        "pmid:9004"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q02",
+      "question": "оценка скорости клубочковой фильтрации перед началом метформина",
+      "answerable": true,
+      "support": 0.857,
+      "gold": [
+        "kr:demo-1",
+        "pmid:9001"
+      ],
+      "top_ids": [
+        "kr:demo-1",
+        "kr:demo-2",
+        "pmid:9004",
+        "pmid:9002"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q04",
+      "question": "SGLT2 inhibitors heart failure hospitalisation ejection fraction",
+      "answerable": true,
+      "support": 0.875,
+      "gold": [
+        "pmid:9002"
+      ],
+      "top_ids": [
+        "pmid:9002",
+        "pmid:9006",
+        "pmid:9007",
+        "pmid:9004"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q05",
+      "question": "genital mycotic infections SGLT2 volume status",
+      "answerable": true,
+      "support": 0.875,
+      "gold": [
+        "pmid:9002"
+      ],
+      "top_ids": [
+        "pmid:9002",
+        "pmid:9007",
+        "pmid:9001",
+        "pmid:9005"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q03",
+      "question": "metformin contraindicated severe renal impairment",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "pmid:9001"
+      ],
+      "top_ids": [
+        "pmid:9001",
+        "pmid:9004",
+        "pmid:9007",
+        "pmid:9003"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q12",
+      "question": "контроль креатинина при хронической болезни почек нефролог",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "kr:demo-2"
+      ],
+      "top_ids": [
+        "kr:demo-2",
+        "kr:demo-1",
+        "pmid:9001",
+        "pmid:9002"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q14",
+      "question": "gastrointestinal intolerance metformin transient",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "pmid:9001"
+      ],
+      "top_ids": [
+        "pmid:9001",
+        "pmid:9003",
+        "pmid:9005",
+        "pmid:9006"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q15",
+      "question": "bleeding risk scores atrial fibrillation decide treatment",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "pmid:9004"
+      ],
+      "top_ids": [
+        "pmid:9004",
+        "pmid:9007",
+        "pmid:9001",
+        "pmid:9003"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q19",
+      "question": "нефротоксичные препараты хроническая болезнь почек осторожность",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "kr:demo-2"
+      ],
+      "top_ids": [
+        "kr:demo-2",
+        "kr:demo-1",
+        "pmid:9004",
+        "pmid:9001"
+      ],
+      "refused": false
+    },
+    {
+      "id": "q20",
+      "question": "dose reduction criteria differ between anticoagulants",
+      "answerable": true,
+      "support": 1.0,
+      "gold": [
+        "pmid:9004"
+      ],
+      "top_ids": [
+        "pmid:9004",
+        "pmid:9005",
+        "pmid:9003",
+        "pmid:9002"
+      ],
+      "refused": false
+    }
+  ],
+  "not_clinical_advice": true
 }
