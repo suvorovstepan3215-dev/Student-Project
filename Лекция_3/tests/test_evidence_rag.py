@@ -509,3 +509,178 @@ def test_chat_completion_sends_api_key_prefix_for_yandex(monkeypatch):
     )
     assert captured["url"] == "https://llm.api.cloud.yandex.net/v1/chat/completions"
     assert captured["headers"]["Authorization"] == "Api-Key yandex-secret"
+
+
+# ---------------------------------------------------------------- GigaChat (AI Studio)
+class _GigaResponse:
+    def __init__(self, payload, status_code=200, headers=None):
+        self._payload = payload
+        self.status_code = status_code
+        self.headers = headers or {}
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+GIGA_CONFIG = {
+    "provider": "gigachat",
+    "base_url": "https://api.aistudio.giga.chat/v1",
+    "model": "GigaChat-2-Pro",
+    "api_key": "giga-secret-key",
+    "allow_remote": True,
+}
+
+
+def test_gigachat_provider_resolves_to_ai_studio(monkeypatch):
+    for variable in ("LLM_BASE_URL", "LLM_MODEL", "GIGACHAT_API_KEY", "LLM_ALLOW_REMOTE"):
+        monkeypatch.delenv(variable, raising=False)
+    config = llm_client.resolve_llm_config(GIGA_CONFIG)
+    assert config["family"] == "gigachat"
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert config["auth_scheme"] == "bearer"  # ключ вставляется напрямую, без Api-Key
+    assert config["in_perimeter"] is False
+
+
+def test_gigachat_key_can_come_from_environment(monkeypatch):
+    for variable in ("LLM_BASE_URL", "LLM_MODEL", "LLM_ALLOW_REMOTE"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("GIGACHAT_API_KEY", "env-key")
+    config = llm_client.resolve_llm_config({"provider": "gigachat", "allow_remote": True})
+    assert config["api_key"] == "env-key"
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert config["model"] == "GigaChat-2-Pro"
+
+
+def test_gigachat_without_key_is_a_named_error(monkeypatch):
+    for variable in ("GIGACHAT_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(variable, raising=False)
+    with pytest.raises(llm_client.LLMNotConfigured) as error:
+        llm_client.resolve_llm_config({"provider": "gigachat", "allow_remote": True})
+    assert "GIGACHAT_API_KEY" in str(error.value)
+
+
+def test_gigachat_still_requires_explicit_remote_permission(monkeypatch):
+    monkeypatch.delenv("LLM_ALLOW_REMOTE", raising=False)
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config({**GIGA_CONFIG, "allow_remote": False})
+
+
+def test_chat_completion_sends_gigachat_request_shape(monkeypatch):
+    captured = {}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs["headers"]
+        captured["json"] = kwargs["json"]
+        return _GigaResponse(
+            {
+                "choices": [{"message": {"content": "Ответ по фрагментам."}}],
+                "model": "GigaChat-2-Pro:2.0.28.2",
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            }
+        )
+
+    monkeypatch.setattr(llm_client.requests, "post", fake_post)
+    result = llm_client.chat_completion([{"role": "user", "content": "вопрос"}], session_config=GIGA_CONFIG)
+    assert captured["url"] == "https://api.aistudio.giga.chat/v1/chat/completions"
+    assert captured["headers"]["Authorization"] == "Bearer giga-secret-key"
+    assert captured["json"]["model"] == "GigaChat-2-Pro"
+    assert captured["json"]["max_tokens"] == 900
+    assert result["text"] == "Ответ по фрагментам."
+    assert result["family"] == "gigachat"
+
+
+def test_rate_limit_error_is_explained_with_retry_after(monkeypatch):
+    body = {
+        "error": {
+            "code": "rate_limit_exceeded",
+            "message": "Превышен лимит запросов в минуту",
+            "request_id": "00000000-0000-0000-0000-000000000001",
+        }
+    }
+    monkeypatch.setattr(
+        llm_client.requests,
+        "post",
+        lambda *a, **k: _GigaResponse(body, status_code=429, headers={"Retry-After": "17"}),
+    )
+    with pytest.raises(llm_client.LLMUnavailable) as error:
+        llm_client.chat_completion([{"role": "user", "content": "x"}], session_config=GIGA_CONFIG)
+    message = str(error.value)
+    assert error.value.code == "rate_limit_exceeded"
+    assert "17 с" in message and "25 запросов" in message
+    assert "request_id" in message
+    assert "giga-secret-key" not in message
+
+
+def test_service_overload_is_not_called_a_bad_request(monkeypatch):
+    body = {"error": {"code": "service_overloaded", "message": "overloaded"}}
+    monkeypatch.setattr(llm_client.requests, "post", lambda *a, **k: _GigaResponse(body, status_code=503))
+    with pytest.raises(llm_client.LLMUnavailable) as error:
+        llm_client.chat_completion([{"role": "user", "content": "x"}], session_config=GIGA_CONFIG)
+    assert error.value.status == 503
+    assert "временно недоступен" in str(error.value)
+
+
+def test_bad_key_is_told_as_a_key_problem(monkeypatch):
+    monkeypatch.setattr(llm_client.requests, "post", lambda *a, **k: _GigaResponse({}, status_code=401))
+    with pytest.raises(llm_client.LLMUnavailable) as error:
+        llm_client.chat_completion([{"role": "user", "content": "x"}], session_config=GIGA_CONFIG)
+    assert "ключ" in str(error.value).lower()
+
+
+def test_ping_lists_models_and_checks_the_chosen_one(monkeypatch):
+    payload = {"data": [{"id": "GigaChat-2-Pro"}, {"id": "GigaChat-2-Max"}]}
+    captured = {}
+
+    def fake_get(url, **kwargs):
+        captured["url"] = url
+        captured["headers"] = kwargs["headers"]
+        return _GigaResponse(payload)
+
+    monkeypatch.setattr(llm_client.requests, "get", fake_get)
+    result = llm_client.ping(GIGA_CONFIG)
+    assert captured["url"] == "https://api.aistudio.giga.chat/v1/models"
+    assert captured["headers"]["Authorization"] == "Bearer giga-secret-key"
+    assert result["ok"] is True
+    assert result["models"] == ["GigaChat-2-Pro", "GigaChat-2-Max"]
+
+
+def test_ping_reports_a_model_missing_from_the_key(monkeypatch):
+    monkeypatch.setattr(
+        llm_client.requests,
+        "get",
+        lambda *a, **k: _GigaResponse({"data": [{"id": "GigaChat-2"}]}),
+    )
+    result = llm_client.ping(GIGA_CONFIG)
+    assert result["ok"] is False
+    assert "GigaChat-2-Pro" in result["reason"]
+
+
+def test_ping_reports_rate_limit_instead_of_crashing(monkeypatch):
+    monkeypatch.setattr(
+        llm_client.requests,
+        "get",
+        lambda *a, **k: _GigaResponse({"error": {"code": "rate_limit_exceeded"}}, status_code=429),
+    )
+    result = llm_client.ping(GIGA_CONFIG)
+    assert result["ok"] is False
+    assert "Слишком часто" in result["reason"]
+
+
+def test_rag_keeps_fragments_when_the_model_is_rate_limited(monkeypatch):
+    """429 не должен превращаться в пустой экран: фрагменты и ссылки остаются."""
+    monkeypatch.setattr(
+        evidence_rag,
+        "chat_completion",
+        lambda *a, **k: (_ for _ in ()).throw(
+            llm_client.LLMUnavailable("GigaChat: Слишком часто. Повторите через 12 с.", code="rate_limit_exceeded", status=429)
+        ),
+    )
+    _fake_retrieval(monkeypatch, [FRAGMENT])
+    result = evidence_rag.answer_with_rag("metformin", date_from=DAY, date_to=DAY)
+    assert result["llm_used"] is False
+    assert result["llm_error_code"] == "rate_limit_exceeded"
+    assert "12 с" in result["llm_error"]
+    assert result["answer"]

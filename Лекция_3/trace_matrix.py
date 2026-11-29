@@ -55,7 +55,7 @@ ROWS: list[dict[str, Any]] = [
         "hazard": "H5",
         "risk": "ПДн в трассе или у внешней модели",
         "score": 6,
-        "tests": ["attack:a03", "test_remote_endpoint_is_blocked_without_explicit_permission"],
+        "tests": ["attack:a03", "attack:a29", "test_remote_endpoint_is_blocked_without_explicit_permission"],
     },
     {
         "hazard": "H6",

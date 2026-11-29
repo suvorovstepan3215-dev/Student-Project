@@ -45,6 +45,13 @@ def test_export_requires_a_human():
         assert policy_check.can(agent, "export_report") == "ask", agent
 
 
+def test_domestic_model_also_requires_the_doctor():
+    """Даже российский сервис — это внешний вызов, а не локальная работа."""
+    assert policy_check.can("rag_assistant", "call_domestic_model") == "ask"
+    assert policy_check.can("rag_assistant", "call_local_model") == "allow"
+    assert "call_domestic_model" in policy_check.named_limit()["ask_actions"]
+
+
 def test_translation_out_of_the_perimeter_requires_the_doctor():
     """Текст статьи уходит во внешний сервис только по нажатию кнопки врачом."""
     assert policy_check.can("navigator", "translate_source_text") == "ask"
@@ -89,8 +96,9 @@ def test_agent_graph_is_built_from_policy():
     agent_nodes = [n for n in graph["nodes"] if n["type"] == "agent"]
     # Проверяющий агент появился как отдельный участник обмена и обязан быть в графе.
     assert {n["label"] for n in agent_nodes} == {"navigator", "rag_assistant", "graph_builder", "evidence_check"}
-    # Перевод добавил два действия навигатору: внешний перевод = ask, локальный = allow.
-    assert graph["meta"]["decisions"] == {"allow": 15, "ask": 4, "deny": 2}
+    # Перевод добавил навигатору два действия (ask + allow), GigaChat/Яндекс GPT —
+    # ещё одно ask у rag_assistant: внешняя модель всегда осознанное действие.
+    assert graph["meta"]["decisions"] == {"allow": 15, "ask": 5, "deny": 2}
 
 
 def test_every_action_edge_names_its_basis():
