@@ -751,3 +751,38 @@ def test_tls_check_reports_certificate_problem_without_network():
     result = llm_client.tls_check("http://localhost:1337/v1")
     assert result["ok"] is False
     assert "HTTPS" in result["reason"]
+
+
+def test_env_base_url_from_atomic_chat_cannot_hijack_gigachat(monkeypatch):
+    """Ровно этот сбой воспроизвёл пользователь: ключ GigaChat уходил на localhost:1337.
+
+    LLM_BASE_URL, оставшийся от локальной модели, не должен подменять адрес
+    облачного провайдера. Иначе «локальный сервер недоступен» выглядит как
+    проблема GigaChat, хотя запрос вообще не туда.
+    """
+    monkeypatch.setenv("LLM_BASE_URL", "http://localhost:1337/v1")
+    config = llm_client.resolve_llm_config(
+        {"provider": "gigachat", "api_key": "k", "model": "GigaChat-3-Lightning", "allow_remote": True}
+    )
+    assert config["base_url"] == "https://api.aistudio.giga.chat/v1"
+    assert config["family"] == "gigachat"
+    assert config["in_perimeter"] is False, "облачная модель не может считаться «в контуре»"
+
+    yandex = llm_client.resolve_llm_config(
+        {"provider": "yandex", "api_key": "k", "allow_remote": True}
+    )
+    assert yandex["base_url"] == "https://llm.api.cloud.yandex.net/v1"
+
+
+def test_explicit_session_base_url_still_wins(monkeypatch):
+    """Явный адрес из сессии не переписывается: сброс не должен мешать PROXY-развёртыванию."""
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    config = llm_client.resolve_llm_config(
+        {
+            "provider": "gigachat",
+            "api_key": "k",
+            "base_url": "https://gigachat-gateway.example.org/v1",
+            "allow_remote": True,
+        }
+    )
+    assert config["base_url"] == "https://gigachat-gateway.example.org/v1"

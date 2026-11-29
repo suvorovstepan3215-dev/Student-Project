@@ -184,7 +184,18 @@ def resolve_llm_config(session_config: dict[str, Any] | None = None) -> dict[str
         default_base = YANDEX_BASE_URL if provider == "yandex" else (
             GIGACHAT_BASE_URL if gigachat else REMOTE_DEFAULT_BASE_URL
         )
+        # Адрес берём из настроек или окружения, но проверяем на соответствие
+        # провайдеру: LLM_BASE_URL, оставшийся от Atomic Chat, увёл бы ключ
+        # GigaChat на localhost:1337, и это выглядело бы как «сервис недоступен».
         base_url = str(session.get("base_url") or os.getenv("LLM_BASE_URL") or default_base).strip()
+        placeholders = (
+            {"http://localhost:11434/v1", "http://127.0.0.1:11434/v1"} if not gigachat and provider != "yandex"
+            else set()
+        )
+        if provider in {"gigachat", "yandex"} and (
+            is_local_url(base_url) or base_url.rstrip("/") in placeholders
+        ):
+            base_url = default_base
         default_model = GIGACHAT_DEFAULT_MODEL if gigachat else (
             "" if provider == "yandex" else REMOTE_DEFAULT_MODEL
         )
@@ -269,33 +280,36 @@ def _network_reason(exc: Exception, cfg: dict[str, Any]) -> str:
 
     Раньше здесь было «Модель недоступна: ConnectionError», и это ничего не
     говорило: то же сообщение получали VPN, прокси, сертификат Минцифры и
-    отсутствующий локальный сервер. Теперь причина называется.
+    отсутствующий локальный сервер. Теперь причина называется, а цель сообщения
+    зависит от адреса: локальная модель или облачный сервис.
     """
     root = _root(exc)
     name = type(root).__name__
     text = str(root).lower()
-    host = str(cfg.get("base_url") or "")
-    local = is_local_url(host)
-    where = "локальный сервер модели" if local else "сервис модели"
+    local = is_local_url(str(cfg.get("base_url") or ""))
+    target = "Локальный сервер модели" if local else "Сервис модели"
 
     if isinstance(root, ssl.SSLError) or "ssl" in name.lower() or "certificate" in text:
         return (
-            f"TLS-соединение с {where} прервано ({name}). Возможные причины: нужен VPN или прокси "
+            f"{target}: TLS-соединение прервано ({name}). Возможные причины: нужен VPN или прокси "
             "для этого адреса, сеть блокирует соединение, либо не установлен корневой сертификат "
             "(для сервисов Сбера — сертификат НУЦ Минцифры). Проверьте тот же адрес командой curl."
         )
-    if isinstance(exc, (requests.Timeout,)) or "timed out" in text or "timeout" in name.lower():
-        return f"{where.capitalize()} не ответил вовремя. Проверьте сеть или увеличьте таймаут."
+    if isinstance(exc, requests.Timeout) or "timed out" in text or "timeout" in name.lower():
+        return f"{target}: не ответил вовремя. Проверьте сеть или увеличьте таймаут."
     if "proxy" in text:
-        return f"Прокси не пропустил запрос к {where} (HTTP_PROXY/HTTPS_PROXY). Проверьте настройки прокси."
+        return f"{target}: прокси не пропустил запрос (HTTP_PROXY/HTTPS_PROXY). Проверьте настройки прокси."
     if "name or service not known" in text or "getaddrinfo" in text or "nodename" in text:
-        return f"Имя {where} не разрешается в IP: нет DNS или нет сети."
+        return f"{target}: имя хоста не разрешается в IP — нет DNS или нет сети."
     if "refused" in text:
-        return (
-            f"Соединение с {where} отклонено. Если это локальная модель — она не запущена "
-            "(Atomic Chat / Ollama / llama.cpp), либо указан неверный порт."
-        )
-    return f"{where.capitalize()} недоступен ({name}). Проверьте адрес, сеть и доступность сервиса."
+        if local:
+            return (
+                "Локальный сервер модели не отвечает: соединение отклонено. Он не запущен "
+                "(Atomic Chat / Ollama / llama.cpp) либо указан неверный порт. "
+                "Для облачной модели это означало бы, что выбран адрес localhost — проверьте Base URL."
+            )
+        return f"{target}: соединение отклонено. Проверьте адрес, порт и доступность сервиса."
+    return f"{target}: недоступен ({name}). Проверьте адрес, сеть и доступность сервиса."
 
 
 # Человеческая расшифровка кодов AI Studio / GigaChat. Код приходит в
