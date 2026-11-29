@@ -76,6 +76,34 @@ for _entry in CURATED_DRUGS:
             _INDEX.setdefault(key, _entry)
 
 
+# Русские падежные окончания. Врач пишет «влияние метформина», а не «метформин»:
+# без этого словарь не узнавал препарат в косвенном падеже, и запрос уходил в
+# PubMed как целая русская фраза — то есть заведомо без результатов.
+_RU_ENDINGS = ("ами", "ями", "ов", "ев", "ой", "ей", "ом", "ем", "ах", "ях", "а", "я", "у", "ю", "е", "и", "ы")
+
+
+def _ru_forms(word: str) -> list[str]:
+    """Формы русского слова для поиска: исходная и с падежными окончаниями.
+
+    Это не морфология, а короткий список окончаний: он нужен, чтобы узнать
+    препарат в тексте вопроса, а не чтобы склонять произвольные слова.
+    """
+    value = _norm(word)
+    if not value or not re.fullmatch(r"[а-я\- ]+", value):
+        return [value] if value else []
+    forms = [value]
+    stem = value
+    for ending in _RU_ENDINGS:
+        if value.endswith(ending) and len(value) - len(ending) >= 4:
+            stem = value[: -len(ending)]
+            break
+    for ending in _RU_ENDINGS:
+        candidate = stem + ending
+        if candidate not in forms:
+            forms.append(candidate)
+    return forms
+
+
 def resolve_drug_entity(name: str) -> dict[str, Any]:
     """Resolve a drug name/synonym to a curated entity record.
 
@@ -100,6 +128,11 @@ def resolve_drug_entity(name: str) -> dict[str, Any]:
             "notes": ["Пустой запрос."],
         }
     entry = _INDEX.get(key)
+    if entry is None:
+        for form in _ru_forms(raw):
+            entry = _INDEX.get(form)
+            if entry is not None:
+                break
     if entry is None:
         # try partial match: query contained in synonym or vice versa
         for syn_key, candidate in _INDEX.items():
@@ -169,12 +202,56 @@ TERM_CLASSES: list[dict[str, Any]] = [
     {"id": "sodium", "label": "Натрий пищевой", "ru": ["натрий", "натрия", "поваренная соль", "соль", "ограничение соли"], "en": ["sodium", "salt", "sodium restriction", "dietary sodium"]},
 ]
 
+# Темы вне лекарств, которые врач пишет по-русски, а литература индексируется
+# по-английски. Без этих пар вопрос «влияние метформина на сердечно-сосудистые
+# исходы при диабете 2 типа» уходил в PubMed одной русской фразой — и находил
+# ровно ноль записей. Список короткий и проверяемый глазами; это не переводчик.
+CONDITION_CLASSES: list[dict[str, Any]] = [
+    {"id": "t2dm", "label": "Сахарный диабет 2 типа",
+     "ru": ["сахарный диабет 2 типа", "сахарного диабета 2 типа", "сахарном диабете 2 типа",
+            "диабет 2 типа", "диабета 2 типа", "диабете 2 типа", "сд 2 типа", "сд2", "т2дм"],
+     "en": ["type 2 diabetes", "type 2 diabetes mellitus", "diabetes mellitus type 2", "t2dm"]},
+    {"id": "t1dm", "label": "Сахарный диабет 1 типа",
+     "ru": ["сахарный диабет 1 типа", "сахарного диабета 1 типа", "диабет 1 типа", "сд 1 типа", "сд1"],
+     "en": ["type 1 diabetes", "type 1 diabetes mellitus", "t1dm"]},
+    {"id": "cvd", "label": "Сердечно-сосудистые исходы",
+     "ru": ["сердечно-сосудистые исходы", "сердечно-сосудистых исходов", "сердечно-сосудистые события",
+            "сердечно-сосудистых событий", "сердечно-сосудистый риск", "сердечно-сосудистые заболевания",
+            "сердечно-сосудистых заболеваний", "кардиоваскулярные события"],
+     "en": ["cardiovascular outcomes", "cardiovascular events", "major adverse cardiovascular events",
+            "cardiovascular disease", "cardiovascular risk", "mace"]},
+    {"id": "ckd", "label": "Хроническая болезнь почек",
+     "ru": ["хроническая болезнь почек", "хронической болезни почек", "хбп", "почечная недостаточность",
+            "функция почек", "функции почек"],
+     "en": ["chronic kidney disease", "ckd", "renal impairment", "kidney function", "renal function"]},
+    {"id": "obesity", "label": "Ожирение",
+     "ru": ["ожирение", "ожирения", "избыточная масса тела", "снижение веса", "похудение"],
+     "en": ["obesity", "weight loss", "body weight"]},
+    {"id": "af", "label": "Фибрилляция предсердий",
+     "ru": ["фибрилляция предсердий", "фибрилляции предсердий", "мерцательная аритмия"],
+     "en": ["atrial fibrillation"]},
+    {"id": "hf", "label": "Хроническая сердечная недостаточность",
+     "ru": ["хроническая сердечная недостаточность", "сердечная недостаточность", "хсн"],
+     "en": ["heart failure", "chronic heart failure"]},
+    {"id": "htn", "label": "Артериальная гипертензия",
+     "ru": ["артериальная гипертензия", "артериальной гипертензии", "артериальная гипертония",
+            "гипертония", "гипертензия", "аг"],
+     "en": ["hypertension", "arterial hypertension", "blood pressure"]},
+    {"id": "mortality", "label": "Смертность",
+     "ru": ["смертность", "смертности", "летальность", "общая смертность"],
+     "en": ["mortality", "all-cause mortality", "death"]},
+    {"id": "safety", "label": "Нежелательные явления",
+     "ru": ["нежелательные явления", "нежелательных явлений", "побочные эффекты", "побочных эффектов",
+            "безопасность", "переносимость"],
+     "en": ["adverse events", "adverse drug reactions", "safety", "tolerability"]},
+]
+
 CLASS_INDEX: dict[str, dict[str, Any]] = {}
 
 
 def _build_class_index() -> dict[str, dict[str, Any]]:
     index: dict[str, dict[str, Any]] = {}
-    for entry in TERM_CLASSES:
+    for entry in [*TERM_CLASSES, *CONDITION_CLASSES]:
         for term in [*entry["ru"], *entry["en"], entry["label"]]:
             index[_norm(term)] = entry
     return index
@@ -191,7 +268,7 @@ def resolve_term_class(text: str) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for entry in TERM_CLASSES:
+    for entry in [*TERM_CLASSES, *CONDITION_CLASSES]:
         if entry["id"] in seen:
             continue
         for term in [*entry["ru"], *entry["en"]]:

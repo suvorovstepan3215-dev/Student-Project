@@ -923,3 +923,78 @@ def test_non_citation_brackets_are_left_alone():
 
 def test_answer_without_citations_is_rendered_unchanged():
     assert evidence_rag.link_citations_markdown("Просто текст [1].", []) == "Просто текст [1]."
+
+
+# ------------------------------------------- запрос к источникам из вопроса врача
+QUESTION = "Что известно о влиянии метформина на сердечно-сосудистые исходы при диабете 2 типа?"
+
+
+def test_drug_is_recognised_in_an_indirect_case():
+    """Врач пишет «влияние метформина», а не «метформин».
+
+    Без этого препарат не распознавался, и вопрос целиком уходил в PubMed
+    одной русской фразой — то есть заведомо без результатов.
+    """
+    for probe in ("метформин", "метформина", "метформином", "при метформине", "Метформин"):
+        assert [entity["canonical_mnn"] for entity in evidence_rag.detect_drug_entities(probe)] == ["metformin"]
+
+
+def test_query_is_built_from_concepts_not_from_the_whole_sentence():
+    entities = evidence_rag.detect_drug_entities(QUESTION)
+    terms = evidence_rag.build_query_terms(QUESTION, entities)
+    assert entities and entities[0]["canonical_mnn"] == "metformin"
+    assert "metformin" in terms
+    assert "type 2 diabetes" in terms
+    assert "cardiovascular outcomes" in terms
+    # Главное: в источник не уходит вся русская фраза вопроса.
+    assert not any(term.strip().endswith("?") for term in terms)
+    assert all(len(term) <= 160 for term in terms)
+
+
+def test_pubmed_query_contains_english_concepts(monkeypatch):
+    from datetime import date as date_cls
+
+    import pubmed_agent
+
+    entities = evidence_rag.detect_drug_entities(QUESTION)
+    terms = evidence_rag.build_query_terms(QUESTION, entities)
+    query = pubmed_agent.build_query(terms, date_cls(2020, 1, 1), date_cls(2026, 1, 1))
+    assert '"metformin"[Title/Abstract]' in query
+    assert "cardiovascular" in query
+    assert "Что известно" not in query
+
+
+def test_records_unrelated_to_the_question_are_dropped():
+    entities = evidence_rag.detect_drug_entities(QUESTION)
+    concepts = evidence_rag.concept_groups(QUESTION, entities)
+    records = [
+        {"title": "Metformin and cardiovascular outcomes in type 2 diabetes", "abstract": "MACE reduced."},
+        {"title": "Vitamin D supplementation and falls", "abstract": "Vitamin D reduced falls."},
+        {"title": "SGLT2 inhibitors and renal outcomes", "abstract": "Chronic kidney disease."},
+    ]
+    filtered = evidence_rag.filter_by_concepts(records, concepts)
+    assert filtered["kept"] == 1
+    assert filtered["dropped"] == 2
+    assert filtered["records"][0]["title"].startswith("Metformin")
+    assert filtered["relaxed"] is False
+
+
+def test_filter_falls_back_to_drug_only_records_instead_of_an_empty_screen():
+    """Если строгий фильтр всё отсёк, лучше показать записи по препарату и сказать об этом."""
+    concepts = {"drugs": ["metformin"], "topics": ["cardiovascular outcomes"]}
+    records = [{"title": "Metformin pharmacokinetics", "abstract": "Absorption study."}]
+    filtered = evidence_rag.filter_by_concepts(records, concepts)
+    assert filtered["kept"] == 1
+    assert filtered["relaxed"] is True
+
+
+def test_offline_demo_keeps_relevant_fragments_after_concept_filter():
+    from datetime import date as date_cls
+
+    result = evidence_rag.retrieve_fragments(
+        evidence_rag.DEMO_RAG_QUESTION, date_from=date_cls(2020, 1, 1), date_to=date_cls(2026, 11, 25), offline=True
+    )
+    titles = [fragment["title"] for fragment in result["fragments"]]
+    assert titles, "демо-корпус должен давать фрагменты"
+    assert any("Metformin" in title or "сахарный диабет" in title for title in titles)
+    assert result["records_dropped"] > 0

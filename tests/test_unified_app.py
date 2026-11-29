@@ -166,3 +166,31 @@ def test_localhost_base_url_does_not_survive_a_switch_to_gigachat(monkeypatch):
     app.radio(key="rag_provider").set_value("gigachat").run(timeout=60)
     assert app.text_input(key="rag_base_url").value == "https://api.aistudio.giga.chat/v1"
     assert not app.exception, [error.message for error in app.exception]
+
+
+def test_zero_result_run_explains_what_was_searched(monkeypatch):
+    """Нулевая выдача не должна выглядеть как «система сломалась».
+
+    Пользователь получил 0 записей и не мог понять причину. Теперь видно, какие
+    понятия распознаны в вопросе и какие строки ушли в источники.
+    """
+    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=60)
+    app.session_state["rag_result"] = {
+        "question": "Что известно о влиянии метформина на сердечно-сосудистые исходы при диабете 2 типа?",
+        "query_terms": ["metformin", "type 2 diabetes", "cardiovascular outcomes"],
+        "concepts": {"drugs": ["metformin", "метформин"], "topics": ["type 2 diabetes"]},
+        "records_found": 0,
+        "records_dropped": 0,
+        "fragments": [],
+        "chunks_indexed": 0,
+        "support": 0.0,
+        "refused": False,
+        "answer": "Во фрагментах нет ответа.",
+        "citations": [],
+        "citation_check": {"ok": True, "coverage": 0.0, "unknown": [], "uncited": []},
+    }
+    app.run(timeout=60)
+    assert not app.exception, [error.message for error in app.exception]
+    assert any("Распознано в вопросе" in item.value for item in app.caption)
+    assert any("Ни один источник не вернул записей" in item.value for item in app.info)
+    assert any("запросом ушли в источники" in item.label for item in app.expander)
