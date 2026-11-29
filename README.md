@@ -178,7 +178,7 @@ requirements.txt               Общее окружение, включает �
 Полный прогон перед выкладкой:
 
 ```sh
-.venv/bin/python -m pytest -q Лекция_3/tests tests
+.venv/bin/python tools/run_all_tests.py
 .venv/bin/python Лекция_3/eval_retrieval.py --k 4
 .venv/bin/python Лекция_3/attack_runner.py
 .venv/bin/python Лекция_3/policy_check.py
