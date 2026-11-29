@@ -1,12 +1,24 @@
 """Интерфейс Streamlit для навигатора по медицинским доказательствам."""
 
+import json
 import os
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 
 import streamlit as st
 
 import translator
+from agent_protocol import describe_chain, run_case
+from citation_graph import build_citation_graph, hub_summary, shared_foundation
+from contradictions import (
+    build_contradiction_graph,
+    contradictions_for_question,
+    find_contradictions,
+)
+from contradictions import (
+    summarize as summarize_contradictions,
+)
 from evidence_graph import build_demo_evidence_graph, build_evidence_graph
 from evidence_graph_component import evidence_graph
 from evidence_labels import (
@@ -119,6 +131,8 @@ if date_from > date_to:
     compare_tab,
     rag_tab,
     radar_tab,
+    contradictions_tab,
+    citations_tab,
     control_tab,
 ) = st.tabs(
     [
@@ -128,6 +142,8 @@ if date_from > date_to:
         "Сравнение",
         "ИИ-помощник (RAG)",
         "Карта научных связей",
+        "Расхождения",
+        "Цитирования",
         "Контроль и подпись",
     ]
 )
@@ -231,6 +247,51 @@ def build_export_report(rag_result: dict, trace: TraceLog) -> str:
         f"Событий в трассе: {len(trace.events)} · подписано: {'да' if trace.signed else 'нет'}",
     ]
     return "\n".join(lines)
+
+
+DEMO_CORPUS = Path(__file__).resolve().parent.parent / "evalsets" / "demo_corpus.json"
+
+
+@st.cache_data(show_spinner=False, ttl=600)
+def demo_records() -> list[dict]:
+    """Синтетический набор для расхождений и цитирований.
+
+    Кэш не случаен: набор читается из файла и не меняется в течение сессии,
+    а парсинг графа на каждый rerun — заметная задержка при вращении мышью.
+    """
+    data = json.loads(DEMO_CORPUS.read_text(encoding="utf-8"))
+    return list(data["records"])
+
+
+def records_from_session() -> list[dict]:
+    """Записи, которые врач реально нашёл, плюс демонстрационный набор.
+
+    Расхождения ищутся по тому, что уже есть в сессии: иначе вкладка жила бы
+    отдельно от поиска. Демонстрационный набор добавляется, чтобы граф был
+    непустым до первого запроса, но он помечен как синтетический.
+    """
+    found: list[dict] = []
+    radar = st.session_state.get("evidence_radar")
+    if radar is not None:
+        for link in getattr(radar, "trials", []) or []:
+            trial = getattr(link, "trial", None) or {}
+            if trial:
+                found.append(
+                    {
+                        "identifier": trial.get("trial_id") or trial.get("nct_id") or "",
+                        "source": "clinicaltrials",
+                        "kind": "trial",
+                        "title": trial.get("title") or "Исследование",
+                        "abstract": trial.get("summary") or "",
+                        "published": str(trial.get("start_date") or ""),
+                        "url": trial.get("url") or "",
+                    }
+                )
+    brief = st.session_state.get("evidence_brief")
+    if brief is not None:
+        for item in getattr(brief, "items", []) or []:
+            found.append(dict(item) if isinstance(item, dict) else getattr(item, "__dict__", {}))
+    return []
 
 
 with literature_tab:
@@ -712,6 +773,183 @@ with rag_tab:
             for note in rag.get("not_checked", []):
                 st.write(f"- {note}")
 
+with contradictions_tab:
+    st.subheader("Где источники расходятся")
+    st.write(
+        "Поиск отвечает на вопрос «где написано». Эта вкладка отвечает на другой: "
+        "«а они согласны?». Две работы по одной теме — ещё не доказательство; две работы, "
+        "которые говорят противоположное, — клинически значимый факт, и его нельзя терять "
+        "в списке из двадцати ссылок."
+    )
+    st.warning(
+        "Направление утверждения определяется по лексическим правилам, а не моделью. "
+        "Это значит: правило можно проверить глазами, но оно ошибается на сложных формулировках. "
+        "Каждая пара показана двумя цитатами — читайте их, а не только метку."
+    )
+    records = records_from_session() + demo_records()
+    only_demo = not st.session_state.get("evidence_radar") and not st.session_state.get("evidence_brief")
+    if only_demo:
+        st.info(
+            "Пока показаны только синтетические записи для демонстрации. "
+            "Выполните поиск или постройте карту исследований — найденные записи добавятся сюда."
+        )
+    topics_text = st.text_input(
+        "Тема (необязательно): оставить только релевантные расхождения",
+        placeholder="метформин сердечно-сосудистые исходы",
+        key="contradiction_topic",
+    )
+    all_found = find_contradictions(records)
+    found = contradictions_for_question(topics_text, records) if topics_text.strip() else all_found
+    summary = summarize_contradictions(found)
+
+    cols = st.columns(4)
+    cols[0].metric("Расхождений", summary["total"])
+    cols[1].metric("Требуют решения", summary["needs_decision"])
+    cols[2].metric("Норматив против данных", summary["normative_vs_data"])
+    cols[3].metric("Объяснимы дизайном", summary["explained"])
+    st.caption(summary["headline"])
+
+    resolution_labels = {
+        "normative_vs_data": "норматив против данных",
+        "substantive": "содержательное",
+        "unexplained": "причина не определена",
+        "explained": "объяснимо дизайном",
+        "different_outcome": "разные исходы",
+    }
+    show = st.multiselect(
+        "Какие расхождения показывать",
+        list(resolution_labels),
+        default=["normative_vs_data", "substantive", "unexplained"],
+        format_func=lambda key: resolution_labels[key],
+        key="contradiction_filter",
+    )
+    visible = [item for item in found if item.resolution in show]
+
+    for index, item in enumerate(visible, start=1):
+        badge = resolution_labels.get(item.resolution, item.resolution)
+        with st.container(border=True):
+            st.markdown(f"**{index}. {item.topic_label}** · `{badge}` · приоритет {item.score:.2f}")
+            st.caption(item.explanation)
+            left, right = st.columns(2)
+            for column, side, sign in ((left, item.side_a, "A"), (right, item.side_b, "B")):
+                with column:
+                    direction = {
+                        "positive": "эффект есть",
+                        "negative": "эффекта нет",
+                        "increased_risk": "риск повышен",
+                    }.get(side.direction, side.direction)
+                    st.markdown(f"**{sign}: {direction}**")
+                    st.write(f"«{side.quote}»")
+                    meta = f"{SOURCE_NAMES.get(side.source, side.source)} · {side.published} · {side.kind or 'тип не указан'}"
+                    if side.url:
+                        st.markdown(f"[{side.title[:70]}]({side.url})  \n{meta}")
+                    else:
+                        st.markdown(f"{side.title[:70]}  \n{meta}")
+            if item.resolution == "normative_vs_data":
+                st.error(
+                    "Норматив и данные расходятся. Усреднять нельзя: решение о том, чему следовать, "
+                    "принимает врач и фиксирует в трассе."
+                )
+            elif item.resolution == "substantive":
+                st.warning("Сопоставимые исследования пришли к противоположным выводам.")
+            elif item.resolution == "unexplained":
+                st.info("Причина расхождения не определена. Читать как неопределённость, а не как конфликт.")
+            else:
+                st.caption("Расхождение объяснимо: сопоставление разных условий, а не конфликт доказательств.")
+
+    if not visible:
+        st.caption(
+            "Показать нечего: либо расхождений в выбранных категориях нет, либо фильтр их скрыл. "
+            "Пустой список означает «в этих фрагментах расхождений не найдено», а не «источники согласны»."
+        )
+
+    st.divider()
+    st.markdown("#### Граф расхождений")
+    st.caption(
+        "Оси графа несут смысл: по горизонтали утверждения расходятся в стороны — "
+        "справа «эффект есть», слева «эффекта нет». Тема в центре. "
+        "Красное ребро — противоречие, зелёное — объяснимое расхождение."
+    )
+    graph_data = build_contradiction_graph(records)
+    if graph_data["nodes"]:
+        evidence_graph(graph_data, height=720, key="contradiction_graph")
+        meta = graph_data["meta"]
+        st.caption(
+            f"Вершин: {meta['node_count']} · рёбер: {meta['link_count']} · тем: {meta['topic_count']} · "
+            f"утверждений: {meta['claim_count']}"
+        )
+    else:
+        st.info("Граф пуст: в этих фрагментах не нашлось утверждений с определённым направлением.")
+
+    with st.expander("Ограничения карты расхождений"):
+        st.write("- Направление определяется лексическими маркерами; ирония, сложный синтаксис и отрицание в придаточном предложении могут его сбить.")
+        st.write("- Одно утверждение на документ и на тему: в длинном тексте может быть несколько разных утверждений, здесь берётся первое найденное.")
+        st.write("- Список тем курируемый. Тема вне списка не попадёт в карту, и это не значит, что расхождений нет.")
+        st.write("- «Содержательное расхождение» — вывод правил о сопоставимости дизайна, а не экспертная оценка качества исследований.")
+
+with citations_tab:
+    st.subheader("Кто на кого опирается")
+    st.write(
+        "Карта связей показывает структуру темы. Эта вкладка показывает иерархию доказательств: "
+        "кто кого цитирует. Узел, на который ссылаются многие, — не «важный по мнению алгоритма», "
+        "а буквально тот, на кого сослались: это проверяется глазами."
+    )
+    st.info(
+        "Рёбра строятся только по идентификаторам из списка ссылок источника (OpenAlex referenced_works, DOI). "
+        "Если в записи нет списка ссылок, рёбер не будет — и это не значит, что работа никого не цитирует."
+    )
+    citation_records = records_from_session() + demo_records()
+    citation_graph = build_citation_graph(citation_records)
+    meta = citation_graph["meta"]
+
+    cols = st.columns(4)
+    cols[0].metric("Работ в графе", meta["node_count"])
+    cols[1].metric("Связей цитирования", meta["link_count"])
+    cols[2].metric("Со списком ссылок", meta["with_references"])
+    cols[3].metric("Максимум входящих", meta["max_incoming"])
+
+    if citation_graph["nodes"]:
+        st.caption(
+            "Оси: по вертикали год (свежее наверху), по глубине — уровень доказательности "
+            "(обзор и мета-анализ впереди, первичные работы сзади), по горизонтали — направление эффекта."
+        )
+        evidence_graph(citation_graph, height=760, key="citation_graph")
+    else:
+        st.info("В этих записях нет списков ссылок, поэтому рёбер не построить.")
+
+    hubs = hub_summary(citation_graph)
+    if hubs:
+        st.markdown("#### На что опираются чаще всего")
+        st.caption("Входящие ссылки считаются внутри этой выборки, а не в мире. Это не импакт-фактор.")
+        for hub in hubs:
+            year = f" · {hub['year']}" if hub.get("year") else ""
+            count = f" · цитирований в источнике: {hub['citation_count']}" if hub.get("citation_count") is not None else ""
+            st.write(f"- **{hub['label'][:90]}** — входящих ссылок: {hub['incoming']} · {hub['type']}{year}{count}")
+
+    if len(hubs) >= 2:
+        st.markdown("#### Общий фундамент")
+        st.caption(
+            "Если две работы опираются на одни и те же источники, их расхождение — спор о трактовке, "
+            "а не о фактах. Здесь показаны общие цитируемые работы для двух самых цитируемых внутри выборки."
+        )
+        left_id, right_id = hubs[0]["id"], hubs[1]["id"]
+        shared = shared_foundation(citation_graph, left_id, right_id)
+        if shared:
+            names = {node["id"]: node.get("label", node["id"]) for node in citation_graph["nodes"]}
+            for node_id in shared:
+                st.write(f"- {names.get(node_id, node_id)[:100]}")
+        else:
+            st.caption(
+                "Общих цитируемых работ в выборке нет. Это не значит, что их нет вообще: "
+                "учитываются только те ссылки, которые попали в загруженные записи."
+            )
+
+    with st.expander("Ограничения графа цитирований"):
+        st.write("- Ссылки приходят от источника; неполный список ссылок даёт неполный граф.")
+        st.write("- «Уровень доказательности» — грубая эвристика по типу публикации, а не оценка качества.")
+        st.write("- Входящие цитирования считаются внутри выборки; мировую цитируемость показывает только `cited_by_count` от источника.")
+        st.write("- Направление эффекта определяется лексикой, как и в карте расхождений.")
+
 with control_tab:
     st.subheader("Предел системы и подпись врача")
     st.write(
@@ -731,7 +969,51 @@ with control_tab:
         ))
     st.info(f"**Названный предел.** {policy_audit['named_limit']}")
 
-    with st.expander("Права агентов: разрешено / спросить / запрещено", expanded=True):
+    with st.expander("Кто кому что поручает (обмен между агентами)", expanded=True):
+        st.caption(
+            "Это не описание этапов обработки, а адресованные сообщения: у каждого есть отправитель, "
+            "получатель, задача и бюджет. Каждое сообщение пишется в трассу, поэтому в дереве ниже "
+            "видно, кто кому что поручил и кто отказал."
+        )
+        for step in describe_chain():
+            st.write(f"- `{step['from']}` → `{step['to']}`: {step['task']} — {step['role']}")
+        if st.button("Провести случай через цепочку агентов", key="run_handoff_demo"):
+            rag_for_chain = st.session_state.get("rag_result")
+            if not rag_for_chain:
+                st.warning("Сначала выполните запрос на вкладке «ИИ-помощник (RAG)».")
+            else:
+                chain_trace = TraceLog(case_id="case-handoff")
+                outcome = run_case(
+                    str(rag_for_chain.get("question") or ""),
+                    retrieve=lambda question: {"question": question, "fragments": rag_for_chain.get("fragments", [])},
+                    trace=chain_trace,
+                    check=lambda retrieved: {
+                        "passed": bool(rag_for_chain.get("answer_trusted")),
+                        "verdict": "pass" if rag_for_chain.get("answer_trusted") else "block",
+                        "reason": (
+                            "ссылки сходятся, утверждения опираются на фрагменты"
+                            if rag_for_chain.get("answer_trusted")
+                            else "проверка верности ссылок не пройдена"
+                        ),
+                    },
+                )
+                st.session_state["handoff_outcome"] = {
+                    "status": outcome["status"],
+                    "reason": outcome["reason"],
+                    "steps": outcome["steps"],
+                }
+                st.session_state["handoff_trace"] = chain_trace
+        outcome_view = st.session_state.get("handoff_outcome")
+        if outcome_view:
+            icons = {"ok": "цепочка пройдена", "blocked": "заблокировано проверкой", "refused": "агент отказался"}
+            st.markdown(f"**Итог:** {icons.get(outcome_view['status'], outcome_view['status'])} — {outcome_view['reason']}")
+            for step in outcome_view["steps"]:
+                st.write(
+                    f"- `{step['actor']}` · {step['action']} · {step['decision']}"
+                    + (f" · {step['note'][:110]}" if step.get("note") else "")
+                )
+
+    with st.expander("Права агентов: разрешено / спросить / запрещено", expanded=False):
         graph = agent_graph()
         for node in graph["nodes"]:
             if node["type"] != "agent":

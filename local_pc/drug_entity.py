@@ -143,6 +143,78 @@ def resolve_drug_entity(name: str) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Классы и немедикаментозные термины: то, чего не хватало единому словарю.
+#
+# Врач пишет «агонисты рецепторов ГПП-1», а в PubMed это GLP-1 receptor agonist.
+# Без этой таблицы русский вопрос по классу не находит англоязычную литературу —
+# поиск возвращает случайные записи, и помощник отвечает «нет данных» там, где
+# данные есть. Это не улучшение удобства, а исправление ложноотрицательного ответа.
+#
+# Термины вне лекарств (витамин D, омега-3, натрий) добавлены по той же причине:
+# это частые темы вопросов, и у них нет МНН, поэтому словарь МНН их не покрывал.
+# ---------------------------------------------------------------------------
+TERM_CLASSES: list[dict[str, Any]] = [
+    {"id": "glp1", "label": "Агонисты рецептора GLP-1", "ru": ["агонисты рецепторов гпп-1", "агонисты рецептора гпп-1", "агонист рецепторов гпп-1", "гпп-1", "гпп1", "агонисты гпп-1"], "en": ["glp-1 receptor agonist", "glp-1 receptor agonists", "glp1 agonist", "glp-1"]},
+    {"id": "sglt2", "label": "Ингибиторы SGLT2", "ru": ["ингибиторы sglt2", "ингибитор sglt2", "и-глифлозины", "глифлозины"], "en": ["sglt2 inhibitor", "sglt2 inhibitors", "sglt2"]},
+    {"id": "dpp4", "label": "Ингибиторы ДПП-4", "ru": ["ингибиторы дпп-4", "ингибитор дпп-4", "дпп-4", "глиптины"], "en": ["dpp-4 inhibitor", "dpp-4 inhibitors", "gliptin"]},
+    {"id": "statin", "label": "Статины", "ru": ["статины", "статин"], "en": ["statin", "statins"]},
+    {"id": "doac", "label": "Прямые оральные антикоагулянты", "ru": ["прямые оральные антикоагулянты", "поак", "прямые антикоагулянты", "доак"], "en": ["direct oral anticoagulant", "direct oral anticoagulants", "doac", "noac"]},
+    {"id": "ppi", "label": "Ингибиторы протонного насоса", "ru": ["ингибиторы протонного насоса", "ипн"], "en": ["proton pump inhibitor", "proton pump inhibitors", "ppi"]},
+    {"id": "betablocker", "label": "Бета-адреноблокаторы", "ru": ["бета-адреноблокаторы", "бета-блокаторы", "бета адреноблокаторы"], "en": ["beta-blocker", "beta blocker", "beta-blockers", "beta blockers"]},
+    {"id": "acei", "label": "Ингибиторы АПФ", "ru": ["ингибиторы апф", "иапф"], "en": ["ace inhibitor", "ace inhibitors", "acei"]},
+    {"id": "arb", "label": "Блокаторы рецепторов ангиотензина II", "ru": ["блокаторы рецепторов ангиотензина", "бра ii", "сартаны"], "en": ["angiotensin receptor blocker", "arb", "sartan"]},
+    {"id": "vitamin_d", "label": "Витамин D", "ru": ["витамин d", "витамина d", "витамином d", "витамине d", "колекальциферол"], "en": ["vitamin d", "cholecalciferol", "calcitriol"]},
+    {"id": "omega3", "label": "Омега-3 жирные кислоты", "ru": ["омега-3", "омега 3", "омега-3 жирные кислоты"], "en": ["omega-3", "omega 3", "omega-3 fatty acid", "omega-3 fatty acids", "fish oil"]},
+    {"id": "sodium", "label": "Натрий пищевой", "ru": ["натрий", "натрия", "поваренная соль", "соль", "ограничение соли"], "en": ["sodium", "salt", "sodium restriction", "dietary sodium"]},
+]
+
+CLASS_INDEX: dict[str, dict[str, Any]] = {}
+
+
+def _build_class_index() -> dict[str, dict[str, Any]]:
+    index: dict[str, dict[str, Any]] = {}
+    for entry in TERM_CLASSES:
+        for term in [*entry["ru"], *entry["en"], entry["label"]]:
+            index[_norm(term)] = entry
+    return index
+
+
+def resolve_term_class(text: str) -> list[dict[str, Any]]:
+    """Найти классы препаратов и немедикаментозные термины в свободном тексте.
+
+    Возвращает список классов с каноническим названием и английскими формами —
+    именно они подставляются в запрос к PubMed/OpenAlex.
+    """
+    haystack = _norm(text)
+    if not haystack:
+        return []
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in TERM_CLASSES:
+        if entry["id"] in seen:
+            continue
+        for term in [*entry["ru"], *entry["en"]]:
+            normalized = _norm(term)
+            if len(normalized) < 3:
+                continue
+            if re.search(rf"(?<!\w){re.escape(normalized)}(?!\w)", haystack):
+                seen.add(entry["id"])
+                found.append({**entry, "matched": term})
+                break
+    return found
+
+
+def expand_class_terms(text: str, *, limit: int = 8) -> list[str]:
+    """Расширить текст запроса английскими формами найденных классов."""
+    terms: list[str] = []
+    for entry in resolve_term_class(text):
+        for value in (entry["label"], *entry["en"]):
+            if value and _norm(value) not in {_norm(t) for t in terms}:
+                terms.append(value)
+    return terms[:limit]
+
+
 def expand_drug_terms(name: str, *, limit: int = 6) -> list[str]:
     """Return canonical MNN plus a few useful synonyms for search."""
     resolved = resolve_drug_entity(name)

@@ -158,6 +158,25 @@ def rrf(rankings: Iterable[Sequence[str]], k: int = 60) -> list[str]:
     return sorted(score, key=lambda key: (-score[key], key))
 
 
+# Служебные слова вопроса. Без них покрытие считается по «как», «что», «при»
+# и всегда оказывается высоким — метрика становится бесполезной.
+QUESTION_STOPWORDS = {
+    "как", "какой", "какие", "какая", "что", "чем", "при", "для", "про", "или",
+    "есть", "быть", "можно", "нужно", "надо", "ли", "же", "бы", "это", "все",
+    "каков", "какова", "почему", "когда", "где", "сколько", "the", "and", "for",
+    "with", "what", "how", "why", "when", "which", "does", "did", "was", "were",
+}
+
+
+def _query_terms(query: str) -> set[str]:
+    """Содержательные термины запроса для оценки покрытия."""
+    return {
+        stem
+        for stem in tokens(query)
+        if len(stem) >= 4 and stem not in QUESTION_STOPWORDS and not stem.isdigit()
+    }
+
+
 class HybridIndex:
     """In-memory BM25 + dense index over chunks, with version-aware filtering."""
 
@@ -234,6 +253,27 @@ class HybridIndex:
                 }
             )
         return results
+
+    def coverage(self, query: str, ids: Sequence[str] | None = None) -> float:
+        """Доля содержательных терминов запроса, найденных в указанных фрагментах.
+
+        Зачем это нужно. Гибридный поиск всегда возвращает top-k: если в корпусе
+        нет ответа, он всё равно вернёт «лучшие из плохих», и врач получит
+        уверенную выдачу по вопросу, которого источник не касается. Покрытие —
+        проверяемая величина: она говорит, сколько запроса вообще отражено в
+        найденном, и на ней можно построить честный отказ.
+        """
+        terms = _query_terms(query)
+        if not terms:
+            return 0.0
+        pool = ids if ids is not None else [hit["id"] for hit in self.search(query, top=8)]
+        haystack = " ".join(
+            tokens(f"{self.by_id[cid].title} {self.by_id[cid].text}") == [] or f"{self.by_id[cid].title} {self.by_id[cid].text}".lower()
+            for cid in pool
+            if cid in self.by_id
+        )
+        found = sum(1 for term in terms if term in haystack)
+        return round(found / len(terms), 3)
 
     def select(
         self,

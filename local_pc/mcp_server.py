@@ -29,10 +29,19 @@ from mcp_service import (
     answer_evidence_question as _answer_evidence_question,
 )
 from mcp_service import (
+    build_citation_subgraph as _build_citation_subgraph,
+)
+from mcp_service import (
+    build_contradiction_subgraph as _build_contradiction_subgraph,
+)
+from mcp_service import (
     build_evidence_subgraph as _build_evidence_subgraph,
 )
 from mcp_service import (
     evaluate_retrieval as _evaluate_retrieval,
+)
+from mcp_service import (
+    find_contradictions_in_records as _find_contradictions,
 )
 from mcp_service import (
     get_entity_neighbors as _get_entity_neighbors,
@@ -54,6 +63,9 @@ from mcp_service import (
 )
 from mcp_service import (
     summarize_text as _summarize_text,
+)
+from mcp_service import (
+    verify_answer_claims as _verify_answer_claims,
 )
 
 # Поиск ходит во внешний мир (API источников), поэтому open_world_hint=True.
@@ -416,6 +428,70 @@ def evaluate_retrieval(
 ) -> dict:
     """Run the offline retrieval evaluation."""
     return _run(_evaluate_retrieval, k)
+
+
+@mcp.tool(
+    title="Расхождения между источниками",
+    description=(
+        "Найти пары утверждений, которые расходятся по одному вопросу, и вернуть обе цитаты с "
+        "категорией: норматив против данных, содержательное расхождение, объяснимо дизайном, разные "
+        "исходы. Нужно, когда врач спрашивает «а они согласны?», а не «где написано»."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def find_contradictions(
+    records: Annotated[list, Field(description="Записи источников: identifier, title, abstract, source, status")],
+    limit: Annotated[int, Field(strict=True, ge=1, le=50, description="Максимум пар")] = 20,
+) -> dict:
+    """Find contradictions between sources."""
+    return _run(_find_contradictions, records, limit)
+
+
+@mcp.tool(
+    title="Граф расхождений",
+    description="Граф тема → утверждения с рёбрами «противоречит» и «согласуется» для 3D-показа.",
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def build_contradiction_graph(
+    records: Annotated[list, Field(description="Записи источников")],
+    limit: Annotated[int, Field(strict=True, ge=1, le=50, description="Максимум утверждений")] = 20,
+) -> dict:
+    """Build the contradiction graph."""
+    return _run(_build_contradiction_subgraph, records, limit)
+
+
+@mcp.tool(
+    title="Граф цитирований",
+    description=(
+        "Граф «кто кого цитирует» по спискам ссылок источника. Оси несут смысл: год, уровень "
+        "доказательности по типу публикации, направление эффекта. Возвращает также хабы — работы, "
+        "на которые чаще ссылаются внутри выборки."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def build_citation_graph(
+    records: Annotated[list, Field(description="Записи источников, желательно с referenced_works")],
+    max_nodes: Annotated[int, Field(strict=True, ge=1, le=500, description="Максимум вершин")] = 200,
+) -> dict:
+    """Build the citation graph."""
+    return _run(_build_citation_subgraph, records, max_nodes)
+
+
+@mcp.tool(
+    title="Проверка верности ссылок",
+    description=(
+        "Проверить, опирается ли каждое предложение ответа на процитированный фрагмент. Ловит "
+        "инверсию отрицания, смену направления эффекта и подмену числа; пересказ с другого языка "
+        "помечает отдельно, а не считает неподтверждённым."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def verify_answer_claims(
+    answer: Annotated[str, Field(max_length=6000, description="Ответ модели с ссылками [n]")],
+    fragments: Annotated[list, Field(description="Фрагменты контекста: rank, text")],
+) -> dict:
+    """Verify that sentences rest on the cited fragments."""
+    return _run(_verify_answer_claims, answer, fragments)
 
 
 def main() -> None:

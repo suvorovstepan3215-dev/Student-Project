@@ -17,8 +17,10 @@ def test_unified_entry_renders_evidence_navigator_and_declares_modules():
     assert any("Демонстрация графа" in item.value for item in app.markdown)
     sampled = app.button(key="fill_radar_example").click().run(timeout=60)
     assert sampled.text_area(key="radar_terms").value.startswith("сахарный диабет 2 типа")
-    assert len(app.multiselect[0].options) == 9
-    assert len(app.multiselect[0].value) == 7
+    # Обращаемся по ключу, а не по индексу: новые вкладки добавляют свои виджеты,
+    # и порядок мультиселектов больше не является частью контракта.
+    assert len(app.multiselect(key="evidence_sources").options) == 9
+    assert len(app.multiselect(key="evidence_sources").value) == 7
     source = (ROOT / "app.py").read_text(encoding="utf-8")
     assert "evidence_app.py" in source
     assert "Лекция_3" in source
