@@ -51,7 +51,7 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.txt
       - run: python -m pip install --upgrade pip setuptools
-      - run: python -m pip install -r requirements.txt pytest ruff
+      - run: python -m pip install -r requirements.txt pytest ruff jsonschema
       - run: python -m pip check
       - run: ruff check app.py home.py check_env.py run.py run_eval.py tests/test_unified_app.py practical2/streamlit_app.py 'ui/app.py' 'Лекция_3/streamlit_app.py' 'Лекция_3/evidence_app.py' 'Лекция_3/evidence_navigator.py' 'Лекция_3/evidence_radar.py' 'Лекция_3/pubmed_agent.py' 'Лекция_3/crossref_agent.py' 'Лекция_3/clinicaltrials_agent.py' 'Лекция_3/check_evidence_sources.py' 'Лекция_3/mcp_service.py' 'Лекция_3/tests/test_evidence_navigator.py' 'Лекция_3/tests/test_evidence_radar.py' 'Лекция_3/tests/test_added_sources.py' 'Лекция_3/store.py' 'Лекция_3/agent_harness.py' 'Лекция_3/handoff.py' 'Лекция_3/trajectory.py' 'governance/graph.py' 'tools/harness.py'
       - run: python -m pytest -q tests/test_unified_app.py 'Лекция_3/tests/test_evidence_navigator.py' 'Лекция_3/tests/test_evidence_radar.py' 'Лекция_3/tests/test_added_sources.py' 'Лекция_3/store.py' 'tools/harness.py' 'Лекция_3/tests/test_agent_harness.py' 'Лекция_3/tests/test_handoff.py' 'Лекция_3/tests/test_trajectory.py' 'Лекция_3/tests/test_governance_tables.py' 'Лекция_3/tests/test_run_cli.py' 'Лекция_3/tests/test_run_eval_cli.py' 'Лекция_3/tests/test_doctor_ui.py' 'Лекция_3/tests/test_package_check_skill.py'
