@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-03T17:55:58+00:00",
+  "generated_at": "2026-12-03T18:18:50+00:00",
   "skill": "package-check",
   "cases": "governance/skills/package-check/tests/cases/packages.json",
   "runs": 3,
@@ -125,7 +125,7 @@
       "step": "run_skill",
       "status": "ok",
       "payload_bytes": 16132,
-      "duration_ms": 27
+      "duration_ms": 36
     },
     {
       "step": "verdict",

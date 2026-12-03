@@ -199,6 +199,23 @@ def _lsa_summary(text: str, max_sentences: int) -> SummaryResult:
     )
 
 
+def _sentences_word(count: int) -> str:
+    """Согласование слова «предложение» с числом.
+
+    Оговорка показывается врачу, и «учтены первые 2 предложений» читается как
+    небрежность. Правило короткое, но без него текст неверен на каждом числе:
+    1 предложение, 2 предложения, 11 предложений.
+    """
+    if count % 100 in (11, 12, 13, 14):
+        return "предложений"
+    last = count % 10
+    if last == 1:
+        return "предложение"
+    if last in (2, 3, 4):
+        return "предложения"
+    return "предложений"
+
+
 def _local_summary(text: str, max_sentences: int) -> SummaryResult:
     if not _LSA_SLOTS.acquire(blocking=False):
         return SummaryResult(
@@ -213,7 +230,10 @@ def _local_summary(text: str, max_sentences: int) -> SummaryResult:
             text = " ".join(sentences[:MAX_LSA_SENTENCES])
         result = _lsa_summary(text, max_sentences)
         if truncated:
-            notice = f"Для ограничения вычислений учтены только первые {MAX_LSA_SENTENCES} предложений."
+            notice = (
+                "Для ограничения вычислений учтены только первые "
+                f"{MAX_LSA_SENTENCES} {_sentences_word(MAX_LSA_SENTENCES)}."
+            )
             result = SummaryResult(
                 result.text, result.method, " ".join(filter(None, [notice, result.notice]))
             )
