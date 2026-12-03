@@ -13,6 +13,15 @@ components:
   prompts:
     rag_system: "evidence_rag.build_rag_messages/system@v1"     # запрет совета + требование [n]
     rag_user: "evidence_rag.build_rag_messages/user@v1"
+  # Пресеты меняют то, что попадает в модель, поэтому они часть релиза.
+  # balanced обязан совпадать с budget_chars/max_fragments/refusal_support_min
+  # ниже — это проверяет tools/harness.py и tests/test_presets.py.
+  presets:
+    strict: "refusal 0.50, budget 3000, max 5 фрагментов"
+    balanced: "refusal 0.35, budget 6000, max 8 фрагментов (релизные значения)"
+    broad: "refusal 0.25, budget 9000, max 10 фрагментов"
+  storage: "store@1 (SQLite, 5 таблиц: documents/chunks/chunks_fts/traces/feedback; текст вопроса — только SHA-256)"
+  harness: "tools/harness.py@1 (тесты, атаки, eval, bench, скиллы, политика, латентность, база, MCP stdio)"
   index:
     chunker: "evidence_index.chunk_document@v1 (по границам предложений)"
     embedding: "hashed_char_trigram@256 (детерминированный, офлайн)"
@@ -23,12 +32,12 @@ components:
     bm25: "k1=1.5 b=0.75"
     status_filter: "active only (retired отбрасывается до поиска)"
   drug_dictionary: "drug_entity.CURATED_DRUGS@47 МНН (курируемый, не исчерпывающий)"
-  server: "mcp_server@19 tools (stdio, read-only hints)"
+  server: "mcp_server@22 tools (stdio, read-only hints; +list_skills/read_skill/run_skill)"
   governance:
     policy: "governance/policy.yaml@schema1"
     rule_of_two: "governance/rule_of_two.yaml@schema1"
     contracts: "governance/contracts@4 schemas"
-    skills: "evidence-check@1"
+    skills: "evidence-check@1, query-builder@1, citation-audit@1, retrieval-eval@1 (4 скилла, 80 размеченных фраз)"
     agents: "agent_protocol@1 (4 агента, 4 делегирования)"
     contradictions: "contradictions@1 (темы и правила направления)"
     citations: "citation_graph@1 (referenced_works, нормализация id)"
@@ -49,12 +58,14 @@ thresholds:
 verification:
   commands:
     - ".venv/bin/python tools/run_all_tests.py"
+    - ".venv/bin/python tools/harness.py"
     - ".venv/bin/python Лекция_3/eval_retrieval.py --k 4"
     - ".venv/bin/python Лекция_3/attack_runner.py"
     - ".venv/bin/python Лекция_3/policy_check.py"
     - ".venv/bin/python Лекция_3/trace_matrix.py"
   required_artifacts:
     - eval_result.json
+    - governance/harness_report.json
     - governance/attack_result.json
     - governance/trace_matrix.csv
     - governance/agent_graph.json

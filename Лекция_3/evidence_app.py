@@ -9,6 +9,7 @@ from pathlib import Path
 
 import streamlit as st
 
+import store as evidence_store
 import translate_ui
 import translator
 from agent_protocol import describe_chain, run_case
@@ -42,6 +43,7 @@ from evidence_navigator import (
 )
 from evidence_radar import search_trial_publications
 from evidence_rag import DEMO_RAG_QUESTION, answer_with_rag, citation_anchor, link_citations_markdown
+from evidence_rag import PRESETS as RAG_PRESETS
 from evidence_relevance import match_query_terms
 from graph_agents import build_agent_graph
 from llm_client import GIGACHAT_BASE_URL, GIGACHAT_DEFAULT_MODEL, GIGACHAT_MODELS, describe_config
@@ -51,7 +53,11 @@ from llm_client import model_smoke_test as llm_smoke_test
 from llm_client import ping as llm_ping
 from policy_check import audit as policy_audit_fn
 from scraper import SOURCE_NAMES
+from skill_registry import catalog_public as skill_catalog_public
+from skill_registry import measure_triggers as measure_skill_triggers
+from skill_registry import read_skill as read_skill_text
 from skill_registry import run_check as run_skill_check
+from skill_registry import run_skill as run_any_skill
 from trace_log import TraceLog
 from trace_matrix import build_matrix as build_trace_matrix
 
@@ -175,6 +181,25 @@ def agent_graph() -> dict:
 @st.cache_data(show_spinner=False, ttl=300)
 def trace_matrix_rows() -> list:
     return build_trace_matrix()["rows"]
+
+
+@st.cache_resource(show_spinner=False)
+def evidence_db() -> dict:
+    """Открыть базу один раз на процесс и сказать, доступна ли она.
+
+    `cache_resource` здесь по делу: схема создаётся один раз, а не на каждый
+    rerun Streamlit. Если файл недоступен, интерфейс продолжает работать и
+    честно пишет, что прогоны не сохраняются, — журнал не должен ронять ответ.
+    """
+    return evidence_store.init().as_dict()
+
+
+def store_write(operation, *args, **kwargs):
+    """Записать в базу, не превращая её отказ в ошибку интерфейса."""
+    try:
+        return operation(*args, **kwargs)
+    except Exception:  # noqa: BLE001 - журнал прогонов не должен ломать ответ
+        return None
 
 
 def build_case_trace(rag_result: dict) -> TraceLog:
@@ -986,6 +1011,27 @@ with rag_tab:
             key="rag_use_llm",
             help="Если выключить, помощник вернёт найденные фрагменты со ссылками и без пересказа — это baseline.",
         )
+    # Пресет — это не «настройка для галочки»: он меняет порог отказа, бюджет
+    # контекста и предел числа фрагментов одновременно. Рядом подпись с числами,
+    # чтобы компромисс был виден до нажатия кнопки, а не после.
+    preset_names = list(RAG_PRESETS)
+    rag_preset = st.selectbox(
+        "Пресет строгости",
+        preset_names,
+        index=preset_names.index("balanced"),
+        format_func=lambda name: RAG_PRESETS[name]["label"],
+        key="rag_preset",
+        help="Строгий: ниже порог доверия к найденному и меньше контекста. Широкий: больше "
+        "контекста и больше шансов на ответ, но и больше шансов на частичное совпадение. "
+        "Сбалансированный — релизные значения, они же проверяются harness.",
+    )
+    chosen = RAG_PRESETS[rag_preset]
+    st.caption(
+        f"Порог отказа {chosen['refusal_threshold']:.0%} · бюджет контекста "
+        f"{chosen['budget']} символов · не больше {chosen['max_fragments']} фрагментов. "
+        "Меньше контекста — дешевле и осторожнее; больше — шире охват и выше риск, "
+        "что частичное совпадение будет принято за ответ."
+    )
     rag_use_model_queries = st.checkbox(
         "Второй поиск: английские запросы формулирует модель",
         value=True,
@@ -997,7 +1043,8 @@ with rag_tab:
     if st.button("Найти и ответить", type="primary", key="run_rag"):
         try:
             with st.spinner("Ищу источники, отбираю фрагменты и готовлю ответ…"):
-                st.session_state["rag_result"] = answer_with_rag(
+                started_at = evidence_store.timing()
+                result = answer_with_rag(
                     rag_question,
                     date_from=date_from,
                     date_to=date_to,
@@ -1006,7 +1053,22 @@ with rag_tab:
                     use_llm=rag_use_llm,
                     offline=rag_offline,
                     use_model_queries=rag_use_model_queries,
+                    preset=rag_preset,
                 )
+                latency_ms = round((evidence_store.timing() - started_at) * 1000)
+                result["latency_ms"] = latency_ms
+                st.session_state["rag_result"] = result
+                # Прогон и его фрагменты пишутся в базу сразу: подпись врача потом
+                # ссылается на конкретный прогон, а не на «последний на экране».
+                trace_id = store_write(
+                    evidence_store.record_trace,
+                    result,
+                    case_id=f"case-{date.today().isoformat()}",
+                    latency_ms=latency_ms,
+                )
+                store_write(evidence_store.upsert_documents, result.get("found_records") or [])
+                store_write(evidence_store.save_chunks, result.get("fragments") or [])
+                st.session_state["rag_trace_id"] = trace_id
         except ValueError as exc:
             st.error(str(exc))
         except Exception:
@@ -1021,6 +1083,42 @@ with rag_tab:
         metric_cols[2].metric("В контексте модели", len(rag.get("fragments", [])))
         check = rag.get("citation_check") or {}
         metric_cols[3].metric("Ссылки верны", "да" if check.get("ok") else "нет")
+
+        # Что именно управляет показом. Числа стоят рядом с ответом, потому что
+        # «мы ограничили контекст» и «мы отказываемся при слабой опоре» — это
+        # утверждения о поведении, и их надо видеть, а не принимать на веру.
+        context = rag.get("context") or {}
+        if context:
+            used, budget = int(context.get("used_chars") or 0), int(context.get("budget_chars") or 1)
+            share = used / budget if budget else 0.0
+            st.caption(
+                f"Контекст модели: {context.get('fragments', 0)} фрагментов, "
+                f"{used} из {budget} символов ({share:.0%} бюджета) · "
+                f"пресет «{context.get('preset')}», порог отказа "
+                f"{float(context.get('refusal_threshold') or 0):.0%} · "
+                f"опора {float(rag.get('support') or 0):.0%}"
+                + (
+                    f" · отброшено коротких: {context.get('dropped_short')}"
+                    if context.get("dropped_short")
+                    else ""
+                )
+                + (f" · полный цикл {rag['latency_ms']} мс" if rag.get("latency_ms") else "")
+            )
+            if context.get("selected_before_filter"):
+                with st.expander("Как считался контекст"):
+                    st.write(
+                        f"Отобрано поиском до фильтра по длине: {context['selected_before_filter']}. "
+                        f"После фильтра (не короче {40} символов): {context['fragments']}. "
+                        f"Бюджет символов: {budget}; занято {used}. "
+                        "Бюджет — это верхняя граница того, что уйдёт модели: фрагменты "
+                        "добавляются, пока они влезают, и не обрезаются посередине."
+                    )
+        if rag.get("refused"):
+            st.warning(
+                f"Отказ по опоре {float(rag.get('support') or 0):.0%} при пороге "
+                f"{float(context.get('refusal_threshold') or 0):.0%}: модель намеренно не вызывалась, "
+                "чтобы частичное совпадение не было выдано за ответ."
+            )
 
         # Что именно ушло в источники. Раньше при нулевой выдаче нельзя было
         # понять причину: неверный запрос или действительно нет публикаций.
@@ -1389,6 +1487,288 @@ with control_tab:
             [*policy_audit["policy"], *policy_audit["rule_of_two"], *policy_audit["limit"]]
         ))
     st.info(f"**Названный предел.** {policy_audit['named_limit']}")
+
+    # ------------------------------------------------------------ база и метрики
+    db_state = evidence_db()
+    db_stats = evidence_store.stats()
+    st.markdown("### Что система сохранила и что из этого следует")
+    if not db_state.get("available"):
+        st.warning(
+            "Локальная база недоступна: прогоны не сохраняются, всё остальное работает. "
+            f"Причина: {db_state.get('error') or 'файл не создан'}. "
+            "База — журнал прогонов, а не условие ответа, поэтому интерфейс не падает."
+        )
+    else:
+        st.caption(
+            f"Файл: `{db_stats['path']}` · схема v{db_stats['schema_version']}. "
+            f"Записей источников: {db_stats['documents']} · фрагментов: {db_stats['chunks']} · "
+            f"прогонов: {db_stats['traces']} · оценок врача: {db_stats['feedback']}."
+        )
+        columns = st.columns(4)
+        columns[0].metric("Доля отказов", f"{db_stats['refusal_rate']:.0%}")
+        columns[1].metric("Ответов с моделью", f"{db_stats['llm_rate']:.0%}")
+        columns[2].metric("Ссылки верны", f"{db_stats['citations_ok_rate']:.0%}")
+        columns[3].metric(
+            "Латентность p50 / p95",
+            f"{db_stats['p50_latency_ms'] or '—'} / {db_stats['p95_latency_ms'] or '—'} мс",
+        )
+        if db_stats["presets"]:
+            st.caption(
+                "Прогоны по пресетам: "
+                + " · ".join(f"{name} — {count}" for name, count in db_stats["presets"].items())
+                + ". Смена пресета меняет не только ответ, но и то, что попадает в журнал."
+            )
+        st.caption(
+            "В таблице прогонов нет текста вопроса и нет данных пациента: хранится SHA-256 вопроса, "
+            "число терминов, пресет, опора, бюджет и потраченные символы, число фрагментов, была ли "
+            "модель, латентность и результат проверки ссылок. Этого хватает для метрик и не хватает "
+            "для восстановления содержания разговора."
+        )
+
+        traces = evidence_store.recent_traces(limit=10)
+        if traces:
+            with st.expander("Последние прогоны (без текста вопросов)", expanded=False):
+                st.dataframe(
+                    [
+                        {
+                            "когда": item["created_at"][:19].replace("T", " "),
+                            "пресет": item["preset"],
+                            "опора": f"{float(item['support'] or 0):.0%}",
+                            "отказ": "да" if item["refused"] else "нет",
+                            "фрагментов": item["fragments"],
+                            "символов": f"{item['used_chars']}/{item['budget_chars']}",
+                            "модель": "да" if item["llm_used"] else "нет",
+                            "ссылки": "ок" if item["citations_ok"] else "ошибка",
+                            "мс": item["latency_ms"] or "—",
+                            "вопрос": item["question_sha256"][:8],
+                        }
+                        for item in traces
+                    ],
+                    width="stretch",
+                    hide_index=True,
+                )
+                st.caption(
+                    "Вопрос обозначен первыми восемью символами SHA-256: по отпечатку видно, что "
+                    "прогоны разные, и не видно, о чём они."
+                )
+
+        # Оценка врача: единственный сигнал, который нельзя посчитать кодом.
+        trace_id = st.session_state.get("rag_trace_id")
+        if trace_id:
+            st.markdown("#### Оценка последнего прогона")
+            feedback_columns = st.columns([2, 3, 1])
+            verdict_label = feedback_columns[0].selectbox(
+                "Насколько ответ полезен",
+                ["полезно", "не по теме", "не тот источник", "непонятно"],
+                key="feedback_verdict",
+                help="Оценка привязывается к конкретному прогону из базы. Она не меняет ответ "
+                "задним числом — это сигнал для разбора.",
+            )
+            comment = feedback_columns[1].text_input(
+                "Комментарий (необязательно)",
+                key="feedback_comment",
+                max_chars=evidence_store.MAX_COMMENT_CHARS,
+                help="Не пишите сюда данные пациента: комментарий сохраняется в базе.",
+            )
+            labels = {
+                "полезно": "useful",
+                "не по теме": "off_topic",
+                "не тот источник": "wrong_source",
+                "непонятно": "unclear",
+            }
+            if feedback_columns[2].button("Сохранить", key="save_feedback"):
+                saved = store_write(
+                    evidence_store.add_feedback, trace_id, labels[verdict_label], comment=comment
+                )
+                if saved:
+                    st.success("Оценка сохранена и привязана к прогону.")
+                else:
+                    st.warning("Оценка не сохранена: база недоступна.")
+        else:
+            st.caption(
+                "Оценку можно поставить после запроса на вкладке «ИИ-помощник (RAG)»: "
+                "тогда появится, к какому прогону её привязать."
+            )
+
+        with st.expander("Обслуживание базы"):
+            retention = st.number_input(
+                "Хранить неподписанные прогоны, дней",
+                min_value=1,
+                max_value=3650,
+                value=evidence_store.DEFAULT_RETENTION_DAYS,
+                key="store_retention_days",
+                help="Подписанные прогоны не удаляются: подпись врача — решение, а не строка журнала.",
+            )
+            maintenance_columns = st.columns(3)
+            if maintenance_columns[0].button("Удалить старые", key="prune_traces"):
+                removed = store_write(evidence_store.prune, days=int(retention)) or {}
+                st.info(
+                    f"Удалено прогонов: {removed.get('traces', 0)}, оценок: {removed.get('feedback', 0)}."
+                )
+            if maintenance_columns[1].button("Перенести history.json", key="migrate_history"):
+                from utils import get_history
+
+                moved = store_write(evidence_store.migrate_history, get_history()) or {}
+                st.info(
+                    f"Перенесено идентификаторов: {moved.get('imported', 0)}, "
+                    f"уже были в базе: {moved.get('skipped', 0)}. "
+                    "Названия и даты не переносятся: в history.json их не было."
+                )
+            if maintenance_columns[2].button("Выгрузить прогоны в JSONL", key="export_traces"):
+                from pathlib import Path as _Path
+
+                target = _Path(evidence_store.db_path()).with_name("traces_export.jsonl")
+                written = store_write(evidence_store.export_jsonl, target)
+                if written:
+                    st.success(f"Выгружено в `{written}`. Текста вопросов в файле нет — только отпечатки.")
+                else:
+                    st.warning("Выгрузка не выполнена: база недоступна.")
+
+    # ------------------------------------------------------------ скиллы
+    st.markdown("### Скиллы: что умеет система, кроме поиска")
+    skill_entries = skill_catalog_public()
+    trigger_report = measure_skill_triggers()
+    skill_columns = st.columns(3)
+    skill_columns[0].metric("Скиллов", len(skill_entries))
+    skill_columns[1].metric("Фраз для проверки", trigger_report["total"])
+    skill_columns[2].metric(
+        "Точность маршрутизации", f"{trigger_report['accuracy']:.0%}"
+    )
+    st.caption(
+        "Каждый скилл — папка с описанием, правилом срабатывания и отдельным скриптом. "
+        "Модель видит только имя и описание, полный текст читается после выбора, проверка "
+        "идёт в отдельном процессе. Срабатывание измерено на размеченных фразах, а не "
+        "предположено: "
+        f"{trigger_report['true_positive']} из {trigger_report['true_positive'] + trigger_report['false_negative']} "
+        "нужных фраз ловятся, "
+        f"ложных срабатываний {trigger_report['false_positive']}."
+    )
+    if trigger_report["collisions"]:
+        st.warning(
+            "Есть фразы, которые будят сразу несколько скиллов: "
+            + "; ".join(item["phrase"] for item in trigger_report["collisions"][:5])
+            + ". Это не косметика: выбор модели в таком случае недетерминирован."
+        )
+    if trigger_report["missed"]:
+        st.warning("Не ловятся: " + "; ".join(trigger_report["missed"][:5]))
+    for entry in skill_entries:
+        with st.expander(f"`{entry['name']}` — {entry['description'][:110]}…"):
+            st.caption(
+                "Тот же скилл доступен MCP-хосту как tools `list_skills`, `read_skill`, `run_skill`. "
+                "Внутри проекта он вызывается напрямую, без поднятия сервера."
+            )
+            st.markdown(read_skill_text(entry["name"]))
+            if entry["name"] == "query-builder":
+                sample = st.text_input(
+                    "Пример вопроса для сборки запроса",
+                    value=st.session_state.get("rag_question") or "",
+                    key="skill_query_sample",
+                    help="Вход только текст вопроса. Данные пациента сюда попадать не должны.",
+                )
+                if st.button("Собрать запрос", key="run_query_builder"):
+                    outcome = store_write(
+                        run_any_skill, "query-builder", {"question": sample}
+                    ) or {}
+                    result = outcome.get("result") or {}
+                    if result.get("terms"):
+                        st.write("Строки для источников:")
+                        for term in result["terms"]:
+                            st.code(term, language=None)
+                        st.caption(
+                            f"Источник: {'словарь' if result.get('source') == 'dictionary' else 'слова вопроса'}"
+                            + (" · не распознано: " + ", ".join(result["unrecognized"][:5]) if result.get("unrecognized") else "")
+                        )
+                    else:
+                        st.warning(result.get("error") or "Скилл не вернул строк — смотрите причину выше.")
+            elif entry["name"] == "retrieval-eval":
+                if st.button("Прогнать оценку поиска", key="run_retrieval_eval"):
+                    with st.spinner("Считаю recall и долю отказов на размеченном наборе…"):
+                        outcome = store_write(run_any_skill, "retrieval-eval", {}, timeout=180) or {}
+                    result = outcome.get("result") or {}
+                    if result.get("verdict"):
+                        st.write(
+                            f"Вердикт: **{result['verdict']}** · порог отказа {result['threshold']} "
+                            f"({'совпадает с release.yaml' if result.get('threshold_matches_release') else 'НЕ совпадает с release.yaml'})"
+                        )
+                        st.write(
+                            " · ".join(f"{name}: {value:.2f}" for name, value in result["recall"].items())
+                        )
+                        st.caption(
+                            f"Неотвечаемых отклонено: {result['refusal_rate_when_no_answer']:.0%} · "
+                            f"ложных отказов: {result['false_refusal_rate']:.0%} · "
+                            f"отменённых редакций в выдаче: {result['retired_leaks']}"
+                        )
+                        for note in result.get("limits", []):
+                            st.caption(f"— {note}")
+                    else:
+                        st.error(outcome.get("error") or "Скилл не отработал.")
+            elif entry["name"] == "citation-audit":
+                rag_for_audit = st.session_state.get("rag_result")
+                if not rag_for_audit:
+                    st.caption("Разбирать пока нечего: сначала выполните запрос на вкладке «ИИ-помощник (RAG)».")
+                elif st.button("Разобрать последний ответ по предложениям", key="run_citation_audit"):
+                    outcome = store_write(
+                        run_any_skill,
+                        "citation-audit",
+                        {
+                            "answer": rag_for_audit.get("answer", ""),
+                            "fragments": [
+                                {"rank": item["rank"], "text": item["text"]}
+                                for item in rag_for_audit.get("fragments", [])
+                            ],
+                        },
+                    ) or {}
+                    result = outcome.get("result") or {}
+                    if result.get("sentences"):
+                        st.caption(
+                            f"Предложений: {len(result['sentences'])} · со ссылкой: "
+                            f"{result['coverage']:.0%} · подтверждено лексически: "
+                            f"{result['supported_ratio']:.0%} · пересказ с другого языка: "
+                            f"{result.get('cross_language_count', 0)}"
+                        )
+                        for item in result["sentences"]:
+                            mark = "ok" if item["verdict"] in {"supported", "cross_language"} else "!"
+                            st.write(f"{mark} **{item['verdict']}** — {item['sentence']}")
+                            st.caption(f"   {item.get('reason', '')}")
+                    else:
+                        st.error(result.get("error") or "Разбор не получен.")
+
+    # ------------------------------------------------------------ harness
+    st.markdown("### Harness: один прогон вместо пяти команд")
+    harness_path = Path(__file__).resolve().parent.parent / "governance" / "harness_report.json"
+    st.caption(
+        "`python tools/harness.py` прогоняет тесты, набор атак, оценку поиска, bench, скиллы, "
+        "политику, латентность офлайн-цикла, состояние базы и настоящий stdio-handshake, "
+        "затем печатает таблицу «метрика → значение → порог → ok». Пороги берутся из "
+        "`governance/release.yaml`; отсутствие метрики — это FAIL, а не пропуск."
+    )
+    if harness_path.exists():
+        report = json.loads(harness_path.read_text(encoding="utf-8"))
+        st.caption(
+            f"Последний прогон: {report.get('generated_at')} · релиз {report.get('release')} · "
+            + ("проходит" if report.get("passed") else "НЕ проходит")
+        )
+        st.dataframe(
+            [
+                {
+                    "метрика": item["metric"],
+                    "значение": item["value"],
+                    "порог": item["threshold"],
+                    "ok": "да" if item["ok"] else "FAIL",
+                    "примечание": item.get("note", ""),
+                }
+                for item in report.get("checks", [])
+            ],
+            width="stretch",
+            hide_index=True,
+        )
+        for note in report.get("limits", []):
+            st.caption(f"Граница измерения: {note}")
+    else:
+        st.info(
+            "Отчёт harness ещё не создан. Выполните `python tools/harness.py` — "
+            "он запишет `governance/harness_report.json`, и таблица появится здесь."
+        )
 
     with st.expander("Кто кому что поручает (обмен между агентами)", expanded=True):
         st.caption(

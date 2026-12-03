@@ -4,6 +4,7 @@ Read-only means no persistent user-state changes, not deterministic results:
 external source contents and availability can change between identical calls.
 """
 
+import json
 from datetime import date
 from typing import Optional
 
@@ -464,3 +465,75 @@ def verify_answer_claims(answer: str, fragments: list) -> dict:
     result["gate_reasons"] = reasons
     result["not_clinical_advice"] = True
     return result
+
+
+# ---------------------------------------------------------------- skills
+# Скиллы выставлены наружу как tools, но с границами: каталог отдаёт только имя
+# и описание, вход скилла ограничен по размеру, а скрипт запускается в отдельном
+# процессе с минимальным окружением. Это те же скиллы, что и в интерфейсе
+# врача, — иначе MCP-host жил бы по своей копии правил.
+SKILL_PAYLOAD_MAX_CHARS = 20000
+
+
+def list_skills_catalog() -> dict:
+    """Level 1 for an external host: names and descriptions, no local paths."""
+    from skill_registry import catalog_public, measure_triggers
+
+    measurement = measure_triggers()
+    return {
+        "skills": catalog_public(),
+        "trigger_check": {
+            "phrases": measurement["total"],
+            "accuracy": measurement["accuracy"],
+            "collisions": measurement["collisions"],
+        },
+        "not_clinical_advice": True,
+    }
+
+
+def read_skill_text(name: str) -> dict:
+    """Level 2: full SKILL.md. Unknown name is a clear error, not a stack trace."""
+    from skill_registry import SkillNotFound, read_skill, skills
+
+    try:
+        text = read_skill(str(name))
+    except SkillNotFound as exc:
+        raise ValueError(str(exc)) from exc
+    return {"skill": name, "instructions": text, "available": skills()}
+
+
+def run_skill_tool(name: str, payload: dict | None = None) -> dict:
+    """Run a skill script with a bounded, typed payload."""
+    from skill_registry import SkillNotFound, run_skill, skills
+
+    if not isinstance(payload, dict):
+        raise ValueError("payload должен быть объектом JSON.")
+    if str(name) not in skills():
+        # Неизвестное имя — это ошибка аргумента, а не сбой скилла: агенту нужно
+        # понять, что он позвал не то, и не принять пустой результат за «ок».
+        raise ValueError(f"Скилл не найден: {name}. Доступны: {', '.join(skills())}.")
+    encoded = json.dumps(payload, ensure_ascii=False)
+    if len(encoded) > SKILL_PAYLOAD_MAX_CHARS:
+        raise ValueError(f"Вход скилла длиннее {SKILL_PAYLOAD_MAX_CHARS} символов.")
+    try:
+        envelope = run_skill(str(name), payload)
+    except SkillNotFound as exc:
+        raise ValueError(str(exc)) from exc
+    if envelope.get("status") != "ok":
+        # Ошибка скрипта — это результат, а не исключение: агенту нужно увидеть,
+        # что скилл не сработал, и не принять пустоту за «всё хорошо».
+        return {
+            "skill": envelope.get("skill", name),
+            "status": "error",
+            "error": envelope.get("error", "скилл не выполнен"),
+            "available": skills(),
+            "not_clinical_advice": True,
+        }
+    return {
+        "skill": envelope["skill"],
+        "status": "ok",
+        "duration_ms": envelope.get("duration_ms"),
+        "result": envelope.get("result") or {},
+        "not_clinical_advice": True,
+    }
+

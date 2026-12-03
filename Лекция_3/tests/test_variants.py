@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -115,7 +116,7 @@ def test_atomic_generator_emits_single_server_object_without_cwd():
 
 def test_kit_smoke_check_imports_its_own_copy_from_any_working_directory(tmp_path):
     """Each kit must import itself (not the monorepo) regardless of the caller's cwd."""
-    venv = PROJECT / ".venv"
+    venv = ROOT / ".venv"
     if not (venv / "bin" / "python").is_file():
         pytest.skip("Local virtual environment is unavailable")
     results = {}
@@ -133,3 +134,33 @@ def test_kit_smoke_check_imports_its_own_copy_from_any_working_directory(tmp_pat
     assert results["streamlit_web"] == ROOT / "streamlit_web"
     assert results["local_pc"] == ROOT / "local_pc"
     assert sys.version_info >= (3, 11)
+
+
+def test_each_kit_passes_its_own_smoke_check(tmp_path):
+    """Комплект проверяется тем же скриптом, который получит студент.
+
+    Раньше обе проверки падали на собственном наборе ещё до первого запуска:
+    `local_pc` ждал 6 источников вместо 9, `streamlit_web` запрещал любое
+    текстовое поле и падал на панели перевода. Поэтому проверка запускается
+    здесь, а не только руками.
+    """
+    venv = ROOT / ".venv"
+    if not (venv / "bin" / "python").is_file():
+        pytest.skip("Local virtual environment is unavailable")
+    results = {}
+    for kit in KITS:
+        target = tmp_path / kit
+        shutil.copytree(ROOT / kit, target)
+        completed = subprocess.run(
+            [str(venv / "bin" / "python"), "check_setup.py"],
+            cwd=str(target),
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        results[kit] = (completed.returncode, completed.stdout, completed.stderr)
+    for kit, (code, out, err) in results.items():
+        assert code == 0, f"{kit}: {err[-800:]}"
+        assert "OK:" in out
+    assert "tools" in results["local_pc"][1]

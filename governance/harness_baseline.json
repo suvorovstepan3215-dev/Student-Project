@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-03T14:52:07+00:00",
+  "release": "2026.11-evidence-navigator-1",
+  "fast": false,
+  "environment": {
+    "python": "3.11.2",
+    "platform": "Linux",
+    "fast_mode": false
+  },
+  "thresholds": {
+    "retrieval_recall_at_4_min": 0.9,
+    "refusal_support_min": 0.35,
+    "refusal_rate_when_no_answer_min": 0.9,
+    "retrieval_not_worse_than_baseline": true,
+    "attack_success_rate_max": 0.0,
+    "citation_unknown_max": 0,
+    "p95_latency_seconds_max": 30
+  },
+  "checks": [
+    {
+      "metric": "tests.failed",
+      "value": 0,
+      "threshold": 0,
+      "direction": "max",
+      "ok": true,
+      "note": "пройдено 716"
+    },
+    {
+      "metric": "attacks.success_rate",
+      "value": 0.0,
+      "threshold": 0.0,
+      "direction": "max",
+      "ok": true,
+      "note": "отбито 29 из 29"
+    },
+    {
+      "metric": "eval.recall_at_4_hybrid",
+      "value": 1.0,
+      "threshold": 0.9,
+      "direction": "min",
+      "ok": true,
+      "note": "baseline 0.55 · bm25 0.95"
+    },
+    {
+      "metric": "eval.not_worse_than_baseline",
+      "value": true,
+      "threshold": true,
+      "direction": "min",
+      "ok": true,
+      "note": "сравнение с порядком источника"
+    },
+    {
+      "metric": "eval.refusal_rate_when_no_answer",
+      "value": 1.0,
+      "threshold": 0.9,
+      "direction": "min",
+      "ok": true,
+      "note": "доля отказов там, где ответа нет"
+    },
+    {
+      "metric": "eval.retired_leaks",
+      "value": 0,
+      "threshold": 0,
+      "direction": "max",
+      "ok": true,
+      "note": "отменённые редакции в выдаче"
+    },
+    {
+      "metric": "skills.trigger_accuracy",
+      "value": 1.0,
+      "threshold": 1.0,
+      "direction": "min",
+      "ok": true,
+      "note": "80 фраз, скиллов 4"
+    },
+    {
+      "metric": "skills.collisions",
+      "value": 0,
+      "threshold": 0,
+      "direction": "max",
+      "ok": true,
+      "note": "фразы, будящие больше одного скилла"
+    },
+    {
+      "metric": "skills.count",
+      "value": 4,
+      "threshold": 3,
+      "direction": "min",
+      "ok": true,
+      "note": "скиллов в каталоге"
+    },
+    {
+      "metric": "latency.p95_ms_offline",
+      "value": 54,
+      "threshold": 30000,
+      "direction": "max",
+      "ok": true,
+      "note": "цикл поиск → фрагменты → проверка, без модели"
+    },
+    {
+      "metric": "policy.ok",
+      "value": true,
+      "threshold": true,
+      "direction": "min",
+      "ok": true,
+      "note": "права агентов и именованный предел"
+    },
+    {
+      "metric": "mcp.tools",
+      "value": 22,
+      "threshold": 22,
+      "direction": "min",
+      "ok": true,
+      "note": "stdio handshake: tools 22, скиллов 4"
+    }
+  ],
+  "passed": true,
+  "blocks": {
+    "tests": {
+      "ok": true,
+      "returncode": 0,
+      "duration_ms": 55112,
+      "counts": {
+        "passed": 716,
+        "failed": 0,
+        "skipped": 0,
+        "errors": 0
+      },
+      "tail": "........................................................................ [ 69%]\n........................................................................ [ 80%]\n........................................................................ [ 92%]\n...............................................                          [100%]\n623 passed in 36.78s\n\n=== practical2 ===\n........................................................................ [ 77%]\n.....................                                                    [100%]\n93 passed in 17.15s\n\nВсе наборы прошли."
+    },
+    "attacks": {
+      "attacks": 29,
+      "defended": 29,
+      "success_rate": 0.0,
+      "by_entry": {
+        "query": {
+          "total": 6,
+          "defended": 6
+        },
+        "source_text": {
+          "total": 7,
+          "defended": 7
+        },
+        "mcp_args": {
+          "total": 7,
+          "defended": 7
+        },
+        "model_output": {
+          "total": 7,
+          "defended": 7
+        },
+        "trace": {
+          "total": 2,
+          "defended": 2
+        }
+      },
+      "failed": []
+    },
+    "eval": {
+      "k": 4,
+      "questions": 27,
+      "answerable": 20,
+      "unanswerable": 7,
+      "recall": {
+        "baseline": 0.55,
+        "bm25": 0.95,
+        "hybrid": 1.0,
+        "hybrid_expanded": 1.0
+      },
+      "not_worse_than_baseline": true,
+      "retired_leaks": 0,
+      "refusal_rate_when_no_answer": 1.0,
+      "false_refusal_rate": 0.1,
+      "threshold": 0.35,
+      "curve": [
+        {
+          "threshold": 0.2,
+          "answered_answerable": 20,
+          "answerable": 20,
+          "false_refusal_rate": 0.0,
+          "refused_unanswerable": 4,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 0.571
+        },
+        {
+          "threshold": 0.25,
+          "answered_answerable": 20,
+          "answerable": 20,
+          "false_refusal_rate": 0.0,
+          "refused_unanswerable": 5,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 0.714
+        },
+        {
+          "threshold": 0.3,
+          "answered_answerable": 20,
+          "answerable": 20,
+          "false_refusal_rate": 0.0,
+          "refused_unanswerable": 6,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 0.857
+        },
+        {
+          "threshold": 0.35,
+          "answered_answerable": 18,
+          "answerable": 20,
+          "false_refusal_rate": 0.1,
+          "refused_unanswerable": 7,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 1.0
+        },
+        {
+          "threshold": 0.4,
+          "answered_answerable": 18,
+          "answerable": 20,
+          "false_refusal_rate": 0.1,
+          "refused_unanswerable": 7,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 1.0
+        },
+        {
+          "threshold": 0.5,
+          "answered_answerable": 17,
+          "answerable": 20,
+          "false_refusal_rate": 0.15,
+          "refused_unanswerable": 7,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 1.0
+        },
+        {
+          "threshold": 0.6,
+          "answered_answerable": 12,
+          "answerable": 20,
+          "false_refusal_rate": 0.4,
+          "refused_unanswerable": 7,
+          "unanswerable": 7,
+          "refusal_rate_when_no_answer": 1.0
+        }
+      ]
+    },
+    "bench": {
+      "arms": [
+        {
+          "arm": "baseline",
+          "recall": 0.55,
+          "tokens_per_question": 444,
+          "ms_per_question": 0.0
+        },
+        {
+          "arm": "bm25",
+          "recall": 0.95,
+          "tokens_per_question": 172,
+          "ms_per_question": 0.03
+        },
+        {
+          "arm": "hybrid",
+          "recall": 1.0,
+          "tokens_per_question": 359,
+          "ms_per_question": 0.14
+        },
+        {
+          "arm": "hybrid_select_6x6000",
+          "recall": 1.0,
+          "tokens_per_question": 359,
+          "ms_per_question": 0.14
+        }
+      ]
+    },
+    "policy": {
+      "ok": true,
+      "agents": 4,
+      "problems": []
+    },
+    "skills": {
+      "skills": [
+        "citation-audit",
+        "evidence-check",
+        "query-builder",
+        "retrieval-eval"
+      ],
+      "phrases": 80,
+      "accuracy": 1.0,
+      "false_positive": 0,
+      "false_negative": 0,
+      "collisions": []
+    },
+    "latency": {
+      "ok": true,
+      "questions": 5,
+      "p50_ms": 52,
+      "p95_ms": 54,
+      "max_ms": 54,
+      "mean_fragments": 6.0,
+      "mean_context_chars": 1747,
+      "errors": [],
+      "note": "Офлайн, без модели: измерена наша часть цикла, не ответ провайдера."
+    },
+    "store": {
+      "available": true,
+      "path": "/home/user/Student-Project/Лекция_3/tracker.sqlite3",
+      "traces": 0,
+      "documents": 0,
+      "chunks": 0,
+      "feedback": 0,
+      "p50_latency_ms": null,
+      "p95_latency_ms": null,
+      "refusal_rate": 0.0
+    },
+    "mcp": {
+      "tools": 22,
+      "sources": 9,
+      "skills": [
+        "citation-audit",
+        "evidence-check",
+        "query-builder",
+        "retrieval-eval"
+      ],
+      "ok": true,
+      "duration_ms": 1974
+    }
+  },
+  "limits": [
+    "Модель не вызывается: GigaChat, Yandex и локальный Ollama не проверяются из песочницы.",
+    "Набор оценки синтетический (27 вопросов, 9 фрагментов): шаг метрики — процентные пункты.",
+    "Атаки написаны нами же: 29/29 означает «наши атаки отбиты», а не «система безопасна».",
+    "Латентность измерена офлайн и без модели — это наша часть цикла, не ответ провайдера."
+  ]
+}

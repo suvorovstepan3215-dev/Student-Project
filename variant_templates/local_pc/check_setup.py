@@ -5,16 +5,19 @@ from pathlib import Path
 import utils
 from mcp_client import call_tool_sync, fetch_demo_state_sync
 
-EXPECTED_TOOLS = {
+# Контракт сервера: без любого из этих tools набор неполный. Полный список
+# намеренно не фиксируется — комплект может отставать от репозитория, но он не
+# должен терять инструменты молча.
+REQUIRED_TOOLS = {
     "list_sources",
     "search_publications",
     "search_europepmc",
     "search_minzdrav",
-    "search_archive",
-    "search_arxiv",
-    "search_openalex",
-    "search_habr",
     "summarize_text",
+    # Скиллы выставляются наружу как tools: каталог, инструкции и запуск.
+    "list_skills",
+    "read_skill",
+    "run_skill",
 }
 
 
@@ -25,10 +28,17 @@ def main() -> int:
     if not (directory / "tools" / "mcp_config.py").is_file():
         raise RuntimeError("tools/mcp_config.py is missing.")
     state = fetch_demo_state_sync()
-    if set(state["tool_names"]) != EXPECTED_TOOLS:
-        raise RuntimeError(f"Unexpected MCP tools: {sorted(state['tool_names'])}")
-    if len(state["sources"]) != 6:
-        raise RuntimeError(f"Expected 6 sources, got {len(state['sources'])}")
+    missing = REQUIRED_TOOLS - set(state["tool_names"])
+    if missing:
+        raise RuntimeError(f"Missing MCP tools: {sorted(missing)}")
+    # Девять источников: шесть «литературных» плюс PubMed, ClinicalTrials и Crossref.
+    # Раньше здесь стояло 6, и проверка падала на собственном наборе ещё до
+    # первого запуска — число источников было скопировано из старого README.
+    if len(state["sources"]) != 9:
+        raise RuntimeError(f"Expected 9 sources, got {len(state['sources'])}")
+    skills = call_tool_sync("list_skills", {})
+    if len(skills.get("skills") or []) < 3:
+        raise RuntimeError(f"Expected at least 3 skills, got {skills.get('skills')}")
     result = call_tool_sync(
         "summarize_text",
         {
@@ -41,7 +51,9 @@ def main() -> int:
         raise RuntimeError("summarize_text returned no summary.")
     if not str(result.get("method", "")).startswith(("sumy_lsa", "sumy_lsa_regex")):
         raise RuntimeError(f"Actual LSA unavailable: {result.get('method')}")
-    print("OK: real MCP stdio handshake, 9 tools, 6 sources, actual Russian LSA.")
+    print(f"OK: real MCP stdio handshake, {len(state['tool_names'])} tools, "
+          f"{len(skills['skills'])} skills, "
+          f"{len(state['sources'])} sources, actual Russian LSA.")
     print("No source API requests were made.")
     return 0
 

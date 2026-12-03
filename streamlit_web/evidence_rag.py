@@ -34,6 +34,51 @@ MIN_FRAGMENT_CHARS = 40
 # ценой 5% ложных отказов. Менять «под результат» нельзя — только новым релизом.
 REFUSAL_THRESHOLD = 0.35
 
+# Три набора порогов вместо одного. Причина не в удобстве: врач не может
+# «покрутить» две константы, о которых не знает, а разница между ними видна
+# только в отчёте. Пресет называет компромисс словами, а интерфейс показывает
+# цифры: сколько фрагментов попало в контекст и какая опора получилась.
+#
+# `balanced` — ровно текущий релиз, поэтому поведение по умолчанию не меняется.
+# `strict` отвечает реже и меньше даёт модели: для вопросов, где ложная
+# уверенность дороже пропуска. `broad` — наоборот: больше контекста, ниже порог,
+# больше шансов на ответ и больше шансов на частичное совпадение.
+# Порог `balanced` обязан совпадать с release.yaml — это проверяет harness.
+PRESETS: dict[str, dict[str, Any]] = {
+    "strict": {
+        "label": "Строгий — меньше контекста, ниже риск уверенной ошибки",
+        "refusal_threshold": 0.5,
+        "budget": 3000,
+        "max_fragments": 5,
+    },
+    "balanced": {
+        "label": "Сбалансированный — релизные значения",
+        "refusal_threshold": REFUSAL_THRESHOLD,
+        "budget": MAX_CONTEXT_CHARS,
+        "max_fragments": MAX_CITED_FRAGMENTS,
+    },
+    "broad": {
+        "label": "Широкий — больше контекста, больше шансов на ответ",
+        "refusal_threshold": 0.25,
+        "budget": 9000,
+        "max_fragments": 10,
+    },
+}
+DEFAULT_PRESET = "balanced"
+
+
+def resolve_preset(name: str | None = None) -> dict[str, Any]:
+    """Настройки одного пресета с явным именем в ответе.
+
+    Неизвестное имя — ошибка, а не молчаливый откат к умолчанию: иначе в отчёте
+    окажется «broad», а посчитано будет «balanced», и объяснить расхождение
+    будет нечем.
+    """
+    key = str(name or DEFAULT_PRESET)
+    if key not in PRESETS:
+        raise ValueError(f"Неизвестный пресет: {key}. Доступны: {', '.join(PRESETS)}.")
+    return {"name": key, **PRESETS[key]}
+
 
 def support_score(fragments: Sequence[dict[str, Any]], query_terms: Sequence[str]) -> float:
     """Есть ли в найденном вообще то, о чём спросили.
@@ -432,6 +477,7 @@ def retrieve_fragments(
     offline: bool = False,
     session_llm_config: dict[str, Any] | None = None,
     use_model_queries: bool = True,
+    preset: str = DEFAULT_PRESET,
 ) -> dict[str, Any]:
     """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments.
 
@@ -443,12 +489,21 @@ def retrieve_fragments(
     английские запросы, и мы ищем ещё раз. Первый (словарный) поиск остаётся
     основным: если модель недоступна или выключена, результат просто будет
     таким, каким он был раньше.
+
+    ``preset`` задаёт три вещи сразу — порог отказа, бюджет символов и предел
+    числа фрагментов. В ответе возвращается блок ``context``: сколько символов
+    реально ушло в модель из бюджета и какая опора получилась. Без этих чисел
+    «мы ограничили контекст» — обещание, а не факт.
     """
     question = str(question or "").strip()
     if not question:
         raise ValueError("Введите вопрос.")
     if not 1 <= int(rows) <= 30:
         raise ValueError("Число результатов на источник должно быть от 1 до 30.")
+    settings = resolve_preset(preset)
+    threshold = float(settings["refusal_threshold"])
+    budget = int(settings["budget"])
+    max_fragments = int(settings["max_fragments"])
 
     entities = detect_drug_entities(question)
     term_classes = resolve_term_class(question)
@@ -482,10 +537,15 @@ def retrieve_fragments(
     filtered = {**filtered, "dropped": filtered["dropped"] + (len(filtered["records"]) - len(records))}
 
     index = build_index(records)
-    selected = index.select(question, top=MAX_CITED_FRAGMENTS * 2, budget=budget)
-    fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:MAX_CITED_FRAGMENTS]
+    selected = index.select(question, top=max_fragments * 2, budget=budget)
+    fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:max_fragments]
+    dropped_short = 0
     if not fragments and selected:
-        fragments = selected[:MAX_CITED_FRAGMENTS]
+        # Короткие фрагменты не цитируем, но если других нет — лучше один
+        # короткий с оговоркой, чем пустой экран при непустой выдаче.
+        fragments = selected[:max_fragments]
+    else:
+        dropped_short = sum(1 for f in selected if len(f["text"]) < MIN_FRAGMENT_CHARS)
 
     errors = [*literature["errors"], *guidelines["errors"]]
     warnings = [*literature["warnings"], *guidelines["warnings"]]
@@ -498,7 +558,7 @@ def retrieve_fragments(
     # ухудшать его из-за терминов, которых в источнике нет.
     support_terms = [*terms, *(synth["terms"] if synth.get("ok") else [])]
     support = support_score(fragments, support_terms)
-    refused = support < REFUSAL_THRESHOLD
+    refused = support < threshold
 
     return {
         "question": question,
@@ -507,7 +567,7 @@ def retrieve_fragments(
         "refused": refused,
         "refusal_reason": (
             f"В найденных фрагментах отражено {support:.0%} терминов запроса "
-            f"(порог {REFUSAL_THRESHOLD:.0%}). Скорее всего, в этих источниках ответа нет."
+            f"(порог {threshold:.0%}). Скорее всего, в этих источниках ответа нет."
             if refused
             else ""
         ),
@@ -520,6 +580,19 @@ def retrieve_fragments(
         "concepts": {key: list(value) for key, value in concepts.items()},
         "chunks_indexed": len(index.chunks),
         "fragments": fragments,
+        # Сколько контекста реально ушло в модель и чем заплатили за бюджет.
+        "context": {
+            "preset": settings["name"],
+            "preset_label": settings["label"],
+            "budget_chars": budget,
+            "used_chars": sum(len(f["text"]) for f in fragments),
+            "fragments": len(fragments),
+            "max_fragments": max_fragments,
+            "selected_before_filter": len(selected),
+            "dropped_short": dropped_short,
+            "refusal_threshold": threshold,
+            "support": support,
+        },
         # Записи, из которых нечего цитировать: без аннотации остаётся только
         # название. Интерфейс показывает их списком, чтобы «нет фрагментов» не
         # выглядело как «ничего не нашлось».
@@ -708,6 +781,7 @@ def answer_with_rag(
     use_llm: bool = True,
     offline: bool = False,
     use_model_queries: bool = True,
+    preset: str = DEFAULT_PRESET,
 ) -> dict[str, Any]:
     """Retrieve, optionally generate, then verify citations — always return both.
 
@@ -722,6 +796,7 @@ def answer_with_rag(
         offline=offline,
         session_llm_config=session_llm_config,
         use_model_queries=use_model_queries,
+        preset=preset,
     )
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {

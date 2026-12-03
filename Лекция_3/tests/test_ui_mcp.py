@@ -33,6 +33,9 @@ EXPECTED_TOOLS = {
     "build_contradiction_graph",
     "build_citation_graph",
     "verify_answer_claims",
+    "list_skills",
+    "read_skill",
+    "run_skill",
 }
 
 
@@ -44,6 +47,9 @@ def test_mcp_sdk_registration_is_required_not_a_passing_skip():
     # Новые инструменты обязаны отклонять выход за границы, а не молча обрезать.
     assert schemas["find_contradictions"]["properties"]["limit"]["maximum"] == 50
     assert schemas["build_citation_graph"]["properties"]["max_nodes"]["maximum"] == 500
+    # Скиллы выставляются наружу, но вход ограничен, а имя ограничено по длине.
+    assert schemas["read_skill"]["properties"]["name"]["maxLength"] == 64
+    assert schemas["run_skill"]["properties"]["name"]["maxLength"] == 64
 
 
 def test_real_stdio_discovery_and_russian_summary(monkeypatch, tmp_path):
@@ -144,7 +150,16 @@ def test_ui_empty_outage_not_reported_as_successful_empty_search(monkeypatch):
 
 
 def test_mcp_config_generator_preserves_venv_interpreter(monkeypatch):
-    from tools import mcp_config
+    # Импорт по пути, а не `from tools import mcp_config`: в `practical2` есть
+    # свой `tools/mcp_config.py` с сервером `clinictools`, и после запуска
+    # объединённого приложения (оно добавляет `practical2` в sys.path) имя
+    # `tools` указывает на чужую копию. Тест проверяет именно наш генератор.
+    import importlib.util
+
+    path = PROJECT / "tools" / "mcp_config.py"
+    spec = importlib.util.spec_from_file_location("lecture_mcp_config", path)
+    mcp_config = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mcp_config)
 
     executable = str(PROJECT / ".venv" / "bin" / "python")
     monkeypatch.setattr(mcp_config.sys, "executable", executable)
