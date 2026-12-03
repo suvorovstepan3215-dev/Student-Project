@@ -34,22 +34,17 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+# Дизайн и приоритет доказательства живут в `study_design`, а не здесь: то же
+# правило нужно боевому поиску, и второй экземпляр разошёлся бы с первым.
+from study_design import STRENGTH as DESIGN_STRENGTH  # noqa: E402
+from study_design import design_of  # noqa: E402
+
 ROOT = HERE.parent
 HARD_SET = ROOT / "evalsets" / "retrieval_hard.json"
 DEMO_CORPUS = ROOT / "evalsets" / "demo_corpus.json"
-
-# Дизайн исследования выводится из текста фрагмента, а не из поля: в корпусе
-# нет поля «design», и заводить его только ради метрики — значит мерить не то,
-# что видит врач.
-DESIGN_PATTERNS: list[tuple[str, str]] = [
-    ("meta_analysis", r"meta-analys|метаанализ|systematic review|систематическ\w+ обзор"),
-    ("rct", r"randomi[sz]ed|рандомизирован|pragmatic trial|прагматичн"),
-    ("observational", r"cohort|когорт|observational|наблюдательн"),
-    ("weak", r"case series|серия случаев|case report|комментар|commentary"),
-    ("no_results", r"набор продолжается|не опубликованы|results not"),
-]
-# Сила дизайна: чем выше, тем весомее доказательство эффекта.
-DESIGN_STRENGTH = {"meta_analysis": 4, "rct": 3, "observational": 2, "unspecified": 1, "weak": 1, "no_results": 0}
 
 
 def _expand(question: str) -> str:
@@ -58,28 +53,44 @@ def _expand(question: str) -> str:
     return expand(question)
 
 
-def design_of(text: str) -> str:
-    import re
-
-    lowered = str(text or "").lower()
-    best = "unspecified"
-    for name, pattern in DESIGN_PATTERNS:
-        if re.search(pattern, lowered) and DESIGN_STRENGTH[name] > DESIGN_STRENGTH[best]:
-            best = name
-    # «Результаты не опубликованы» важнее любого дизайна: протокол без
-    # результатов не является доказательством эффекта, каким бы он ни был.
-    if re.search(DESIGN_PATTERNS[-1][1], lowered):
-        return "no_results"
-    return best
-
-
 def load_set(path: Path = HARD_SET) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     data["records"] = json.loads(DEMO_CORPUS.read_text(encoding="utf-8"))["records"]
     return data
 
 
-def evaluate(k: int = 5) -> dict[str, Any]:
+def _pipeline_hits(question: str, k: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Фрагменты так, как их видит врач: через боевой `retrieve_fragments`.
+
+    Зачем не сырой индекс. Между индексом и экраном стоит фильтр по понятиям
+    вопроса (`filter_by_concepts`) и расширение запроса. Меряя сырой индекс, я
+    получал MRR 0.706, а врач — 0.781: метрика описывала не тот путь. Это тот
+    же класс ошибки, что уже дважды чинился в этом проекте, поэтому здесь
+    основной режим — боевой, а сырой остался как диагностика.
+    """
+    from datetime import date
+
+    import evidence_rag
+
+    day = date(2026, 11, 25)
+    # `rows=8` — не про бюджет контекста, а про число записей на источник: для
+    # офлайн-корпуса это верхняя граница того, что вообще попадёт в индекс.
+    result = evidence_rag.retrieve_fragments(
+        question,
+        date_from=day,
+        date_to=day,
+        rows=8,
+        offline=True,
+        preset="balanced",
+    )
+    hits = [
+        {"id": fragment["id"], "title": fragment.get("title", ""), "text": fragment.get("text", "")}
+        for fragment in result["fragments"][:k]
+    ]
+    return hits, result
+
+
+def evaluate(k: int = 5, *, pipeline: bool = True) -> dict[str, Any]:
     from evidence_index import build_index
     from evidence_rag import refusal_decision
 
@@ -90,15 +101,28 @@ def evaluate(k: int = 5) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for question in questions:
         gold = set(question.get("gold") or [])
-        hits = index.search(_expand(question["question"]), top=k)
+        if pipeline:
+            hits, pipeline_result = _pipeline_hits(question["question"], k)
+        else:
+            hits = index.search(_expand(question["question"]), top=k)
+            pipeline_result = None
         ids = [hit["id"] for hit in hits]
 
         rank = next((position for position, cid in enumerate(ids, start=1) if cid in gold), None)
-        decision = refusal_decision(
-            hits,
-            question["question"],
-            query_terms=_query_terms(question["question"]),
-        )
+        if pipeline_result is not None:
+            # Отказ берётся из боевого ответа, а не пересчитывается: иначе
+            # оценка снова начнёт описывать своё правило.
+            decision = {
+                "lexical": pipeline_result["support"],
+                "concepts": pipeline_result["concept_support"]["score"],
+                "refused": pipeline_result["refused"],
+            }
+        else:
+            decision = refusal_decision(
+                hits,
+                question["question"],
+                query_terms=_query_terms(question["question"]),
+            )
         # Отозванные редакции не попадают в индекс вовсе (см. build_index), поэтому
         # проверяем и по выдаче, и по индексу: если фильтр когда-нибудь отключат,
         # утечка будет видна здесь, а не в браузере врача.
@@ -159,6 +183,7 @@ def evaluate(k: int = 5) -> dict[str, Any]:
     refused_wrongly = sum(1 for row in answerable if row["refused"])
     return {
         "k": k,
+        "pipeline": pipeline,
         "scoreboard": {
             "fragments": len(index.chunks),
             "questions": len(rows),

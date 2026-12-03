@@ -30,6 +30,7 @@ from drug_entity import (
 from evidence_index import _query_terms, build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
+from study_design import rerank as rerank_study_design
 
 MAX_CONTEXT_CHARS = 6000
 # Предел длины вопроса для второго поиска: тот же, что у поля ввода.
@@ -151,6 +152,17 @@ def support_score(fragments: Sequence[dict[str, Any]], query_terms: Sequence[str
 # Понятия, которые можно не найти, не теряя смысла вопроса: «снизился ли риск»
 # и «какая доза» — это про то, что мы хотим извлечь, а не про тему. Отсутствие
 # такого понятия не означает, что ответа нет.
+#
+# «Симптомы» — по той же причине, но случай был найден на сложном наборе:
+# вопрос «учащённое мочеиспускание и жажда при высоком сахаре» отклонялся,
+# потому что требовал найти в источнике слово «симптом». Симптом называют через
+# проявление («жажда», «полиурия»), а не родовым словом, так что требование
+# темы превращалось в требование угадать формулировку.
+#
+# Честная оговорка: эту правку метрика не двигает — на этом наборе отказ даёт
+# не понятие, а лексика (в найденном фрагменте нет ни «жажды», ни «сахара»).
+# Правка верна по смыслу правила, но ложный отказ h16 она не снимает, и в
+# отчёте он остаётся.
 QUALIFIER_CONCEPTS = frozenset(
     {
         "reduce",
@@ -164,11 +176,12 @@ QUALIFIER_CONCEPTS = frozenset(
         "change",
         "conflict",
         "elderly",
+        "symptoms",
     }
 )
 
 
-def concept_groups_in_question(question: str) -> list[tuple[str, list[str]]]:
+def concept_groups_in_question(question: str) -> list[tuple[str, list[str], str]]:
     """Понятия вопроса: пара (важность, формы), где формы — альтернативы.
 
     Важность нужна, потому что терять понятия можно по-разному. Потеря темы
@@ -180,20 +193,23 @@ def concept_groups_in_question(question: str) -> list[tuple[str, list[str]]]:
     Две группы источников: названия классов/состояний (`resolve_term_class`) и
     клинический лексикон (`CLINICAL_CONCEPTS`).
     """
-    groups: list[tuple[str, list[str]]] = []
+    groups: list[tuple[str, list[str], str]] = []
     for entry in resolve_term_class(question):
         # Русские формы тоже: часть корпуса (клинические рекомендации) написана
         # по-русски, и «доза» в ней — это «доза», а не «dose».
         forms = [_norm(value) for value in [*entry.get("en", []), *entry.get("ru", [])] if value]
         if forms:
-            groups.append(("required", forms))
+            groups.append(("required", forms, entry.get("label") or forms[0]))
     normalized = _norm(question)
     for entry in CLINICAL_CONCEPTS:
         if any(re.search(rf"(?<!\w){re.escape(_norm(term))}", normalized) for term in entry["ru"]):
             forms = [_norm(value) for value in [*entry["en"], *entry["ru"]] if value]
             if forms:
                 priority = "qualifier" if entry["id"] in QUALIFIER_CONCEPTS else "required"
-                groups.append((priority, forms))
+                # Третий элемент — подпись для человека. Без неё экран врача
+                # показывает «нет понятия: pregnancy»: машинное имя вместо
+                # того, чего действительно не хватает в источниках.
+                groups.append((priority, forms, entry.get("label") or forms[0]))
     return groups
 
 
@@ -231,27 +247,29 @@ def concept_support(
         return {
             "score": 0.0,
             "groups": len(groups),
-            "required_total": sum(1 for priority, _ in groups if priority == "required"),
+            "required_total": sum(1 for priority, *_ in groups if priority == "required"),
             "found": [],
-            "missing": [forms[0] for _, forms in groups],
-            "missing_required": [forms[0] for priority, forms in groups if priority == "required"],
+            "missing": [label for _, forms, label in groups],
+            "missing_required": [label for priority, forms, label in groups if priority == "required"],
         }
     haystack = _norm(" ".join(f"{f.get('title', '')} {f.get('text', '')}" for f in fragments))
     found: list[str] = []
     missing: list[str] = []
     missing_required: list[str] = []
-    for priority, forms in groups:
+    for priority, forms, label in groups:
         term = next((candidate for candidate in forms if candidate in haystack), None)
         if term is None:
-            missing.append(forms[0])
+            # Наружу — подпись, внутрь правила уходит только «пусто/не пусто»:
+            # решение об отказе от подписи не зависит.
+            missing.append(label)
             if priority == "required":
-                missing_required.append(forms[0])
+                missing_required.append(label)
         else:
             found.append(term)
     return {
         "score": round(len(found) / len(groups), 3),
         "groups": len(groups),
-        "required_total": sum(1 for priority, _ in groups if priority == "required"),
+        "required_total": sum(1 for priority, *_ in groups if priority == "required"),
         "found": found,
         "missing": missing,
         "missing_required": missing_required,
@@ -393,8 +411,50 @@ def build_query_terms(question: str, entities: Sequence[dict[str, Any]]) -> list
             flags=re.IGNORECASE,
         )
         if cleaned:
-            add(cleaned[:120])
+            # Фраза целиком — только если из неё нечего разобрать по словам.
+            # Иначе в проверке опоры она ведёт себя как одно несуществующее
+            # слово и обнуляет покрытие.
+            words = split_by_content_words(cleaned)
+            for word in words:
+                add(word)
+            if not words:
+                add(cleaned[:120])
     return terms[:8]
+
+
+# Служебные слова, которые не должны попасть в запрос как отдельные термины.
+# Отдельно от `QUESTION_STOPWORDS` в индексе: там список для оценки покрытия,
+# здесь — для сборки запроса, и это разные роли.
+_QUERY_STOPWORDS = frozenset(
+    {
+        "что", "чем", "как", "какой", "какие", "какая", "каков", "почему", "когда",
+        "где", "сколько", "при", "для", "про", "или", "если", "есть", "быть",
+        "можно", "нужно", "надо", "ли", "же", "бы", "это", "все", "мне", "нам",
+        "врач", "пациент", "пациента", "пациенту", "расскажи", "подскажи",
+    }
+)
+
+
+def split_by_content_words(phrase: str, limit: int = 5) -> list[str]:
+    """Разобрать фразу на отдельные содержательные слова.
+
+    Зачем. Когда в вопросе не распознан ни препарат, ни класс, в поиск уходила
+    вся фраза целиком — «учащённое мочеиспускание и жажда при высоком сахаре
+    чем лечат» как один термин. Такая строка не совпадает ни с чем: в источнике
+    нет её дословно. Поиск при этом находил нужное (потому что сравнивал
+    векторы), а проверка опоры считала совпадение по этой же неразборчивой
+    фразе и давала 0% — то есть система отказывалась отвечать там, где ответ
+    был и лежал первым. Это была ошибка в проверке, а не в поиске.
+
+    Возвращаем слова, а не фразу: с ними совпадение считается честно.
+    """
+    words: list[str] = []
+    for word in re.findall(r"[\w\-]+", str(phrase or "").casefold().replace("ё", "е")):
+        if len(word) < 4 or word in _QUERY_STOPWORDS or word.isdigit():
+            continue
+        if word not in words:
+            words.append(word)
+    return words[:limit]
 
 
 def concept_groups(question: str, entities: Sequence[dict[str, Any]]) -> dict[str, list[str]]:
@@ -756,6 +816,10 @@ def retrieve_fragments(
     ).strip()
     selected = index.select(search_query, top=max_fragments * 2, budget=budget)
     fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:max_fragments]
+    # Приоритет доказательства: на вопрос про эффект РКИ и метаанализ выше
+    # наблюдательного исследования и протокола без результатов. Перестановка
+    # стабильная, поэтому релевантность внутри одного дизайна сохраняется.
+    fragments = rerank_study_design(fragments, question)
     dropped_short = 0
     if not fragments and selected:
         # Короткие фрагменты не цитируем, но если других нет — лучше один

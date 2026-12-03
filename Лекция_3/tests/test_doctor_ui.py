@@ -17,6 +17,8 @@ if str(ROOT / "Лекция_3") not in sys.path:
     sys.path.insert(0, str(ROOT / "Лекция_3"))
 
 APP = ROOT / "ui" / "app.py"
+if str(ROOT / "ui") not in sys.path:
+    sys.path.insert(0, str(ROOT / "ui"))
 QUESTION = "метформин при сахарном диабете 2 типа"
 
 
@@ -79,3 +81,33 @@ def test_open_questions_are_named_before_the_button(app):
     assert "Открытые вопросы" in [item.value for item in instance.subheader]
     assert "просмотрел открытые вопросы" in " ".join(c.label for c in instance.checkbox)
     assert text  # вопросы выводятся до кнопки, а не после
+
+
+# ---------------------------------------------------------------- причина отказа
+def test_refusal_names_the_missing_concept_not_just_a_number():
+    """Врач должен видеть, ЧЕГО нет в источниках.
+
+    Одна цифра опоры объясняет отказ только тому, кто знает формулу. Если
+    система молчит из-за отсутствия понятия «беременность», это надо назвать:
+    иначе отказ выглядит поломкой, и врач идёт искать в другом месте наугад.
+    """
+    from packages_builder import build_packages
+
+    packages = build_packages("какая доза метформина при беременности во втором триместре")
+    agent = packages["agent"]
+    assert agent["status"] == "отказ"
+    assert agent["missing_concepts"], "причина отказа не названа"
+    assert any("беременност" in item.casefold() for item in agent["missing_concepts"]), agent["missing_concepts"]
+    assert any("нет понятия" in item.casefold() for item in packages["open_questions"])
+
+
+def test_answer_names_both_support_signals():
+    """Две опоры рядом: по словам и по понятиям — иначе цифра нечитаема."""
+    from packages_builder import build_packages
+
+    packages = build_packages("метформин первая линия при сахарном диабете 2 типа")
+    agent = packages["agent"]
+    assert agent["status"] == "ответ"
+    assert agent["support"] is not None
+    assert agent["concept_support"] is not None
+    assert agent["missing_concepts"] == []
