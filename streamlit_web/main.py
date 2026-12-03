@@ -1,5 +1,19 @@
-"""Publication pipeline and optional CLI scheduler; Streamlit runs one cycle directly."""
+"""Publication pipeline and optional CLI scheduler; Streamlit runs one cycle directly.
 
+Как запускается планировщик:
+
+    python Лекция_3/main.py                 # цикл раз в check_interval_seconds из config
+    python Лекция_3/main.py --run-now       # один цикл и выход (для cron и для проверки)
+    python Лекция_3/main.py --check         # показать настройку и выйти, без сети
+    python Лекция_3/main.py --help
+
+Раньше файл принимал аргументы молча: `--help` попадал в `main()`, тот поднимал
+планировщик и сразу лез в девять источников — команда «покажи справку» висела
+минутами и ходила в сеть. Интерфейс обязан отвечать без сети, поэтому аргументы
+разбираются здесь, а сеть трогает только тот запуск, который этого просит.
+"""
+
+import argparse
 import logging
 import time
 from datetime import date, datetime, timezone
@@ -199,7 +213,47 @@ def create_scheduler(config: Optional[dict] = None) -> BackgroundScheduler:
     return scheduler
 
 
-def main():
+def describe_run(config: Optional[dict] = None) -> dict:
+    """Что именно запустится: без сети и без планировщика.
+
+    Это ответ на `--check`: человек видит интервал, число тем, источники и
+    выключен ли email, ещё до того, как что-то произошло.
+    """
+    config = load_config() if config is None else config
+    topics = config.get("topics") or []
+    email = config.get("email") or {}
+    return {
+        "interval_seconds": int(config.get("check_interval_seconds", 3600)),
+        "topics": len(topics),
+        "sources": len(config.get("sources") or SOURCE_NAMES),
+        "rows": int(config.get("rows_per_source", 20)),
+        "email_enabled": bool(email.get("enabled")),
+        "send_email_configured": bool(email.get("smtp_server") and email.get("to_address")),
+        "history_size": int(config.get("history_size", 1000)),
+        "note": "Ключ email берётся только из переменной окружения, не из config.yaml.",
+    }
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Точка входа: по умолчанию планировщик, по флагам — один цикл или справка."""
+    parser = argparse.ArgumentParser(
+        description="Планировщик проверки публикаций. Без флагов работает до Ctrl+C."
+    )
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--run-now", action="store_true", help="выполнить один цикл и выйти")
+    group.add_argument("--check", action="store_true", help="показать настройку и выйти, без сети")
+    args = parser.parse_args(argv)
+
+    if args.check:
+        summary = describe_run()
+        for key, value in summary.items():
+            print(f"{key}: {value}")
+        return 0
+    if args.run_now:
+        results = process_items(send=False)
+        # Код возврата отражает исход, а не факт запуска: в cron это важно.
+        return 0 if not results.errors else 1
+
     scheduler = create_scheduler()
     scheduler.start()
     logger.info("Планировщик запущен; первый цикл выполняется сразу.")
@@ -210,7 +264,8 @@ def main():
         logger.info("Остановка планировщика…")
     finally:
         scheduler.shutdown(wait=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

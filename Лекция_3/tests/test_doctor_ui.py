@@ -111,3 +111,36 @@ def test_answer_names_both_support_signals():
     assert agent["support"] is not None
     assert agent["concept_support"] is not None
     assert agent["missing_concepts"] == []
+
+
+# --------------------------------------------------- таблицы отчёта на экране
+def test_harness_table_on_screen_has_every_metric_and_no_crash():
+    """Таблица метрик на экране собирается целиком и не падает на показе.
+
+    Что было: Streamlit отдаёт таблицу в Arrow, а в колонке «порог» соседствуют
+    число и строка «все» (плюс `None` в значении в быстром режиме). Arrow падал
+    с `ArrowTypeError`, и вместо таблицы показывалась ошибка — то есть врач не
+    видел ровно того, по чему решают «годно или нет». Тест держит показ, а не
+    отчёт: сам отчёт был корректен.
+
+    Проверяется на настоящем `governance/harness_report.json`, поэтому будущая
+    метрика с нечисловым порогом тоже попадёт под проверку.
+    """
+    import json
+
+    report_path = ROOT / "governance" / "harness_report.json"
+    assert report_path.is_file(), "отчёт harness должен быть в репозитории"
+    checks = json.loads(report_path.read_text(encoding="utf-8")).get("checks", [])
+
+    screen = AppTest.from_file(str(ROOT / "Лекция_3" / "evidence_app.py")).run(timeout=240)
+    assert not screen.exception, [error.message for error in screen.exception]
+
+    frames = [item.value for item in screen.dataframe]
+    metrics = [
+        frame for frame in frames if "метрика" in list(getattr(frame, "columns", []))
+    ]
+    assert metrics, "таблица метрик не отрисована"
+    assert len(metrics[0]) == len(checks), "в таблице потерялись метрики"
+    # Отсутствующее значение показывается «—», а не нулём и не пустотой.
+    for value in metrics[0]["значение"]:
+        assert str(value) != "", "пустая ячейка вместо явного «—»"

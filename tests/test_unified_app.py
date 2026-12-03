@@ -209,3 +209,49 @@ def test_second_search_toggle_is_available_and_offline_run_skips_it(monkeypatch)
     result = app.session_state["rag_result"]
     assert result["query_synth"]["ok"] is False
     assert result["fragments"]
+
+
+def test_root_pytest_run_excludes_the_incompatible_suite_but_does_not_hide_it():
+    """`pytest` из корня должен работать — это команда из README.
+
+    Было: pytest подхватывал `practical2/tests`, они импортируют свои модули как
+    соседние, и сборка падала шестью `ModuleNotFoundError`. То есть документ
+    обещал команду, которая не работала.
+
+    Проверка держит два свойства сразу:
+      1. корневой conftest исключает `practical2` — иначе команда падает;
+      2. `practical2` не теряется: он запускается из своей папки и входит в
+         `tools/run_all_tests.py`, иначе «зелёный корень» значил бы неполный прогон.
+    """
+    import sys
+
+    conftest_text = (ROOT / "conftest.py").read_text(encoding="utf-8")
+    assert "collect_ignore" in conftest_text
+    assert "practical2" in conftest_text
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import run_all_tests
+
+    suites = {path.resolve() for path, _args in run_all_tests.SUITES}
+    assert (ROOT / "practical2").resolve() in suites, "practical2 выпал из полного прогона"
+    assert ROOT.resolve() in suites
+
+
+def test_practical2_suite_is_run_from_its_own_folder():
+    """`practical2` запускается со своим рабочим каталогом, а не из корня.
+
+    Именно рабочий каталог, а не путь в аргументах, делает импорт соседних
+    модулей корректным.
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT / "tools"))
+    import run_all_tests
+
+    for cwd, args in run_all_tests.SUITES:
+        if cwd.name == "practical2":
+            # Никаких путей внутри practical2: набор запускается целиком «здесь».
+            assert not [arg for arg in args if "practical2" in arg]
+            break
+    else:
+        raise AssertionError("набор practical2 пропал из раннера")
