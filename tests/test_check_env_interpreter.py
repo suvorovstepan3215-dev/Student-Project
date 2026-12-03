@@ -78,14 +78,29 @@ def test_next_commands_all_start_with_the_same_interpreter():
 
 
 def test_wrong_interpreter_exits_non_zero():
-    """Запуск не тем Python — код возврата 1: на защите это видно сразу.
+    """Не тот Python и без пакетов — код возврата 1: на защите это видно сразу.
 
-    Берётся системный `python3`, в котором нет зависимостей проекта. Если такого
-    интерпретатора нет (Windows), тест пропускается, а не падает.
+    Берётся системный `python3`, в котором нет зависимостей проекта. Если
+    системный интерпретатор случайно всё имеет (например, пакеты поставлены
+    глобально), тест пропускается: тогда блокировать нечего — см. следующий.
     """
     candidate = "python3" if sys.platform != "win32" else "py"
     if sys.platform == "win32":
         pytest.skip("на Windows отдельного системного python3 обычно нет")
+    probe_script = (
+        "import importlib.util as u, sys; "
+        "print(sum(u.find_spec(m) is not None for m in "
+        "('requests','bs4','yaml','numpy','streamlit','mcp')))"
+    )
+    check = subprocess.run(
+        [candidate, "-c", probe_script],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if check.stdout.strip() == "6":
+        pytest.skip("в системном Python стоят все пакеты — блокировать нечего")
     completed = subprocess.run(
         [candidate, str(CHECK_ENV)],
         cwd=ROOT,
@@ -97,6 +112,33 @@ def test_wrong_interpreter_exits_non_zero():
     assert completed.returncode == 1, completed.stdout[-2000:]
     assert "интерпретатор" in completed.stdout
     assert "Блокирующие проблемы" in completed.stdout
+
+
+def test_interpreter_is_not_blocking_when_packages_are_present(monkeypatch):
+    """В CI запуск системным Python законен: пакеты стоят, `.venv` не нужен.
+
+    Первая версия проверки валила сборку `unified-app` на шаге
+    `python check_env.py` — там `.venv` нет и не должно быть. Блокировать
+    отсутствие `.venv` при полном наборе пакетов — ложное срабатывание.
+    """
+    module = _load_module()
+    monkeypatch.setattr(module, "PACKAGES", [("json", "стандартная библиотека")])
+    monkeypatch.setattr(module.sys, "prefix", "/nonexistent-prefix")
+    item = module.check_interpreter()
+    assert item["ok"] is True, item
+    assert "зависимости на месте" in item["detail"]
+    assert item["hint"], "подсказка про путь к Python проекта должна остаться"
+
+
+def test_interpreter_blocks_when_packages_are_missing(monkeypatch):
+    """А вот «не тот Python и пусто» — блокирующая проблема с внятной причиной."""
+    module = _load_module()
+    monkeypatch.setattr(module, "PACKAGES", [("пакет_которого_нет_12345", "нет")])
+    monkeypatch.setattr(module.sys, "prefix", "/nonexistent-prefix")
+    item = module.check_interpreter()
+    assert item["ok"] is False, item
+    assert "нет пакетов" in item["detail"]
+    assert "check_env.py" in item["hint"]
 
 
 def test_project_interpreter_exits_zero():

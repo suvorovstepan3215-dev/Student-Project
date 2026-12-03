@@ -129,6 +129,11 @@ def check_model() -> dict[str, Any]:
     }
 
 
+def _project_python() -> str:
+    """Путь к Python окружения в синтаксисе текущей системы."""
+    return r".venv\Scripts\python.exe" if sys.platform == "win32" else ".venv/bin/python"
+
+
 def check_interpreter() -> dict[str, Any]:
     """Тот ли Python запущен: из `.venv` репозитория, а не системный.
 
@@ -137,6 +142,12 @@ def check_interpreter() -> dict[str, Any]:
     запускает не тот интерпретатор. Сообщение «пакет не установлен» уводит к
     `pip install`, хотя зависимости уже стоят в окружении, а команда взята не
     та. Поэтому сначала отвечаем на вопрос «кто я», а уже потом «чего нет».
+
+    Блокирует только сочетание: не окружение проекта **и** зависимостей не
+    хватает. В CI (`python check_env.py` системным Python из setup-python)
+    зависимости стоят в системном интерпретаторе, и это законный запуск:
+    валить сборку из-за отсутствия `.venv` там, где `.venv` и не нужен, —
+    ложное срабатывание, а не строгость.
     """
     executable = Path(sys.executable)
     expected = (ROOT / ".venv").resolve()
@@ -144,10 +155,7 @@ def check_interpreter() -> dict[str, Any]:
     # `.venv/bin/python` — симлинк на системный, и resolve() уводит наружу.
     is_project_venv = expected.is_dir() and Path(sys.prefix).resolve() == expected
     inside_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
-    if sys.platform == "win32":
-        path = r".venv\Scripts\python.exe"
-    else:
-        path = ".venv/bin/python"
+    python = _project_python()
     if is_project_venv:
         return {
             "name": "интерпретатор",
@@ -155,13 +163,26 @@ def check_interpreter() -> dict[str, Any]:
             "detail": f"окружение проекта: {executable}",
             "hint": "",
         }
+    missing = [
+        package for module, package in PACKAGES if importlib.util.find_spec(module) is None
+    ]
     where = "системный Python" if not inside_venv else "чужое окружение"
+    if not missing:
+        return {
+            "name": "интерпретатор",
+            "ok": True,
+            "detail": f"{where}: {executable} — зависимости на месте, можно работать",
+            "hint": (
+                f"В инструкции для проекта — {python} check_env.py; "
+                "разница проявится, только если пакеты разойдутся"
+            ),
+        }
     return {
         "name": "интерпретатор",
         "ok": False,
-        "detail": f"{where}: {executable}",
+        "detail": f"{where}: {executable} — и в нём нет пакетов: {', '.join(missing)}",
         "hint": (
-            f"Запускайте из окружения проекта: {path} check_env.py — "
+            f"Запускайте из окружения проекта: {python} check_env.py — "
             "иначе проверка увидит не те пакеты, с которыми вы работаете"
         ),
     }
@@ -211,7 +232,7 @@ def _next_commands() -> list[str]:
     печатал `.venv/bin/python`-стиль. На Windows это давало ровно ту ошибку,
     из-за которой файл и запускают: `'.venv' is not recognized`.
     """
-    python = r".venv\Scripts\python.exe" if sys.platform == "win32" else ".venv/bin/python"
+    python = _project_python()
     return [
         f'{python} run.py "метформин первая линия при сахарном диабете 2 типа"',
         f"{python} run_eval.py",
