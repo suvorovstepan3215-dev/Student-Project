@@ -1,6 +1,7 @@
 """Source coordination with per-request diagnostics and lexical validation."""
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Optional
 
@@ -20,6 +21,9 @@ from validation import bounded_int, clean_topics
 from validator import relevance_match, validate_item
 
 logger = logging.getLogger("archiv_tracker.scraper")
+# Больше потоков, чем источников, смысла нет: каждый источник — один запрос к
+# сети. Предел держим скромным, чтобы не выглядеть флудом для бесплатных API.
+MAX_PARALLEL_SOURCES = 7
 SOURCES = {
     module.SOURCE_ID: module
     for module in (
@@ -100,6 +104,48 @@ def fetch_source(source_id: str, topics: list[str], rows: int, start: date, end:
     return result
 
 
+def _fetch_sources(
+    sources: list[str],
+    topics: list[str],
+    rows: int,
+    start: date,
+    end: date,
+) -> list[tuple[str, SearchResults | Exception]]:
+    """Опросить источники параллельно и вернуть результаты в порядке списка.
+
+    Зачем параллельно. Раньше источники опрашивались по очереди, и время ответа
+    было *суммой* времён: семь реестров, у каждого свой таймаут — при одном
+    медленном источнике поиск ждал его целиком, а потом ещё шесть. Теперь время
+    ответа — время самого медленного источника, а не сумма.
+
+    Порядок результатов сохраняется тем же, что и порядок источников: от него
+    зависит, какие записи попадут в вывод при дедупликации, и тесты это
+    проверяют. Поэтому `executor.map` (с сохранением порядка), а не
+    `as_completed`.
+    """
+    if len(sources) <= 1:
+        outcome: list[tuple[str, SearchResults | Exception]] = []
+        for sid in sources:
+            try:
+                outcome.append((sid, fetch_source(sid, topics, rows, start, end)))
+            except Exception as exc:  # noqa: BLE001 - фиксируем как диагностику
+                outcome.append((sid, exc))
+        return outcome
+
+    workers = min(len(sources), MAX_PARALLEL_SOURCES)
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="source") as pool:
+        futures = {
+            sid: pool.submit(fetch_source, sid, topics, rows, start, end) for sid in sources
+        }
+        outcome = []
+        for sid in sources:
+            try:
+                outcome.append((sid, futures[sid].result()))
+            except Exception as exc:  # noqa: BLE001 - см. выше
+                outcome.append((sid, exc))
+    return outcome
+
+
 def get_new_items(
     topics: Optional[list[str]] = None,
     sources: Optional[list[str]] = None,
@@ -124,8 +170,15 @@ def get_new_items(
     history = set(get_history()) if skip_seen else set()
     result = SearchResults()
     seen = set()
-    for sid in sources:
-        batch = fetch_source(sid, topics, rows, start, end)
+    for sid, batch in _fetch_sources(sources, topics, rows, start, end):
+        if isinstance(batch, Exception):
+            # Отказ одного источника не должен терять остальные: ошибка
+            # превращается в диагностику и источник помечается как недоступный.
+            result.errors.append(
+                diagnostic(sid, "search_failed", f"Источник {sid} недоступен ({type(batch).__name__}).")
+            )
+            result.source_statuses[sid] = "error"
+            continue
         result.errors.extend(batch.errors)
         result.warnings.extend(batch.warnings)
         result.source_statuses.update(batch.source_statuses)

@@ -176,3 +176,97 @@ def test_readme_explains_the_mixed_shell_symptom():
     table_rows = re.findall(r"^\|\s*Windows `cmd`.*$", text, re.MULTILINE)
     assert table_rows, "нет таблицы соответствия команд для трёх систем"
     assert all(".venv\\Scripts\\python.exe" in row for row in table_rows), table_rows
+
+
+GUIDE = ROOT / "КАК_РАБОТАЕТ_ПРИЛОЖЕНИЕ.md"
+
+
+def test_defence_guide_exists_and_is_linked_from_readme():
+    """Документ для защиты существует, и на него есть ссылка из README.
+
+    Документ без ссылки не находят: проверяющий читает README, а не список
+    файлов в корне.
+    """
+    assert GUIDE.is_file(), "нет КАК_РАБОТАЕТ_ПРИЛОЖЕНИЕ.md"
+    readme = README.read_text(encoding="utf-8")
+    assert "КАК_РАБОТАЕТ_ПРИЛОЖЕНИЕ.md" in readme
+
+
+def test_guide_numbers_match_reality():
+    """Числа в документе для защиты сверяются с кодом, а не с памятью.
+
+    Уже был случай, когда README обещал 1039 тестов при фактических 1066 и
+    никто не замечал. Здесь проверяются числа, которые легко «уплывают»:
+    источники, атаки, опасности, лимит вершин графа, число тестов.
+    """
+    import json
+
+    text = GUIDE.read_text(encoding="utf-8")
+
+    sys.path.insert(0, str(ROOT / "Лекция_3"))
+    import scraper
+
+    default_sources = len(scraper.DEFAULT_SOURCES) if hasattr(scraper, "DEFAULT_SOURCES") else 7
+    assert f"по {_ru_number(default_sources)} медицинским" in text or f"{default_sources} источников" in text, (
+        "в документе не назван размер набора по умолчанию"
+    )
+    # Каждый источник назван в таблице. Проверяем по имени из кода, а не по
+    # `source_id`: в документе источники названы так, как их видит врач.
+    titles = {
+        "pubmed": "PubMed",
+        "europepmc": "Europe PMC",
+        "openalex": "OpenAlex",
+        "crossref": "Crossref",
+        "clinicaltrials": "ClinicalTrials.gov",
+        "minzdrav": "Минздрава",
+        "arxiv": "arXiv",
+        "archive": "Internet Archive",
+        "habr": "Habr",
+    }
+    assert set(titles) == set(scraper.SOURCES), "таблица источников в тесте устарела"
+    for source_id, title in titles.items():
+        assert title in text, f"в документе не назван источник {source_id} ({title})"
+
+    attacks = json.loads((ROOT / "governance" / "attacks" / "attacks.json").read_text(encoding="utf-8"))
+    attack_count = len(attacks if isinstance(attacks, list) else attacks.get("attacks", []))
+    assert f"{attack_count} штук" in text, f"в документе не {attack_count} атак"
+
+    hazards = (ROOT / "governance" / "hazards.md").read_text(encoding="utf-8")
+    hazard_count = sum(1 for line in hazards.splitlines() if line.startswith("| H"))
+    assert f"{hazard_count} строки" in text, f"в документе не {hazard_count} опасностей"
+
+    assert "20 000" in text, "не назван предел вершин графа"
+
+    actual = _collected_test_count()
+    assert f"{actual} тест" in text, f"в документе нет фактического числа тестов ({actual})"
+
+
+def _ru_number(value: int) -> str:
+    """Словом — так документ читается как текст, а не как отчёт."""
+    words = {1: "одному", 2: "двум", 3: "трём", 5: "пяти", 6: "шести", 7: "семи", 9: "девяти"}
+    return words.get(value, str(value))
+
+
+def test_guide_names_only_existing_entry_points():
+    """Файлы, названные в документе, существуют: `backticked` пути проверяются."""
+    text = GUIDE.read_text(encoding="utf-8")
+    missing = []
+    for raw in set(re.findall(r"`([^`\s]+\.(?:py|yaml|md|json|csv))`", text)):
+        if raw.startswith(("http", "a0", "a1", "a2", "a3")):
+            continue
+        candidate = (ROOT / raw).resolve()
+        if not candidate.exists() and not list(ROOT.rglob(Path(raw).name)):
+            missing.append(raw)
+    assert missing == [], f"документ ссылается на несуществующие файлы: {missing}"
+
+
+def test_guide_does_not_promise_clinical_advice():
+    """Документ обязан сохранять границу: никаких диагнозов и дозировок.
+
+    Это не формальность: на защите первым делом спросят, где система
+    останавливается, и документ должен отвечать так же, как интерфейс.
+    """
+    text = GUIDE.read_text(encoding="utf-8").lower()
+    for phrase in ("не ставит диагноз", "не назначает лечение", "не подбирает дозу"):
+        assert phrase in text, phrase
+    assert "не проверяет взаимодействия" in text

@@ -1,4 +1,3 @@
-import base64
 import json
 import sys
 from pathlib import Path
@@ -185,30 +184,59 @@ def test_demo_graph_is_populated_and_unambiguously_marked_as_synthetic():
     assert not any(node.get("url") for node in graph["nodes"])
 
 
-def test_graph_is_embedded_with_data_and_script_without_component_registry(monkeypatch):
+def test_graph_is_served_as_small_shell_with_separate_data_and_bundle(monkeypatch):
+    """Граф отдаётся оболочкой на пару килобайт, а не бандлом внутри iframe.
+
+    Раньше тест требовал, чтобы данные и весь JavaScript были вставлены в одну
+    строку `components.html`. Это устройство и было причиной белых вспышек:
+    76 КБ пересобирались на каждый клик. Теперь проверяется контракт новой
+    схемы — и при этом все элементы интерфейса графа по-прежнему на месте.
+    """
     calls = {}
     monkeypatch.setattr(
-        evidence_graph_component.components,
-        "html",
-        lambda html, **kwargs: calls.update(html=html, **kwargs),
+        evidence_graph_component.st,
+        "iframe",
+        lambda src, **kwargs: calls.update(src=src, **kwargs),
     )
     data = build_demo_evidence_graph()
 
     evidence_graph_component.evidence_graph(data, height=760)
 
-    html = calls["html"]
-    embedded = html.split('<div id="evidence-graph-data" hidden>', 1)[1].split("</div>", 1)[0]
-    assert json.loads(base64.b64decode(embedded)) == data
-    assert '<script src="./evidence_graph_bundle.js"></script>' not in html
-    assert "evidence-graph-node-selected" in html
-    assert 'id="term-filters"' in html and 'id="type-filters"' in html
-    assert 'id="export-graph"' in html and 'id="filter-reset"' in html
-    assert 'id="include-unmatched"' in html and 'id="relation-legend"' in html
-    assert 'id="exit-focus"' in html and 'id="show-all-graph"' in html
-    assert "Math.max(7,Math.min(28" in html
-    assert "?320:" in html
-    assert "aria-keyshortcuts" in html and 'w:[0,1]' in html
-    assert "reported_outcome" in html
+    src = calls["src"]
+    assert "/app/static/evidence_graph/shell.html" in src
+    assert "data=data-" in src
+    # Данные лежат отдельным файлом и совпадают с переданными.
+    name = src.split("data=", 1)[1].split("&", 1)[0]
+    stored = evidence_graph_component.ASSET_DIR / evidence_graph_component.DATA_SUBDIR / name
+    assert json.loads(stored.read_text(encoding="utf-8")) == data
+
+    # Бандл и оболочка — отдельные файлы, содержимое не склеено в URL.
+    shell = (evidence_graph_component.ASSET_DIR / evidence_graph_component.SHELL_NAME).read_text(encoding="utf-8")
+    bundle = (evidence_graph_component.ASSET_DIR / evidence_graph_component.BUNDLE_NAME).read_text(encoding="utf-8")
+    assert "bundle.js" in shell
+    assert "evidence-graph-root" in shell
+    assert '<script src="./evidence_graph_bundle.js"></script>' not in shell
+    assert len(shell) < 8_000, "оболочка разрослась — похоже, бандл снова вставлен внутрь"
+
+    # Всё, что нужно интерфейсу графа, живёт в статике, а не пропало.
+    static_parts = shell + bundle + (evidence_graph_component.STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    for marker in (
+        "evidence-graph-node-selected",
+        'id="term-filters"',
+        'id="type-filters"',
+        'id="export-graph"',
+        'id="filter-reset"',
+        'id="include-unmatched"',
+        'id="relation-legend"',
+        'id="exit-focus"',
+        'id="show-all-graph"',
+    ):
+        assert marker in static_parts, marker
+    assert "Math.max(7,Math.min(28" in static_parts
+    assert "?320:" in static_parts
+    assert "aria-keyshortcuts" in static_parts and 'w:[0,1]' in static_parts
+    assert "reported_outcome" in static_parts
     assert '"d3-force-3d": "3.0.6"' in (PROJECT / "graph_frontend" / "package.json").read_text(encoding="utf-8")
-    assert "ForceGraph3D" not in html and "THREE" not in html
+    assert "ForceGraph3D" not in static_parts and "THREE" not in static_parts
     assert calls["height"] == 760
+    evidence_graph_component.invalidate()
