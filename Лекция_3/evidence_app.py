@@ -336,6 +336,9 @@ with literature_tab:
     st.subheader("Найдите публикации по теме")
     if st.button("Подставить пример запроса", key="fill_literature_example"):
         st.session_state["literature_terms"] = "сахарный диабет 2 типа\nType 2 diabetes\nагонист рецептора GLP-1\nGLP-1 receptor agonist"
+    # Перевод с кнопки «Добавить английские варианты» переносится в поле ЗДЕСЬ:
+    # ниже виджет уже создан, и менять его состояние Streamlit запрещает.
+    translated_by = translate_ui.apply_pending_term("literature_terms")
     raw_terms = st.text_area(
         "Термины или фразы — по одному на строку",
         placeholder="сахарный диабет 2 типа\nType 2 diabetes\nагонист рецептора GLP-1\nGLP-1 receptor agonist",
@@ -354,6 +357,8 @@ with literature_tab:
             "Английские базы (PubMed, Europe PMC, OpenAlex) индексируются по-английски: "
             "перевод термина добавляет его в поле выше отдельной строкой, исходные строки сохраняются."
         )
+        if translated_by:
+            st.caption(f"Добавлено переводом: {translated_by}")
     if st.button("Найти материалы", type="primary", key="run_literature"):
         st.session_state.pop("evidence_brief", None)
         st.session_state.pop("evidence_radar", None)
