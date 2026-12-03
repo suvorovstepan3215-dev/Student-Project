@@ -204,6 +204,22 @@ def translate_block(
         st.caption(caption)
 
 
+def _merge_term(text: str, *, target_state_key: str) -> str:
+    """Добавить перевод отдельной строкой, не трогая исходные строки.
+
+    Дедупликация без учёта регистра: «Type 2 diabetes» и «type 2 diabetes» —
+    один и тот же термин, и две почти одинаковые строки только раздувают
+    поисковый запрос.
+    """
+    existing = str(st.session_state.get(target_state_key) or "").strip()
+    lines = [line.strip() for line in existing.splitlines() if line.strip()]
+    known = {line.casefold() for line in lines}
+    translated = " ".join(str(text or "").split())
+    if translated and translated.casefold() not in known:
+        lines.append(translated)
+    return "\n".join(lines)
+
+
 def add_translated_term(
     text: str,
     *,
@@ -217,6 +233,16 @@ def add_translated_term(
     Нужно там, где врач вводит по-русски, а источник индексируется по-английски:
     русская транслитерация не совпадает с «metformin», поэтому поиск по двум
     формам требует перевода, а не догадки.
+
+    Где именно это происходит — важнее, чем кажется. Виджет поля поиска создаётся
+    выше по странице, а этот блок — ниже. Записать перевод прямо в
+    ``target_state_key`` здесь нельзя: Streamlit запрещает менять состояние
+    ключа, чей виджет уже создан, и падает с
+    ``StreamlitWidgetAlreadyInstantiatedError``. Ровно это и случилось на кнопке
+    «Добавить английские варианты терминов».
+
+    Поэтому перевод кладётся в отдельный ключ ``pending``, а переносит его в поле
+    :func:`apply_pending_term` — до создания виджета, на следующем прогоне.
     """
     payload = str(text or "").strip()
     if not payload:
@@ -227,12 +253,36 @@ def add_translated_term(
                 outcome = translator.translate_with_provider(payload, target, session=config())
             except translator.TranslatorUnavailable as exc:
                 st.warning(f"Перевод недоступен: {exc}")
+                return
             except ValueError as exc:
                 st.warning(str(exc))
-            else:
-                existing = str(st.session_state.get(target_state_key) or "").strip()
-                lines = [line.strip() for line in existing.splitlines() if line.strip()]
-                if outcome["text"] not in lines:
-                    lines.append(outcome["text"])
-                st.session_state[target_state_key] = "\n".join(lines)
-                st.rerun()
+                return
+        # Ключ намеренно не совпадает ни с одним виджетом: сюда писать можно.
+        st.session_state[pending_key(target_state_key)] = {
+            "text": outcome["text"],
+            "provider_label": outcome.get("provider_label") or outcome.get("provider") or "",
+        }
+        st.rerun()
+
+
+def pending_key(target_state_key: str) -> str:
+    return f"tr_pending:{target_state_key}"
+
+
+def apply_pending_term(target_state_key: str) -> str | None:
+    """Перенести переведённый термин в поле поиска. Вызывать ДО виджета.
+
+    Возвращает подпись «кто перевёл» для ``st.caption`` под полем, чтобы врач
+    видел, откуда взялась новая строка. Возвращает ``None``, если переносить
+    нечего — тогда подпись не рисуется и интерфейс не обрастает пустыми
+    примечаниями.
+    """
+    pending = st.session_state.pop(pending_key(target_state_key), None)
+    if not isinstance(pending, dict):
+        return None
+    merged = _merge_term(str(pending.get("text") or ""), target_state_key=target_state_key)
+    if not merged:
+        return None
+    st.session_state[target_state_key] = merged
+    label = str(pending.get("provider_label") or "").strip()
+    return label
