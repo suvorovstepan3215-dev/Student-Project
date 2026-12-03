@@ -23,6 +23,74 @@
 
 Требуется Python 3.11 или новее и доступ в интернет для установки библиотек и живого поиска.
 
+### Если не помните, где лежит папка (Windows CMD)
+
+Откройте `cmd.exe` (Win+R → `cmd` → Enter). Первым делом полезно включить
+UTF-8, иначе русские имена папок в выводе превратятся в кракозябры:
+
+```bat
+chcp 65001
+```
+
+Найти проект по характерному файлу — `check_env.py` есть только в корне
+нашего репозитория:
+
+```bat
+cd /d "%USERPROFILE%"
+dir /s /b check_env.py 2>nul
+```
+
+Команда печатает полные пути, например
+`C:\Users\Иван\Desktop\Student-Project\check_env.py`. Папка проекта — это
+его родительский каталог. Поиск идёт только внутри вашего профиля
+(`Desktop`, `Documents`, `Downloads`, OneDrive — всё там) и обычно занимает
+несколько секунд.
+
+Если папка на другом диске, повторите для него:
+
+```bat
+if exist D:\ (cd /d D:\ && dir /s /b check_env.py 2>nul)
+```
+
+Если имя файла не помните, ищите по названию папки:
+
+```bat
+cd /d "%USERPROFILE%"
+dir /s /b /ad Student-Project 2>nul
+```
+
+Дальше — перейти в найденную папку. **В `cmd` обязателен ключ `/d`**: без него
+`cd D:\папка` молча не сменит диск, и вы останетесь там же, где были. Кавычки
+нужны, если в пути есть пробелы:
+
+```bat
+cd /d "C:\Users\Иван\Desktop\Student-Project"
+```
+
+Проверить, что попали куда надо, и что это та самая копия:
+
+```bat
+cd
+git remote -v
+git branch --show-current
+```
+
+`cd` без аргументов печатает текущий каталог, `git remote -v` должен показать
+`github.com/suvorovstepan3215-dev/Student-Project.git`. Если `git` пишет
+`not a git repository`, вы в родительской папке или в распакованном архиве без
+истории — поднимитесь на уровень выше (`cd ..`) и поищите снова.
+
+Полезное про навигацию в `cmd`:
+
+| Команда | Что делает |
+|---|---|
+| `cd` | показать текущий каталог |
+| `cd ..` | на уровень выше |
+| `cd /d "D:\путь"` | перейти в папку, в том числе на другой диск |
+| `dir` | что лежит здесь |
+| `pushd "путь"` / `popd` | перейти и вернуться обратно |
+| `start .` | открыть текущую папку в Проводнике |
+
 ### Windows CMD — с нуля
 
 Команды рассчитаны на установленный Git и Python 3.12. Они клонируют ветку main с текущей версией приложения, создают окружение, устанавливают зависимости и запускают сайт. Скопируйте блок целиком в `cmd.exe`:
@@ -49,6 +117,54 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m streamlit run app.py
 ```
+
+### Если что-то не запускается (Windows CMD)
+
+Три ошибки, которые встречаются чаще остальных, и что каждая значит.
+
+**`'python' is not recognized`.** Python не установлен или не попал в `PATH`.
+Проверьте, что он есть, и запускайте через `py` — этот пусковик ставится вместе
+с Python и работает, даже когда `PATH` не настроен:
+
+```bat
+py --version
+py -3.12 -m venv .venv
+```
+
+**`ModuleNotFoundError: No module named 'streamlit'`.** Окружение создано, но
+зависимости не установлены — либо команда запускается не тем Python. Правильно
+так: сначала создаём `.venv`, затем ставим, затем запускаем **через него**, не
+через голый `streamlit`:
+
+```bat
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m streamlit run app.py
+```
+
+Голый `streamlit run app.py` сработает только если вы активировали окружение
+(`.venv\Scripts\activate.bat`) — поэтому в инструкции его нет: явный путь к
+`.venv\Scripts\python.exe` работает всегда.
+
+**`Access is denied` при создании `.venv`.** Папка уже существует и занята
+(например, открыта в другом окне или запущен старый процесс). Закройте окна с
+запущенным приложением и повторите; если не помогло — удалите `.venv` и создайте
+заново:
+
+```bat
+rmdir /s /q .venv
+py -3.12 -m venv .venv
+```
+
+Проверить, что всё готово, можно одной командой — она печатает, что есть и чего
+не хватает, без обращения к сети:
+
+```bat
+.venv\Scripts\python.exe check_env.py
+```
+
+Код возврата `0` — можно работать; `1` — есть блокирующая проблема, и `check_env`
+называет её в последней строке.
 
 ### Windows PowerShell
 
@@ -194,8 +310,12 @@ python3 -m venv .venv
 Проверить на своей машине одной командой (модель не вызывается, токены не тратятся):
 
 ```cmd
-.venv\Scripts\python tools\rag_diagnose.py
+.venv\Scripts\python Лекция_3\tools\rag_diagnose.py
 ```
+
+Скрипт лежит внутри `Лекция_3\tools\`, а не в корневом `tools\`: корневой
+`tools\` — это сборка проекта (harness, тесты, варианты), а диагностика
+относится к поиску и держится рядом с ним.
 
 ## Перевод английских текстов
 
@@ -299,11 +419,11 @@ requirements.txt               Общее окружение, включает �
 | `contracts/*.json` | схемы артефактов, `additionalProperties: false` | `test_governance.py` (jsonschema) |
 | `trace/case-*.jsonl` | трасса случая деревом, с подписью | `trace_log.validate()` |
 | `attacks/attacks.json` | 20 атак на пять входов | `attack_runner.py` |
-| `trace_matrix.csv` | каждая опасность ведёт к существующему тесту | `trace_matrix.py` |
-| `hazards.md` | 9 опасностей с оценкой и остаточным риском | матрица выше |
-| `release.yaml` | пороги записаны до прогона | `release_gate.py` |
-| `RUNBOOK.md` | что делать при отказе | ручная проверка |
-| `bench.csv` | цена каждого варианта поиска | `bench.py` |
+| `governance/trace_matrix.csv` | 22 строки: каждая опасность ведёт к существующему тесту | `Лекция_3/trace_matrix.py` |
+| `governance/hazards.md` | 22 опасности с оценкой и остаточным риском | матрица выше |
+| `governance/release.yaml` | пороги записаны до прогона | `Лекция_3/release_gate.py` |
+| `governance/RUNBOOK.md` | что делать при отказе | ручная проверка |
+| `governance/bench.csv` | цена каждого варианта поиска | `Лекция_3/bench.py` |
 | `skills/*/` | 4 скилла: описание, правило, отдельный скрипт | `skill_registry.measure_triggers` — 80 фраз, 0 ложных |
 | `harness_report.json` | все метрики в одной таблице с порогами | `tools/harness.py` |
 
@@ -405,7 +525,7 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | `run_eval.py` | поиск, отказ, обезличивание, сравнение с базой без модели | `run_eval.py` |
 | `ui/app.py`, экран врача | пакет агента рядом с базовым пакетом, запись после подписи | `ui/app.py` |
 | `P0042_BASE_URL` / `P0042_MODEL` | поддерживаются наравне с `LLM_*`, адрес проверяется на локальность | `Лекция_3/llm_client.py` |
-| 42 теста без сети | 730 тестов, сеть и модель не нужны | `Лекция_3/tests`, `tests` |
+| 1039 тестов без сети | сеть и модель не нужны | `Лекция_3/tests`, `tests` |
 
 **Модель по умолчанию локальная.** Адрес `http://localhost:11434/v1` (Ollama) или vLLM/llama.cpp;
 облачный адрес требует явного разрешения (`LLM_ALLOW_REMOTE=1`) и в политике стоит как `ask`.
@@ -422,7 +542,7 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | Скиллы | `governance/skills/*/SKILL.md`, `triggers.json` (10/10 фраз на скилл) | `skills.trigger_accuracy = 1.000` в harness |
 | Контракты передачи | `governance/contracts/package.schema.json`, `lab_card.schema.json` | `test_handoff.py` (19 тестов) |
 | Трасса одного случая | `governance/trace/P-0042-signed.jsonl` (одна строка на шаг) | `test_trace_is_one_json_line_per_step` |
-| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 730 тестов, 29 атак |
+| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 1039 тестов, 29 атак |
 | Опасности и матрица | `governance/hazards.md` (22), `trace_matrix.csv` (22 строки) | `trace_matrix.py` сверяет каждую ссылку с живым тестом |
 | Оценка на наборах | `run_eval.py`, `evalsets/retrieval_hard.json`, `Лекция_3/eval_hard.py` | два набора: насыщенный и сложный (MRR, отказ, подмена доказательства) |
 | Готовность к пилоту | `governance/release.yaml`, `RUNBOOK.md`, `ui/app.py` | `release_gate.py`, `test_doctor_ui.py` |
