@@ -30,6 +30,8 @@ COMMON_MODULES = (
     "drug_entity.py", "evidence_labels.py", "evidence_relevance.py",
     "evidence_radar.py", "evidence_graph.py", "evidence_navigator.py",
     "evidence_index.py", "evidence_rag.py", "llm_client.py", "eval_retrieval.py",
+    # Скиллы: реестр импортируется из mcp_service, а не «лежит рядом».
+    "skill_registry.py", "claim_check.py",
 )
 COMMON_REQUIREMENTS = (
     "requests", "beautifulsoup4", "pyyaml", "sumy", "nltk", "numpy", "filelock", "defusedxml", "urllib3",
@@ -51,9 +53,24 @@ PROFILES = {
     },
 }
 
+SKILLS_DIR = ROOT / "governance" / "skills"
+
+
+def skill_payload() -> dict[str, bytes]:
+    """Файлы всех скиллов: SKILL.md, triggers.json и проверяющие скрипты."""
+    payload: dict[str, bytes] = {}
+    for skill_md in sorted(SKILLS_DIR.glob("*/SKILL.md")):
+        directory = skill_md.parent
+        for path in sorted(directory.rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts:
+                payload[str(path.relative_to(ROOT))] = path.read_bytes()
+    return payload
+
+
 IGNORE = (
     ".venv/\n__pycache__/\n*.py[cod]\n.pytest_cache/\n.ruff_cache/\n*.log\n*.log.[0-9]*\nhistory.json\n"
-    "history.json.lock\n*.tmp\n.env\n.env.*\n.streamlit/secrets.toml\natomic-chat.json\ntools/*.json\n"
+    "history.json.lock\n*.sqlite3\n*.sqlite3-wal\n*.sqlite3-shm\ntraces_export.jsonl\n"
+    "*.tmp\n.env\n.env.*\n.streamlit/secrets.toml\natomic-chat.json\ntools/*.json\n"
 )
 
 
@@ -82,6 +99,9 @@ def payloads() -> dict[str, dict[str, bytes]]:
         files = {name: (SOURCE / name).read_bytes() for name in (*COMMON_MODULES, *settings["source"])}
         files.update({name: (TEMPLATES / profile / name).read_bytes() for name in settings["templates"]})
         files.update({name: (TEMPLATES / name).read_bytes() for name in ("setup.sh", "setup.ps1")})
+        # Скиллы — часть контракта, а не надстройка: оба набора зовут
+        # skill_registry, и без governance/skills каталог был бы пустым.
+        files.update(skill_payload())
         files["requirements.txt"] = requirements(COMMON_REQUIREMENTS + settings["requirements"])
         files["config.yaml"] = (TEMPLATES / "config.public.yaml").read_bytes()
         files[".gitignore"] = IGNORE.encode("utf-8")

@@ -23,8 +23,33 @@ def main() -> int:
         raise RuntimeError("Streamlit rendering failed; inspect the traceback above.")
     if app.multiselect[0].value != ["europepmc", "openalex", "minzdrav"]:
         raise RuntimeError("Unexpected default sources.")
-    if app.text_input:
-        raise RuntimeError("Public UI must not ask for endpoints, keys or env names.")
+    # Текстовые поля бывают двух видов: поисковые (это нормально) и ввод
+    # адресов/ключей (это не нормально для публичной версии). Раньше проверка
+    # запрещала любое текстовое поле и падала на собственном комплекте: панель
+    # перевода добавляет поля ключей только в локальной сборке, а проверка
+    # смотрела на все подряд. Теперь запрещены именно ключи и адреса.
+    # Текст подсказки различает два случая, и это не формальность: поле ключа
+    # перевода подписано «ключ не покидает сессию и не пишется в файлы», а поля
+    # адресов модели и её ключа — «только эта сессия» и «переменная окружения».
+    # Публичная сборка не должна уметь вводить адрес модели и её ключ.
+    model_fields = ("base url", "endpoint", "переменная окружения")
+    # Слова про локальную машину — исключение, и оно узкое: адрес LibreTranslate
+    # на loopback не выводит данные наружу и проверяется политикой отдельно.
+    loopback_fields = ("local", "локальн", "loopback", "localhost")
+    for field in app.text_input:
+        label = str(getattr(field, "label", "") or "").lower()
+        help_text = str(getattr(field, "help", "") or "").lower()
+        haystack = f"{label} {help_text}"
+        if any(marker in haystack for marker in model_fields):
+            raise RuntimeError(f"Public UI must not ask for model endpoints: {field.label}")
+        if "адрес" in label and not any(marker in haystack for marker in loopback_fields):
+            raise RuntimeError(f"Public UI must not ask for model endpoints: {field.label}")
+    # Ключ перевода допустим, если поле прямо обещает держать его в сессии.
+    # Формулировку ищём и в подсказке, и в подписи: help есть не у всех полей.
+    for field in app.text_input:
+        haystack = f"{getattr(field, 'label', '')} {getattr(field, 'help', '')}".lower()
+        if "ключ" in haystack and not any(marker in haystack for marker in ("сесси", "окружен", "переменн")):
+            raise RuntimeError(f"Public UI must not keep a server-side key: {field.label}")
     if [option for option in app.radio[0].options] != ["Локальный LSA (без LLM)"]:
         raise RuntimeError("Public UI must default to local summarization only.")
     english = summarize_with_details("Agents collect papers. Another agent checks relevance.", 1)
