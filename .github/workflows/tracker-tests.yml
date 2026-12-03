@@ -77,4 +77,6 @@ jobs:
         if: always()
         with:
           name: harness-report
-          path: ../governance/harness_report.json
+          # Путь считается от корня репозитория, а не от working-directory:
+          # '../../' в артефактах запрещён и роняет уже успешную задачу.
+          path: governance/harness_report.json
