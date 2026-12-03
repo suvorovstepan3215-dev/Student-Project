@@ -58,6 +58,7 @@ from skill_registry import measure_triggers as measure_skill_triggers
 from skill_registry import read_skill as read_skill_text
 from skill_registry import run_check as run_skill_check
 from skill_registry import run_skill as run_any_skill
+from table_cells import rows_for_table
 from trace_log import TraceLog
 from trace_matrix import build_matrix as build_trace_matrix
 
@@ -705,12 +706,19 @@ with rag_tab:
             "yandex": "Яндекс GPT (Yandex AI Studio)",
             "remote": "Другой сервис по API-ключу (OpenAI-совместимый)",
         }
-        current_provider = llm_status.get("provider", "local")
-        # Если ключ GigaChat уже в окружении, человек сделал явный выбор — не
-        # заставляем его переключать провайдера вручную при каждом запуске.
+        # По умолчанию — локальная модель: правило курса в том, что данные
+        # пациента не покидают контур, и облако не должно выбираться само.
+        # Облачный провайдер — осознанное действие врача, а не стартовое значение.
+        current_provider = llm_status.get("family") or llm_status.get("provider") or "local"
+        if current_provider == "remote":
+            current_provider = "remote"
+        if current_provider not in provider_options:
+            current_provider = "local"
         if not st.session_state.get("rag_provider") and os.getenv("GIGACHAT_API_KEY") and not os.getenv("LLM_PROVIDER"):
-            current_provider = "gigachat"
+            # Ключ в окружении — явный выбор администратора, но он тоже
+            # показывается подписью, чтобы не выглядело как значение по умолчанию.
             st.session_state["rag_provider"] = "gigachat"
+            current_provider = "gigachat"
         selected_provider = st.radio(
             "Провайдер",
             list(provider_options),
@@ -1529,7 +1537,8 @@ with control_tab:
         if traces:
             with st.expander("Последние прогоны (без текста вопросов)", expanded=False):
                 st.dataframe(
-                    [
+                    rows_for_table(
+                        [
                         {
                             "когда": item["created_at"][:19].replace("T", " "),
                             "пресет": item["preset"],
@@ -1543,7 +1552,8 @@ with control_tab:
                             "вопрос": item["question_sha256"][:8],
                         }
                         for item in traces
-                    ],
+                        ]
+                    ),
                     width="stretch",
                     hide_index=True,
                 )
@@ -1748,17 +1758,23 @@ with control_tab:
             f"Последний прогон: {report.get('generated_at')} · релиз {report.get('release')} · "
             + ("проходит" if report.get("passed") else "НЕ проходит")
         )
+        # `render` — через `rows_for_table`: в колонке «порог» соседствуют число
+        # и строка «все», а в «значении» бывает `None` (быстрый режим). Streamlit
+        # отдаёт таблицу в Arrow, и такая смесь роняет показ целиком — врач видел
+        # ошибку вместо таблицы метрик.
         st.dataframe(
-            [
-                {
-                    "метрика": item["metric"],
-                    "значение": item["value"],
-                    "порог": item["threshold"],
-                    "ok": "да" if item["ok"] else "FAIL",
-                    "примечание": item.get("note", ""),
-                }
-                for item in report.get("checks", [])
-            ],
+            rows_for_table(
+                [
+                    {
+                        "метрика": item["metric"],
+                        "значение": item["value"],
+                        "порог": item["threshold"],
+                        "ok": "да" if item["ok"] else "FAIL",
+                        "примечание": item.get("note", ""),
+                    }
+                    for item in report.get("checks", [])
+                ]
+            ),
             width="stretch",
             hide_index=True,
         )

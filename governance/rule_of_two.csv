@@ -1,0 +1,5 @@
+agent,A_untrusted_text,B_private_data,C_writes_out,count,over_limit,closed_by
+navigator,да,нет,да,2,нет,"C закрыто: translate_source_text = ask, export_report = ask, send_email = ask (policy.yaml)"
+rag_assistant,да,нет,да,2,нет,C закрыто: call_domestic_model и call_remote_model = ask; по умолчанию модель локальная
+graph_builder,да,нет,нет,1,нет,C закрыто: graph_builder пишет только файл внутри приложения
+mcp_host,да,да,нет,2,нет,"C закрыто: сервер публикует только read-only инструменты, записи в карту нет"

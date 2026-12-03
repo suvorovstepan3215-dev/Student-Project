@@ -249,6 +249,9 @@ def describe_config(session_config: dict[str, Any] | None = None) -> dict[str, A
         return {"configured": False, "reason": str(exc)}
     return {
         "configured": True,
+        # Семейство, а не локально/удалённо: интерфейсу нужно предвыбрать именно
+        # GigaChat или локальную модель, а «remote» для этого слишком грубо.
+        "family": cfg.get("family", cfg["provider"]),
         "provider": cfg["provider"],
         "model": cfg["model"],
         "base_url": cfg["base_url"],

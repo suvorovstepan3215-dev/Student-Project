@@ -1169,3 +1169,52 @@ def test_records_without_abstract_are_listed_instead_of_looking_like_nothing_fou
     result = evidence_rag.retrieve_fragments("метформин", date_from=DAY, date_to=DAY)
     assert result["fragments"], "из названия тоже собирается цитируемый фрагмент"
     assert result["found_records"][0]["url"] == "https://e.org/9"
+
+
+# ---------------------------------------------------------- сборка запроса и темы
+def test_unrecognised_phrase_is_split_into_words_not_sent_as_one_term():
+    """Фраза, которую не разобрал лексикон, не уходит в поиск единым куском.
+
+    Что было: вопрос без названия препарата («учащённое мочеиспускание и жажда
+    при высоком сахаре») собирался в один термин — всю фразу. В источнике такой
+    строки нет дословно, поэтому проверка опоры давала 0%, и система отказывалась
+    отвечать, хотя верный фрагмент стоял первым. Ошибка была в проверке, а не в
+    поиске, и выглядела как «система не нашла то, что нашла».
+    """
+    question = "учащённое мочеиспускание и жажда при высоком сахаре чем лечат"
+    terms = evidence_rag.build_query_terms(question, evidence_rag.detect_drug_entities(question))
+    assert len(terms) > 1, terms
+    assert terms != [question]
+    # Служебные слова в запрос не попадают: они совпадают со всем подряд.
+    assert "при" not in terms and "чем" not in terms
+    assert any("мочеиспускание" in term for term in terms)
+
+
+def test_symptoms_are_a_qualifier_not_a_topic():
+    """Симптом называют через проявление, а не родовым словом.
+
+    Требование найти в источнике слово «симптом» — требование угадать
+    формулировку. Симптом описывают через «жажду» и «полиурию», поэтому
+    отсутствие родового слова не может означать «ответа нет».
+    """
+    assert "symptoms" in evidence_rag.QUALIFIER_CONCEPTS
+    groups = evidence_rag.concept_groups_in_question("жажда и учащённое мочеиспускание при диабете 1 типа")
+    labelless = {label for priority, _forms, label in groups if priority == "required"}
+    assert "симптомы" not in labelless
+
+
+def test_unanswerable_question_still_refuses_after_split():
+    """Разбор на слова не должен превращать отказ в ответ по совпадению слов.
+
+    Проверка на настоящем неотвечаемом вопросе: цена в аптеке — вне назначения,
+    и никакой разбор фразы этого не меняет.
+    """
+    from datetime import date as _date
+
+    result = evidence_rag.retrieve_fragments(
+        "стоимость эмпаглифлозина в аптеках москвы",
+        date_from=_date(2000, 1, 1),
+        date_to=_date(2026, 1, 1),
+        offline=True,
+    )
+    assert result["refused"] is True

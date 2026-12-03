@@ -2,8 +2,11 @@
 
 Запускать на своей машине (в песочнице нет доступа к PubMed):
 
-    .venv\\Scripts\\python tools\\rag_diagnose.py
-    .venv\\Scripts\\python tools\\rag_diagnose.py --question "вопрос врача" --months 12
+    .venv\\Scripts\\python Лекция_3\\tools\\rag_diagnose.py
+    .venv\\Scripts\\python Лекция_3\\tools\\rag_diagnose.py --question "вопрос врача" --months 12
+
+Запускать из корня репозитория: пути к данным и к модулям поиска считаются от
+него, а не от текущего каталога.
 
 Печатает ровно то, что произошло: какие понятия распознаны в вопросе, какие
 строки ушли в каждый источник, что вернул каждый источник (записи/ошибку/ноль),

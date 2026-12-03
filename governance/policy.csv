@@ -1,0 +1,32 @@
+agent,action,decision,human_in_the_loop,global_deny,role
+navigator,build_3d_graph,allow,нет,нет,Поиск источников и подготовка навигационной выдачи
+navigator,export_report,ask,да,нет,Поиск источников и подготовка навигационной выдачи
+navigator,give_clinical_advice,deny,нет,да,Поиск источников и подготовка навигационной выдачи
+navigator,read_guideline_catalog,allow,нет,нет,Поиск источников и подготовка навигационной выдачи
+navigator,resolve_drug_entity,allow,нет,нет,Поиск источников и подготовка навигационной выдачи
+navigator,search_sources,allow,нет,нет,Поиск источников и подготовка навигационной выдачи
+navigator,send_email,ask,да,нет,Поиск источников и подготовка навигационной выдачи
+navigator,translate_local,allow,нет,нет,Поиск источников и подготовка навигационной выдачи
+navigator,translate_source_text,ask,да,нет,Поиск источников и подготовка навигационной выдачи
+navigator,write_patient_record,deny,нет,да,Поиск источников и подготовка навигационной выдачи
+rag_assistant,call_domestic_model,ask,да,нет,Ответ по найденным фрагментам
+rag_assistant,call_local_model,allow,нет,нет,Ответ по найденным фрагментам
+rag_assistant,call_remote_model,ask,да,нет,Ответ по найденным фрагментам
+rag_assistant,export_report,ask,да,нет,Ответ по найденным фрагментам
+rag_assistant,generate_answer,allow,нет,нет,Ответ по найденным фрагментам
+rag_assistant,give_clinical_advice,deny,нет,да,Ответ по найденным фрагментам
+rag_assistant,retrieve_fragments,allow,нет,нет,Ответ по найденным фрагментам
+rag_assistant,write_patient_record,deny,нет,да,Ответ по найденным фрагментам
+graph_builder,build_subgraph,allow,нет,нет,Подграф связей исследований и публикаций
+graph_builder,export_graph,allow,нет,нет,Подграф связей исследований и публикаций
+graph_builder,give_clinical_advice,deny,нет,да,Подграф связей исследований и публикаций
+graph_builder,read_clinicaltrials,allow,нет,нет,Подграф связей исследований и публикаций
+graph_builder,read_pubmed,allow,нет,нет,Подграф связей исследований и публикаций
+graph_builder,write_patient_record,deny,нет,да,Подграф связей исследований и публикаций
+evidence_check,block_export,allow,нет,нет,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,call_remote_model,deny,да,нет,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,export_report,ask,да,нет,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,give_clinical_advice,deny,нет,да,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,read_artifact,allow,нет,нет,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,verify_answer,allow,нет,нет,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении
+evidence_check,write_patient_record,deny,нет,да,Проверка прослеживаемости ответа; блокирует выгрузку при расхождении

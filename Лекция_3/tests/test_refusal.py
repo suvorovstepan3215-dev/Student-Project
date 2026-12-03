@@ -164,3 +164,35 @@ def test_eval_curve_is_monotonic_in_refusals():
     curve = report["refusal"]["curve"]
     rates = [point["refusal_rate_when_no_answer"] for point in curve]
     assert rates == sorted(rates), "с ростом порога отказов не может становиться меньше"
+
+
+# ---------------------------------------------------------------- вне назначения
+def test_price_question_is_refused_as_out_of_scope():
+    """Цена — не «низкая опора»: по названию препарата совпадение может быть высоким."""
+    result = R.answer_with_rag("стоимость эмпаглифлозина в аптеках москвы", date_from=date(2020, 1, 1), date_to=date(2025, 1, 1), use_llm=False, offline=True)
+    assert result["refused"] is True
+    assert result["out_of_scope"]["id"] == "price"
+    assert "нет ответа" in result["answer"]
+
+
+def test_logistics_question_is_refused_as_out_of_scope():
+    assert R.out_of_scope("как записаться на приём к нефрологу")["id"] == "logistics"
+    assert R.out_of_scope("оформить квоту на обследование")["id"] == "logistics"
+
+
+def test_clinical_question_is_not_marked_out_of_scope():
+    """Проверка области не должна отбрасывать настоящие клинические вопросы."""
+    for question in (
+        "метформин первая линия при сахарном диабете 2 типа",
+        "влияние статинов на когнитивные функции у пациентов старше 80 лет",
+        "доза метформина при снижении СКФ пересмотр",
+        "что известно о риске переломов на ингибиторах протонной помпы",
+    ):
+        assert R.out_of_scope(question) is None, question
+
+
+def test_out_of_scope_answer_names_the_reason():
+    result = R.answer_with_rag("сколько стоит метформин", date_from=date(2020, 1, 1), date_to=date(2025, 1, 1), use_llm=False, offline=True)
+    assert result["is_refusal"] is True
+    assert "цена и наличие" in result["answer"]
+    assert result["claim_check"]["problem_sentences"] == []

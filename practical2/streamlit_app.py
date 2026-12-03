@@ -13,21 +13,28 @@ import streamlit as st
 
 APP_DIR = Path(__file__).resolve().parent
 
-# The literature tracker has its own module named mcp_client; discard it when
-# Streamlit switches pages so this page loads the calculator MCP client instead.
-_previous_mcp_client = sys.modules.get("mcp_client")
-_previous_file = getattr(_previous_mcp_client, "__file__", "")
-if _previous_file and Path(_previous_file).resolve().parent == APP_DIR.parent / "Лекция_3":
-    sys.modules.pop("mcp_client", None)
+# В проекте три файла с именем `mcp_client` (здесь, в `Лекция_3` и в вариантах).
+# Раньше этот файл удалял чужой модуль из `sys.modules` — при переключении
+# страницы в Streamlit это работало, но зависело от порядка импортов: если
+# тесты навигатора уже загрузили свой `mcp_client`, здесь подхватывался он, и
+# страница падала с «cannot import name DEFAULT_EXTERNAL_MCP_URL». Теперь модуль
+# грузится по пути и под своим именем — порядок запуска больше не важен.
+import importlib.util as _importlib_util  # noqa: E402
 
-from mcp_client import (  # noqa: E402
-    DEFAULT_EXTERNAL_MCP_URL,
-    EXTERNAL_ALLOWED_TOOLS,
-    MCPCallError,
-    call_tool_sync,
-    discover_tools_sync,
-    sanitize_arguments,
-)
+_CALC_CLIENT_PATH = APP_DIR / "mcp_client.py"
+_spec = _importlib_util.spec_from_file_location("practical2_mcp_client", _CALC_CLIENT_PATH)
+if _spec is None or _spec.loader is None:  # pragma: no cover - файл лежит рядом
+    raise ImportError(f"не найден клиент калькуляторов: {_CALC_CLIENT_PATH}")
+_calc_client = _importlib_util.module_from_spec(_spec)
+_spec.loader.exec_module(_calc_client)
+sys.modules["practical2_mcp_client"] = _calc_client
+
+DEFAULT_EXTERNAL_MCP_URL = _calc_client.DEFAULT_EXTERNAL_MCP_URL
+EXTERNAL_ALLOWED_TOOLS = _calc_client.EXTERNAL_ALLOWED_TOOLS
+MCPCallError = _calc_client.MCPCallError
+call_tool_sync = _calc_client.call_tool_sync
+discover_tools_sync = _calc_client.discover_tools_sync
+sanitize_arguments = _calc_client.sanitize_arguments
 from pubmed_summarizer import summarize_abstract  # noqa: E402
 
 TRACKER_DIR = APP_DIR.parent / "Лекция_3"

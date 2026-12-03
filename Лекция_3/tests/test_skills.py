@@ -18,12 +18,12 @@ if str(PROJECT) not in sys.path:
 
 import skill_registry  # noqa: E402
 
-SKILLS = {"evidence-check", "query-builder", "citation-audit", "retrieval-eval"}
+SKILLS = {"evidence-check", "query-builder", "citation-audit", "retrieval-eval", "package-check"}
 GOVERNANCE = PROJECT.parent / "governance" / "skills"
 
 
 # ------------------------------------------------------------------ каталог
-def test_catalog_has_four_measured_skills():
+def test_catalog_has_all_measured_skills():
     assert set(skill_registry.skills()) == SKILLS
     entries = skill_registry.catalog_public()
     # Level 1: только имя и описание. Пути и имена скриптов наружу не уходят.
@@ -52,12 +52,18 @@ def test_trigger_rules_live_with_their_phrases():
 
 def test_triggers_are_measured_and_do_not_collide():
     report = skill_registry.measure_triggers()
-    assert report["total"] == 40 + 40
+    # 10 фраз «должен» + 10 «не должен» на каждый скилл; число берётся из
+    # каталога, чтобы новый скилл не ломал тест ожиданием «40».
+    assert report["total"] == 20 * len(skill_registry.skills())
     assert report["false_positive"] == 0, report["false_triggers"]
     assert report["false_negative"] == 0, report["missed"]
     assert report["accuracy"] == 1.0
-    # Коллизия — это недетерминированный выбор модели, а не «нашлись два».
-    assert report["collisions"] == []
+    # Коллизия — это недетерминированный выбор, а не «нашлись два правила».
+    # Пересечение словарей допустимо, если узкое правило всегда побеждает и
+    # выбор всё равно один. Неразрешённых коллизий быть не должно.
+    undecided = [item for item in report["collisions"] if not item.get("resolved")]
+    wrong = [item for item in report["collisions"] if not item.get("resolved_ok")]
+    assert undecided == [] and wrong == []
 
 
 def test_each_skill_fires_on_its_own_phrases_only():

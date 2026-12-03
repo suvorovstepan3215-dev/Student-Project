@@ -134,8 +134,32 @@ def resolve_date_range(
     return start, end
 
 
+# Дефис между двумя БУКВАМИ — разделитель слов («medical multi-agent»).
+# Дефис рядом с цифрой — часть термина («ГПП-1», «омега-3», «COVID-19»).
+_HYPHEN_BETWEEN_LETTERS = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])", re.UNICODE)
+
+
 def topic_tokens(topic: str) -> List[str]:
-    return [part for part in re.split(r"[\s\-]+", topic.strip()) if part]
+    """Слова темы: по пробелам, а дефис — только между буквами.
+
+    Между темой и текстом стоит отношение «все слова темы есть в тексте»
+    (`validator._find_topic`), поэтому лишний токен делает проверку слабее, а
+    потерянный — строже и невернее.
+
+    Разбивать по любому дефису нельзя: «ГПП-1» распадается на «гпп» и «1», и
+    требованием становится «в тексте есть цифра 1». Тогда под тему попадает
+    COVID-19 и «step 1», а в запросе к arxiv появляется `all:"1"` — то есть
+    поиск чего угодно. С другой стороны, склеивать дефис всегда тоже неверно:
+    «multi-agent» пишут и через дефис, и через пробел, и проверка должна
+    узнавать оба написания.
+
+    Отсюда правило: дефис разделяет два буквенных слова, но остаётся внутри
+    термина, если рядом цифра.
+    """
+    tokens: List[str] = []
+    for part in topic.strip().split():
+        tokens.extend(piece for piece in _HYPHEN_BETWEEN_LETTERS.split(part) if piece)
+    return tokens
 
 
 def token_is_exact(token: str) -> bool:

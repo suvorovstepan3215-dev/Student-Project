@@ -18,10 +18,19 @@ from datetime import date
 from typing import Any, Sequence
 
 from claim_check import verify_answer
-from drug_entity import CURATED_DRUGS, resolve_drug_entity, resolve_term_class
+from drug_entity import (
+    CLINICAL_CONCEPTS,
+    CURATED_DRUGS,
+    _norm,
+    expand_class_terms,
+    expand_clinical_concepts,
+    resolve_drug_entity,
+    resolve_term_class,
+)
 from evidence_index import _query_terms, build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
+from study_design import rerank as rerank_study_design
 
 MAX_CONTEXT_CHARS = 6000
 # Предел длины вопроса для второго поиска: тот же, что у поля ввода.
@@ -33,6 +42,45 @@ MIN_FRAGMENT_CHARS = 40
 # кривой в eval_retrieval.py: при 0.35 отклонено 100% неотвечаемых вопросов
 # ценой 5% ложных отказов. Менять «под результат» нельзя — только новым релизом.
 REFUSAL_THRESHOLD = 0.35
+# Второй порог — по понятиям вопроса, а не по словам. Отказ срабатывает только
+# если не прошли ОБА сигнала: по отдельности каждый ошибается в свою сторону.
+# Значение выбрано на двух наборах сразу (evalsets/retrieval_eval.json и
+# retrieval_hard.json): при 0.6 на сложном наборе 100% отказов без ответа ценой
+# 5% ложных; лексический порог в одиночку давал 47% ложных отказов.
+CONCEPT_THRESHOLD = 0.6
+
+# Категории вопросов, которые лежат вне назначения системы. Это не «сложные
+# вопросы», а другой предмет: цена в аптеке, наличие, логистика. Найти по ним
+# фрагмент с похожими словами легко — именно поэтому порог опоры их не ловит:
+# вопрос «стоимость эмпаглифлозина в аптеках москвы» даёт 50% совпадения по
+# названию препарата, и система отвечала бы выдачей про сердечную
+# недостаточность. Честнее сказать «это не наша роль», чем показать
+# правдоподобный, но не относящийся к делу список.
+OUT_OF_SCOPE_TOPICS: dict[str, dict[str, Any]] = {
+    "price": {
+        "label": "цена и наличие в аптеках",
+        "markers": ("стоимост", "стоит ли", "сколько стоит", "цена", "цены", "аптек", "закупк", "наличие в аптек"),
+        "why": "система не знает цен и остатков — это данные аптек и закупок, а не научные источники",
+    },
+    "logistics": {
+        "label": "запись, льготы и документы",
+        "markers": ("записаться", "талон", "очередь на", "льгот", "квот", "оформить", "справка для", "мсэ"),
+        "why": "организационные вопросы решает медицинская организация, а не поиск по публикациям",
+    },
+}
+
+
+def out_of_scope(question: str) -> dict[str, Any] | None:
+    """Категория вопроса вне назначения или None.
+
+    Проверяются только категории, где система заведомо не является источником.
+    Сложный клинический вопрос сюда не попадает: для него есть порог опоры.
+    """
+    text = str(question or "").casefold().replace("ё", "е")
+    for key, entry in OUT_OF_SCOPE_TOPICS.items():
+        if any(marker in text for marker in entry["markers"]):
+            return {"id": key, "label": entry["label"], "why": entry["why"]}
+    return None
 
 # Три набора порогов вместо одного. Причина не в удобстве: врач не может
 # «покрутить» две константы, о которых не знает, а разница между ними видна
@@ -48,18 +96,21 @@ PRESETS: dict[str, dict[str, Any]] = {
     "strict": {
         "label": "Строгий — меньше контекста, ниже риск уверенной ошибки",
         "refusal_threshold": 0.5,
+        "concept_threshold": 0.75,
         "budget": 3000,
         "max_fragments": 5,
     },
     "balanced": {
         "label": "Сбалансированный — релизные значения",
         "refusal_threshold": REFUSAL_THRESHOLD,
+        "concept_threshold": CONCEPT_THRESHOLD,
         "budget": MAX_CONTEXT_CHARS,
         "max_fragments": MAX_CITED_FRAGMENTS,
     },
     "broad": {
         "label": "Широкий — больше контекста, больше шансов на ответ",
         "refusal_threshold": 0.25,
+        "concept_threshold": 0.5,
         "budget": 9000,
         "max_fragments": 10,
     },
@@ -96,6 +147,182 @@ def support_score(fragments: Sequence[dict[str, Any]], query_terms: Sequence[str
         haystack = set(tokens(f"{fragment.get('title', '')} {fragment.get('text', '')}"))
         best = max(best, len(terms & haystack) / len(terms))
     return round(best, 3)
+
+
+# Понятия, которые можно не найти, не теряя смысла вопроса: «снизился ли риск»
+# и «какая доза» — это про то, что мы хотим извлечь, а не про тему. Отсутствие
+# такого понятия не означает, что ответа нет.
+#
+# «Симптомы» — по той же причине, но случай был найден на сложном наборе:
+# вопрос «учащённое мочеиспускание и жажда при высоком сахаре» отклонялся,
+# потому что требовал найти в источнике слово «симптом». Симптом называют через
+# проявление («жажда», «полиурия»), а не родовым словом, так что требование
+# темы превращалось в требование угадать формулировку.
+#
+# Честная оговорка: эту правку метрика не двигает — на этом наборе отказ даёт
+# не понятие, а лексика (в найденном фрагменте нет ни «жажды», ни «сахара»).
+# Правка верна по смыслу правила, но ложный отказ h16 она не снимает, и в
+# отчёте он остаётся.
+QUALIFIER_CONCEPTS = frozenset(
+    {
+        "reduce",
+        "risk",
+        "dose",
+        "treatment",
+        "first_line",
+        "trial",
+        "observational",
+        "meta_analysis",
+        "change",
+        "conflict",
+        "elderly",
+        "symptoms",
+    }
+)
+
+
+def concept_groups_in_question(question: str) -> list[tuple[str, list[str], str]]:
+    """Понятия вопроса: пара (важность, формы), где формы — альтернативы.
+
+    Важность нужна, потому что терять понятия можно по-разному. Потеря темы
+    («беременность», «подагра») означает, что ответа в источниках нет. Потеря
+    квалификатора («риск», «доза») — что фрагмент не отвечает на деталь, но
+    тема в нём есть. Одно правило на оба случая отклоняло вопросы, на которые
+    ответ есть, — это худший вид ошибки: врач не видит того, что у нас было.
+
+    Две группы источников: названия классов/состояний (`resolve_term_class`) и
+    клинический лексикон (`CLINICAL_CONCEPTS`).
+    """
+    groups: list[tuple[str, list[str], str]] = []
+    for entry in resolve_term_class(question):
+        # Русские формы тоже: часть корпуса (клинические рекомендации) написана
+        # по-русски, и «доза» в ней — это «доза», а не «dose».
+        forms = [_norm(value) for value in [*entry.get("en", []), *entry.get("ru", [])] if value]
+        if forms:
+            groups.append(("required", forms, entry.get("label") or forms[0]))
+    normalized = _norm(question)
+    for entry in CLINICAL_CONCEPTS:
+        if any(re.search(rf"(?<!\w){re.escape(_norm(term))}", normalized) for term in entry["ru"]):
+            forms = [_norm(value) for value in [*entry["en"], *entry["ru"]] if value]
+            if forms:
+                priority = "qualifier" if entry["id"] in QUALIFIER_CONCEPTS else "required"
+                # Третий элемент — подпись для человека. Без неё экран врача
+                # показывает «нет понятия: pregnancy»: машинное имя вместо
+                # того, чего действительно не хватает в источниках.
+                groups.append((priority, forms, entry.get("label") or forms[0]))
+    return groups
+
+
+def concept_support(
+    fragments: Sequence[dict[str, Any]], question: str
+) -> dict[str, Any]:
+    """Сколько понятий вопроса вообще отражено в найденном.
+
+    Зачем второй сигнал. Лексическая опора считает совпадение слов. На русском
+    вопросе по английскому корпусу она даёт низкое значение не потому, что
+    ответа нет, а потому что слова разные: «снизился риск госпитализации» против
+    «reduced hospitalisation». Отказ по такому сигналу — отказ из-за языка.
+
+    Опора по понятиям спрашивает другое: есть ли в найденном все понятия
+    вопроса, пусть и другими словами. Она не спасает от неверного смысла, но
+    перестаёт путать «нет ответа» с «нет общих слов».
+
+    Возвращает ещё и список найденных/потерянных понятий — по нему интерфейс
+    показывает врачу, чего именно не хватает, вместо одной цифры.
+    """
+    groups = concept_groups_in_question(question)
+    if not groups:
+        # Понятий не распознано — сигнала нет. Ноль здесь означал бы «ничего не
+        # нашлось» и отклонял бы любой вопрос вне таблицы: «протокол анестезии
+        # при экстренной операции» отказывался как неотвечаемый.
+        return {
+            "score": 1.0,
+            "groups": 0,
+            "required_total": 0,
+            "found": [],
+            "missing": [],
+            "missing_required": [],
+        }
+    if not fragments:
+        return {
+            "score": 0.0,
+            "groups": len(groups),
+            "required_total": sum(1 for priority, *_ in groups if priority == "required"),
+            "found": [],
+            "missing": [label for _, forms, label in groups],
+            "missing_required": [label for priority, forms, label in groups if priority == "required"],
+        }
+    haystack = _norm(" ".join(f"{f.get('title', '')} {f.get('text', '')}" for f in fragments))
+    found: list[str] = []
+    missing: list[str] = []
+    missing_required: list[str] = []
+    for priority, forms, label in groups:
+        term = next((candidate for candidate in forms if candidate in haystack), None)
+        if term is None:
+            # Наружу — подпись, внутрь правила уходит только «пусто/не пусто»:
+            # решение об отказе от подписи не зависит.
+            missing.append(label)
+            if priority == "required":
+                missing_required.append(label)
+        else:
+            found.append(term)
+    return {
+        "score": round(len(found) / len(groups), 3),
+        "groups": len(groups),
+        "required_total": sum(1 for priority, *_ in groups if priority == "required"),
+        "found": found,
+        "missing": missing,
+        "missing_required": missing_required,
+    }
+
+
+def refusal_decision(
+    fragments: Sequence[dict[str, Any]],
+    question: str,
+    *,
+    query_terms: Sequence[str],
+    lexical_threshold: float = REFUSAL_THRESHOLD,
+    concept_threshold: float = CONCEPT_THRESHOLD,
+) -> dict[str, Any]:
+    """Одно правило отказа, вызываемое и боевым путём, и оценкой.
+
+    Не дублировать это правило в `eval_retrieval.py`. Пока правило было
+    записано дважды, оценка мерила одно, а врач получал другое — отчёт и
+    поведение расходились, и это худший вид ошибки в метриках.
+    """
+    lexical = support_score(fragments, query_terms)
+    concepts = concept_support(fragments, question)
+    # Решает потеря темы, а не совпадение слов.
+    #
+    # Так вышло не сразу. Сначала отказ требовал провала обоих сигналов: и
+    # лексики, и понятий. На насыщенном наборе это дало 0% ложных отказов, но
+    # пропускало самое опасное: «доза метформина при беременности» получала
+    # ответ про дозу при снижении СКФ, потому что слова совпали, а темы
+    # «беременность» в источниках нет. Врач видел не «нет данных», а чужой
+    # ответ по похожим словам — это хуже обоих исходов.
+    #
+    # Поэтому теперь тема весомее слов: если обязательное понятие вопроса не
+    # найдено ни в одном фрагменте — это отказ, даже когда слова совпали.
+    # Квалификаторы («риск», «доза») тему не образуют: их отсутствие означает
+    # «фрагмент не отвечает на деталь», а не «ответа нет».
+    #
+    if concepts["groups"] == 0:
+        # Понятий не распознано — второй сигнал молчит, и решает только лексика.
+        refused = lexical < lexical_threshold
+    else:
+        # Тема потеряна — отказ при любых словах. Иначе нужно, чтобы провалились
+        # ОБА сигнала: слабая лексика и меньше половины понятий. Второе условие
+        # оставляет пресетам смысл: при найденной теме строгий порог всё ещё
+        # решает, отвечать или нет, иначе порог пресета был бы мёртвым.
+        refused = bool(concepts["missing_required"]) or (
+            lexical < lexical_threshold and concepts["score"] < concept_threshold
+        )
+    return {
+        "lexical": lexical,
+        "concepts": concepts["score"],
+        "concept_detail": concepts,
+        "refused": refused,
+    }
 
 
 def detect_drug_entities(question: str, limit: int = 3) -> list[dict[str, Any]]:
@@ -184,8 +411,50 @@ def build_query_terms(question: str, entities: Sequence[dict[str, Any]]) -> list
             flags=re.IGNORECASE,
         )
         if cleaned:
-            add(cleaned[:120])
+            # Фраза целиком — только если из неё нечего разобрать по словам.
+            # Иначе в проверке опоры она ведёт себя как одно несуществующее
+            # слово и обнуляет покрытие.
+            words = split_by_content_words(cleaned)
+            for word in words:
+                add(word)
+            if not words:
+                add(cleaned[:120])
     return terms[:8]
+
+
+# Служебные слова, которые не должны попасть в запрос как отдельные термины.
+# Отдельно от `QUESTION_STOPWORDS` в индексе: там список для оценки покрытия,
+# здесь — для сборки запроса, и это разные роли.
+_QUERY_STOPWORDS = frozenset(
+    {
+        "что", "чем", "как", "какой", "какие", "какая", "каков", "почему", "когда",
+        "где", "сколько", "при", "для", "про", "или", "если", "есть", "быть",
+        "можно", "нужно", "надо", "ли", "же", "бы", "это", "все", "мне", "нам",
+        "врач", "пациент", "пациента", "пациенту", "расскажи", "подскажи",
+    }
+)
+
+
+def split_by_content_words(phrase: str, limit: int = 5) -> list[str]:
+    """Разобрать фразу на отдельные содержательные слова.
+
+    Зачем. Когда в вопросе не распознан ни препарат, ни класс, в поиск уходила
+    вся фраза целиком — «учащённое мочеиспускание и жажда при высоком сахаре
+    чем лечат» как один термин. Такая строка не совпадает ни с чем: в источнике
+    нет её дословно. Поиск при этом находил нужное (потому что сравнивал
+    векторы), а проверка опоры считала совпадение по этой же неразборчивой
+    фразе и давала 0% — то есть система отказывалась отвечать там, где ответ
+    был и лежал первым. Это была ошибка в проверке, а не в поиске.
+
+    Возвращаем слова, а не фразу: с ними совпадение считается честно.
+    """
+    words: list[str] = []
+    for word in re.findall(r"[\w\-]+", str(phrase or "").casefold().replace("ё", "е")):
+        if len(word) < 4 or word in _QUERY_STOPWORDS or word.isdigit():
+            continue
+        if word not in words:
+            words.append(word)
+    return words[:limit]
 
 
 def concept_groups(question: str, entities: Sequence[dict[str, Any]]) -> dict[str, list[str]]:
@@ -537,8 +806,20 @@ def retrieve_fragments(
     filtered = {**filtered, "dropped": filtered["dropped"] + (len(filtered["records"]) - len(records))}
 
     index = build_index(records)
-    selected = index.select(question, top=max_fragments * 2, budget=budget)
+    # Ищем по расширенному запросу, а не по сырой русской фразе. Оценка
+    # (`eval_retrieval`) расширяла запрос с самого начала, а боевой путь искал
+    # по исходной строке — цифры в отчёте относились не к тому, что видит врач.
+    # На русском вопросе по английскому корпусу это давало выдачу из русских
+    # клинических рекомендаций: совпадали только они.
+    search_query = " ".join(
+        [question, *expand_class_terms(question), *expand_clinical_concepts(question)]
+    ).strip()
+    selected = index.select(search_query, top=max_fragments * 2, budget=budget)
     fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:max_fragments]
+    # Приоритет доказательства: на вопрос про эффект РКИ и метаанализ выше
+    # наблюдательного исследования и протокола без результатов. Перестановка
+    # стабильная, поэтому релевантность внутри одного дизайна сохраняется.
+    fragments = rerank_study_design(fragments, question)
     dropped_short = 0
     if not fragments and selected:
         # Короткие фрагменты не цитируем, но если других нет — лучше один
@@ -557,20 +838,42 @@ def retrieve_fragments(
     # модели нашли то, чего не нашёл словарь, это должно улучшать покрытие, а не
     # ухудшать его из-за терминов, которых в источнике нет.
     support_terms = [*terms, *(synth["terms"] if synth.get("ok") else [])]
-    support = support_score(fragments, support_terms)
-    refused = support < threshold
+    concept_threshold = float(settings["concept_threshold"])
+    decision = refusal_decision(
+        fragments,
+        question,
+        query_terms=support_terms,
+        lexical_threshold=threshold,
+        concept_threshold=concept_threshold,
+    )
+    support = decision["lexical"]
+    concepts_support = decision["concept_detail"]
+    scope = out_of_scope(question)
+    # Отказ только когда не сработали ОБА сигнала. Раньше решала лексика, и на
+    # английском корпусе русский вопрос отклонялся из-за языка, а не из-за
+    # отсутствия ответа (на сложном наборе — 47% ложных отказов против 5%).
+    # Отказ «вне назначения» (цена, логистика) не зависит от опоры вовсе.
+    refused = decision["refused"] or scope is not None
 
     return {
         "question": question,
         "query_terms": terms,
         "support": support,
+        # Опора по понятиям и чего именно не хватило — для экрана врача.
+        "concept_support": concepts_support,
         "refused": refused,
         "refusal_reason": (
-            f"В найденных фрагментах отражено {support:.0%} терминов запроса "
-            f"(порог {threshold:.0%}). Скорее всего, в этих источниках ответа нет."
-            if refused
-            else ""
+            f"Вопрос относится к категории «{scope['label']}»: {scope['why']}"
+            if scope is not None
+            else (
+                f"В найденных фрагментах отражено {support:.0%} терминов запроса "
+                f"(порог {threshold:.0%}) и {concepts_support['score']:.0%} понятий вопроса "
+                f"(порог {concept_threshold:.0%}). Скорее всего, в этих источниках ответа нет."
+                if refused
+                else ""
+            )
         ),
+        "out_of_scope": scope,
         "entities": entities,
         "term_classes": [{"id": c["id"], "label": c["label"]} for c in term_classes],
         "records_found": len(records),
@@ -592,6 +895,8 @@ def retrieve_fragments(
             "dropped_short": dropped_short,
             "refusal_threshold": threshold,
             "support": support,
+            "concept_threshold": concept_threshold,
+            "concept_support": concepts_support["score"],
         },
         # Записи, из которых нечего цитировать: без аннотации остаётся только
         # название. Интерфейс показывает их списком, чтобы «нет фрагментов» не
@@ -831,15 +1136,35 @@ def answer_with_rag(
     if result.get("refused"):
         # Отказ лучше ложной уверенности. Модель не вызывается намеренно: если
         # опоры нет, пересказ только добавит уверенности там, где её быть не должно.
-        result["answer"] = (
-            "Во фрагментах нет ответа на этот вопрос. Найденные записи касаются темы лишь частично: "
-            f"в них отражено {result['support']:.0%} терминов запроса. Пересказ не выполняется намеренно, "
-            "чтобы не выдать частичное совпадение за ответ. "
-            "Что можно сделать: уточнить формулировку, указать МНН или класс препарата, "
-            "расширить диапазон дат или проверить другой источник."
-        )
-        result["llm_used"] = False
-        result["llm_error"] = "отказ: низкая лексическая опора найденных фрагментов"
+        #
+        # Все три формулировки начинаются с «нет ответа» и объясняют выдачу, а не
+        # рассуждают о медицине. Это не стилистика: проверка утверждений
+        # (`claim_check`) отличает объяснение о выдаче от утверждения о факте и
+        # не штрафует за него. Как только отказ начинает рассуждать, он попадает
+        # в тот же контроль, что и обычный ответ, — и это правильно.
+        scope = result.get("out_of_scope") or {}
+        if scope:
+            # Вопрос вне назначения — не «низкая опора», а другой предмет. Причина
+            # называется прямо, иначе врач решит, что поиск сломан.
+            result["answer"] = (
+                "Во фрагментах нет ответа: вопрос относится к категории "
+                f"«{scope['label']}», и система его не покрывает — {scope['why']}. "
+                "Пересказ не выполняется: найденные записи касаются темы лишь частично. "
+                "Что можно сделать: переформулировать вопрос про эффект, рекомендации или "
+                "ограничения метода либо воспользоваться профильным сервисом."
+            )
+            result["llm_used"] = False
+            result["llm_error"] = f"отказ: вопрос вне назначения ({scope['id']})"
+        else:
+            result["answer"] = (
+                "Во фрагментах нет ответа на этот вопрос. Найденные записи касаются темы лишь частично: "
+                f"в них отражено {result['support']:.0%} терминов запроса. Пересказ не выполняется намеренно, "
+                "чтобы не выдать частичное совпадение за ответ. "
+                "Что можно сделать: уточнить формулировку, указать МНН или класс препарата, "
+                "расширить диапазон дат или проверить другой источник."
+            )
+            result["llm_used"] = False
+            result["llm_error"] = "отказ: низкая лексическая опора найденных фрагментов"
         result["is_refusal"] = True
         result["citations"] = [
             {

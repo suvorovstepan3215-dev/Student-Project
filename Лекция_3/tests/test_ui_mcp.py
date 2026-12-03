@@ -36,6 +36,7 @@ EXPECTED_TOOLS = {
     "list_skills",
     "read_skill",
     "run_skill",
+    "check_package",
 }
 
 

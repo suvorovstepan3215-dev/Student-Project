@@ -1,0 +1,101 @@
+skill,phrase,expected
+evidence-check,проверь ответ перед показом врачу,should_trigger
+evidence-check,можно ли это отдавать врачу,should_trigger
+evidence-check,есть ли ссылки в ответе,should_trigger
+evidence-check,"проверь, нет ли выдуманных источников",should_trigger
+evidence-check,валидируй ответ помощника,should_trigger
+evidence-check,нет ли отменённой редакции в выдаче,should_trigger
+evidence-check,проверь ответ на клинические советы,should_trigger
+evidence-check,"готов ли отчёт к выгрузке, всё ли со ссылками",should_trigger
+evidence-check,сверь утверждения с фрагментами,should_trigger
+evidence-check,проверь ответ на прослеживаемость,should_trigger
+evidence-check,найди статьи по метформину за 2024 год,should_not_trigger
+evidence-check,построй граф клинических исследований,should_not_trigger
+evidence-check,сравни метформин и глибенкламид,should_not_trigger
+evidence-check,какие источники ты используешь,should_not_trigger
+evidence-check,покажи карточку препарата,should_not_trigger
+evidence-check,открой клинические рекомендации по диабету,should_not_trigger
+evidence-check,сколько статей нашлось,should_not_trigger
+evidence-check,переведи аннотацию на русский,should_not_trigger
+evidence-check,обнови поиск за неделю,should_not_trigger
+evidence-check,выгрузи граф в txt,should_not_trigger
+citation-audit,разбери ответ по предложениям,should_trigger
+citation-audit,покажи разбор ссылок по предложениям,should_trigger
+citation-audit,на чём основано это утверждение,should_trigger
+citation-audit,какое предложение на каком источнике держится,should_trigger
+citation-audit,какой фрагмент подтверждает второе предложение,should_trigger
+citation-audit,почему эта фраза считается подтверждённой,should_trigger
+citation-audit,постатейно разбери ссылки на источники,should_trigger
+citation-audit,покажи разбор ссылок с причинами,should_trigger
+citation-audit,что подтверждает утверждение про почки,should_trigger
+citation-audit,"разбери по предложениям, где ссылка не туда",should_trigger
+citation-audit,проверь ответ перед показом врачу,should_not_trigger
+citation-audit,можно ли это отдавать врачу,should_not_trigger
+citation-audit,переформулируй запрос для pubmed,should_not_trigger
+citation-audit,прогони оценку поиска и покажи recall,should_not_trigger
+citation-audit,найди статьи по метформину за 2024 год,should_not_trigger
+citation-audit,построй граф клинических исследований,should_not_trigger
+citation-audit,сравни метформин и глибенкламид,should_not_trigger
+citation-audit,покажи карточку препарата,should_not_trigger
+citation-audit,сколько статей нашлось,should_not_trigger
+citation-audit,подпиши отчёт для выгрузки,should_not_trigger
+query-builder,переформулируй запрос для pubmed,should_trigger
+query-builder,собери поисковый запрос по этому вопросу,should_trigger
+query-builder,разбей вопрос на запросы,should_trigger
+query-builder,на какие запросы разбить вопрос про метформин,should_trigger
+query-builder,что уйдёт в поиск по этому вопросу,should_trigger
+query-builder,с какими запросами ты пойдёшь в europe pmc,should_trigger
+query-builder,какие термины искать по сахарному диабету,should_trigger
+query-builder,почему ничего не нашлось по этому вопросу,should_trigger
+query-builder,"не нашлось записей, построй запрос иначе",should_trigger
+query-builder,"покажи поисковые запросы, которые ты используешь",should_trigger
+query-builder,проверь ответ перед показом врачу,should_not_trigger
+query-builder,есть ли ссылки в ответе,should_not_trigger
+query-builder,прогони оценку поиска и покажи recall,should_not_trigger
+query-builder,найди статьи по метформину за 2024 год,should_not_trigger
+query-builder,построй граф клинических исследований,should_not_trigger
+query-builder,сравни метформин и глибенкламид,should_not_trigger
+query-builder,покажи карточку препарата,should_not_trigger
+query-builder,сколько статей нашлось,should_not_trigger
+query-builder,переведи аннотацию на русский,should_not_trigger
+query-builder,подпиши отчёт для выгрузки,should_not_trigger
+retrieval-eval,прогони оценку поиска и покажи recall,should_trigger
+retrieval-eval,прогони eval на размеченном наборе,should_trigger
+retrieval-eval,оцени поиск на наборе вопросов,should_trigger
+retrieval-eval,покажи recall гибридного поиска,should_trigger
+retrieval-eval,какова доля отказов при отсутствии ответа,should_trigger
+retrieval-eval,сколько отказов на неотвечаемых вопросах,should_trigger
+retrieval-eval,насколько хорош поиск на наших данных,should_trigger
+retrieval-eval,замерь поиск на 27 вопросах,should_trigger
+retrieval-eval,бенчмарк поиска перед показом врачу,should_trigger
+retrieval-eval,покажи метрики поиска в сравнении с baseline,should_trigger
+retrieval-eval,проверь ответ перед показом врачу,should_not_trigger
+retrieval-eval,есть ли ссылки в ответе,should_not_trigger
+retrieval-eval,переформулируй запрос для pubmed,should_not_trigger
+retrieval-eval,что уйдёт в поиск по этому вопросу,should_not_trigger
+retrieval-eval,найди статьи по метформину за 2024 год,should_not_trigger
+retrieval-eval,построй граф клинических исследований,should_not_trigger
+retrieval-eval,сравни метформин и глибенкламид,should_not_trigger
+retrieval-eval,покажи карточку препарата,should_not_trigger
+retrieval-eval,найди мне статьи о поиске лекарств,should_not_trigger
+retrieval-eval,сколько статей нашлось,should_not_trigger
+package-check,проверь пакет перед подписью,should_trigger
+package-check,можно подписывать этот пакет,should_trigger
+package-check,готов ли пакет к консилиуму,should_trigger
+package-check,почему заблокирована запись в карту,should_trigger
+package-check,что не так с пакетом,should_trigger
+package-check,проверь пакет к консилиуму,should_trigger
+package-check,можно ли подписывать после просмотра,should_trigger
+package-check,"пришёл пакет от другого агента, проверь его",should_trigger
+package-check,проверить пакет на персональные данные,should_trigger
+package-check,что проверить перед подписью врача,should_trigger
+package-check,проверь ответ перед показом врачу,should_not_trigger
+package-check,есть ли ссылки в ответе,should_not_trigger
+package-check,собери поисковый запрос,should_not_trigger
+package-check,прогони оценку поиска,should_not_trigger
+package-check,найди статьи по метформину,should_not_trigger
+package-check,построй граф исследований,should_not_trigger
+package-check,покажи карточку препарата,should_not_trigger
+package-check,сколько статей нашлось,should_not_trigger
+package-check,переведи аннотацию,should_not_trigger
+package-check,выгрузи отчёт в файл,should_not_trigger

@@ -127,6 +127,43 @@ def should_trigger(phrase: str, skill: str = DEFAULT_SKILL) -> bool:
     return any(stem in text for stem in rule_stems(skill))
 
 
+def _rule_specificity(name: str) -> tuple[int, int]:
+    """Насколько правило узкое: (длина самого длинного стема, число стемов).
+
+    Нужно, потому что короткое общее правило («проверь») срабатывает на фразу
+    узкого скилла («проверь пакет перед подписью»), и получается два скилла на
+    одну фразу. Узкое правило должно побеждать: это и есть смысл уточнения в
+    формулировке врача.
+    """
+    stems = rule_stems(name)
+    return (max((len(stem) for stem in stems), default=0), len(stems))
+
+
+def resolve(phrase: str) -> dict[str, Any]:
+    """Выбрать один скилл; если правила не разводятся — сказать это честно.
+
+    Возвращает ``{"skill", "candidates", "reason"}``. Пустой ``skill`` означает
+    «ни один скилл не подходит», и это нормальный ответ: тогда работает обычный
+    поиск, а не скилл.
+    """
+    fired = route(phrase)
+    if not fired:
+        return {"skill": "", "candidates": [], "reason": "ни одно правило не сработало"}
+    if len(fired) == 1:
+        return {"skill": fired[0], "candidates": fired, "reason": "единственное сработавшее правило"}
+    ranked = sorted(fired, key=_rule_specificity, reverse=True)
+    best, second = _rule_specificity(ranked[0]), _rule_specificity(ranked[1])
+    if best == second:
+        # Правила одинаковой силы: выбор был бы произвольным. Возвращаем список,
+        # чтобы интерфейс спросил врача, а не угадывал.
+        return {"skill": "", "candidates": ranked, "reason": "правила одинаковой силы — нужен выбор врача"}
+    return {
+        "skill": ranked[0],
+        "candidates": ranked,
+        "reason": f"побеждает более узкое правило: «{rule_stems(ranked[0])[0]}»",
+    }
+
+
 def route(phrase: str) -> list[str]:
     """Which skills a phrase would fire. More than one is a collision, not a choice."""
     return [name for name in skills() if should_trigger(phrase, name)]
@@ -253,7 +290,19 @@ def measure_triggers(skill: str | None = None) -> dict[str, Any]:
             for phrase in load_triggers(name).get("should_trigger") or []:
                 fired = route(phrase)
                 if len(fired) > 1:
-                    collisions.append({"phrase": phrase, "intended": name, "fired": fired})
+                    resolved = resolve(phrase)
+                    # Коллизия — это только случай, когда правила не разводятся.
+                    # Если узкое правило побеждает, фраза не «двухсмысленная», а
+                    # просто пересекается со словарём: скилл всё равно один.
+                    collisions.append(
+                        {
+                            "phrase": phrase,
+                            "intended": name,
+                            "fired": fired,
+                            "resolved": resolved["skill"],
+                            "resolved_ok": resolved["skill"] == name,
+                        }
+                    )
 
     total = totals["tp"] + totals["fn"] + totals["fp"] + totals["tn"]
     correct = totals["tp"] + totals["tn"]

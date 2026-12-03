@@ -320,3 +320,36 @@ def test_local_translator_client_only_talks_to_loopback_translate():
         network.local_translator_requests.post(
             "http://localhost:5000/translate", json={"q": "x"}, timeout=1
         )
+
+
+# ---------------------------------------------------------------- модель по умолчанию
+def test_default_provider_is_local_not_cloud(monkeypatch):
+    """Правило курса: данные не покидают контур. Значение по умолчанию — локальное."""
+    for name in ("LLM_PROVIDER", "GIGACHAT_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "LLM_ALLOW_REMOTE", "LLM_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    import llm_client
+
+    config = llm_client.resolve_llm_config({})
+    assert config["in_perimeter"] is True
+    assert llm_client.is_local_url(config["base_url"])
+    assert config["family"] == "local"
+
+
+def test_describe_config_exposes_family_for_the_ui(monkeypatch):
+    """Интерфейс предвыбирает семейство; без него он показывал бы «remote» вместо GigaChat."""
+    for name in ("LLM_PROVIDER", "GIGACHAT_API_KEY", "LLM_API_KEY", "OPENAI_API_KEY", "LLM_ALLOW_REMOTE"):
+        monkeypatch.delenv(name, raising=False)
+    import llm_client
+
+    described = llm_client.describe_config({})
+    assert described["configured"] is True
+    assert described["family"] == "local"
+
+
+def test_cloud_address_is_refused_without_explicit_permission(monkeypatch):
+    monkeypatch.delenv("LLM_ALLOW_REMOTE", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    import llm_client
+
+    with pytest.raises(llm_client.LLMPolicyError):
+        llm_client.resolve_llm_config({"provider": "remote", "base_url": "https://api.openai.com/v1"})

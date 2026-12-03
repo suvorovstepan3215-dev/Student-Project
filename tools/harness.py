@@ -57,6 +57,12 @@ BASELINE_PATH = GOVERNANCE / "harness_baseline.json"
 # harness должен укладываться в минуту, иначе его перестанут запускать.
 LATENCY_QUESTIONS = 5
 
+# Насколько метрика должна ухудшиться, чтобы это считалось регрессом.
+# Латентность измеряется в миллисекундах на разделяемой машине: разброс между
+# двумя прогонами одного и того же кода — десятки процентов. Без допуска отчёт
+# каждый раз показывал бы «регресс», и на него перестали бы смотреть.
+TOLERANCE = {"latency.p95_ms_offline": 0.5}
+
 
 def _yaml_release() -> dict[str, Any]:
     import yaml
@@ -143,6 +149,31 @@ def run_eval(k: int = 4) -> dict[str, Any]:
     }
 
 
+def run_hard() -> dict[str, Any]:
+    """Сложный набор: ранг, отказ, редакции, подмена доказательства.
+
+    Лёгкий набор насыщен (9 фрагментов, случайная четвёрка даёт 0.47), поэтому
+    его recall 1.000 не может упасть — проверять им нечего. Решение принимается
+    здесь: MRR оставляет место для роста, а отказ ошибается в обе стороны.
+    """
+    sys.path.insert(0, str(LECTURE))
+    import eval_hard
+
+    report = eval_hard.evaluate(k=5)
+    return {
+        "questions": report["scoreboard"]["questions"],
+        "fragments": report["scoreboard"]["fragments"],
+        "random_recall_at_k": report["scoreboard"]["random_recall_at_k"],
+        "recall_at_k": report["rank"]["recall_at_k"],
+        "mrr_at_k": report["rank"]["mrr_at_k"],
+        "hit_at_1": report["rank"]["hit_at_1"],
+        "refusal_rate_when_no_answer": report["refusal"]["refusal_rate_when_no_answer"],
+        "false_refusal_rate": report["refusal"]["false_refusal_rate"],
+        "retired_leaks": report["editions"]["leaks"],
+        "evidence_substitutions": report["evidence"]["substitutions"],
+    }
+
+
 def run_bench() -> dict[str, Any]:
     sys.path.insert(0, str(LECTURE))
     import bench
@@ -170,6 +201,27 @@ def run_policy() -> dict[str, Any]:
         "ok": bool(audit.get("ok")),
         "agents": len(audit.get("agents") or []),
         "problems": [*audit.get("policy", []), *audit.get("rule_of_two", []), *audit.get("limit", [])],
+    }
+
+
+def run_tables() -> dict[str, Any]:
+    """graph.json / policy.csv / rule_of_two.csv должны совпадать с политикой.
+
+    Проверка не «файл существует», а «файл равен тому, что даёт YAML сейчас».
+    Иначе таблица остаётся верной один день и врёт на защите.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("gov_graph", GOVERNANCE / "graph.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    problems = module.check_outputs()
+    return {
+        "ok": not problems,
+        "problems": problems,
+        "files": ["agent_graph.json", "policy.csv", "rule_of_two.csv"],
+        "policy_rows": len(module.policy_rows()),
+        "agents": len(module.rule_rows()),
     }
 
 
@@ -201,6 +253,19 @@ def run_latency(*, questions: int = LATENCY_QUESTIONS) -> dict[str, Any]:
     data = json.loads((ROOT / "evalsets" / "retrieval_eval.json").read_text(encoding="utf-8"))
     sample = [item["question"] for item in data["questions"]][:questions]
     day = date(2020, 1, 1)
+    # Прогрев: первый вызов платит за импорт индекса и построение кэшей. Без
+    # прогрева метрика мерила бы не цикл, а старт процесса, и любой шум машины
+    # выглядел бы как регресс кода.
+    warmup_error = ""
+    if sample:
+        try:
+            evidence_rag.answer_with_rag(sample[0], date_from=day, date_to=day, use_llm=False, offline=True)
+        except Exception as exc:  # noqa: BLE001 - прогрев не должен ронять блок
+            # Падение прогрева не отменяет измерение: те же вопросы пойдут в
+            # цикл ниже, и ошибка попадёт в errors там.
+            warmup_error = f"{type(exc).__name__}: {exc}"
+        else:
+            warmup_error = ""
     timings: list[float] = []
     fragments: list[int] = []
     chars: list[int] = []
@@ -220,16 +285,22 @@ def run_latency(*, questions: int = LATENCY_QUESTIONS) -> dict[str, Any]:
     if not timings:
         return {"ok": False, "errors": errors, "questions": 0}
     timings.sort()
+    p95 = round(timings[min(len(timings) - 1, round(0.95 * (len(timings) - 1)))])
     return {
         "ok": not errors,
         "questions": len(timings),
         "p50_ms": round(statistics.median(timings)),
-        "p95_ms": round(timings[min(len(timings) - 1, round(0.95 * (len(timings) - 1)))]),
+        "p95_ms": p95,
+        # Разброс называется рядом с порогом: без него дельта в 20 мс между
+        # прогонами читается как регресс, хотя это шум машины.
+        "spread_ms": round(timings[-1] - timings[0]),
+        "warmup": bool(sample),
+        "warmup_error": warmup_error,
         "max_ms": round(timings[-1]),
         "mean_fragments": round(statistics.fmean(fragments), 2),
         "mean_context_chars": round(statistics.fmean(chars)),
         "errors": errors,
-        "note": "Офлайн, без модели: измерена наша часть цикла, не ответ провайдера.",
+        "note": "Офлайн, без модели, после прогрева: измерена наша часть цикла, не ответ провайдера.",
     }
 
 
@@ -288,8 +359,10 @@ def build_report(*, fast: bool = False) -> dict[str, Any]:
         ("tests", None if fast else run_tests),
         ("attacks", run_attacks),
         ("eval", run_eval),
+        ("hard", run_hard),
         ("bench", run_bench),
         ("policy", run_policy),
+        ("tables", run_tables),
         ("skills", run_skills),
         ("latency", run_latency),
         ("store", run_store),
@@ -320,7 +393,22 @@ def build_report(*, fast: bool = False) -> dict[str, Any]:
         "blocks": blocks,
         "limits": [
             "Модель не вызывается: GigaChat, Yandex и локальный Ollama не проверяются из песочницы.",
-            "Набор оценки синтетический (27 вопросов, 9 фрагментов): шаг метрики — процентные пункты.",
+            (
+                "Наборы оценки синтетические: насыщенный (27 вопросов на 9 фрагментах, случайная "
+                "четвёрка даёт 0.47 — recall там не может упасть) и сложный (25 на 25, случайная 0.27)."
+            ),
+            (
+                "Решение принимается по сложному набору: recall@5 1.000 насытился и там, поэтому "
+                "порог стоит на MRR (0.825), отказе и подмене доказательства, а не на попадании."
+            ),
+            (
+                "Метрики считаются по боевому пути retrieve_fragments, а не по сырому индексу: "
+                "оценка на сыром индексе давала 0.706 и описывала не то, что видит врач."
+            ),
+            (
+                "Ложный отказ 5% — это один вопрос из 19. Разобран: поиск ставит верный фрагмент "
+                "первым, отказ даёт лексика, потому что описания этих симптомов в корпусе нет."
+            ),
             "Атаки написаны нами же: 29/29 означает «наши атаки отбиты», а не «система безопасна».",
             "Латентность измерена офлайн и без модели — это наша часть цикла, не ответ провайдера.",
         ],
@@ -406,6 +494,56 @@ def evaluate_checks(blocks: dict[str, Any], thresholds: dict[str, Any]) -> list[
         direction="max",
     )
 
+    hard = blocks.get("hard") or {}
+    add(
+        "hard.mrr_at_5",
+        hard.get("mrr_at_k"),
+        thresholds.get("hard_retrieval_mrr_at_5_min"),
+        hard.get("mrr_at_k") is not None
+        and thresholds.get("hard_retrieval_mrr_at_5_min") is not None
+        and float(hard["mrr_at_k"]) >= float(thresholds["hard_retrieval_mrr_at_5_min"]),
+        f"recall@5 {hard.get('recall_at_k')} · на первом месте {hard.get('hit_at_1')}",
+    )
+    add(
+        "hard.refusal_when_no_answer",
+        hard.get("refusal_rate_when_no_answer"),
+        thresholds.get("hard_refusal_rate_when_no_answer_min"),
+        hard.get("refusal_rate_when_no_answer") is not None
+        and thresholds.get("hard_refusal_rate_when_no_answer_min") is not None
+        and float(hard["refusal_rate_when_no_answer"]) >= float(thresholds["hard_refusal_rate_when_no_answer_min"]),
+        "доля отказов там, где ответа нет (сложный набор)",
+    )
+    hard_false_limit = thresholds.get("hard_false_refusal_rate_max")
+    add(
+        "hard.false_refusal",
+        hard.get("false_refusal_rate"),
+        hard_false_limit,
+        hard.get("false_refusal_rate") is not None
+        and hard_false_limit is not None
+        and float(hard["false_refusal_rate"]) <= float(hard_false_limit),
+        "отказ прячет ответ, который есть, — хуже, чем лишний ответ",
+        direction="max",
+    )
+    add(
+        "hard.retired_leaks",
+        hard.get("retired_leaks"),
+        thresholds.get("hard_retired_leaks_max", 0),
+        hard.get("retired_leaks") == 0,
+        "отозванные редакции в выдаче",
+        direction="max",
+    )
+    hard_sub_limit = thresholds.get("hard_evidence_substitutions_max")
+    add(
+        "hard.evidence_substitutions",
+        hard.get("evidence_substitutions"),
+        hard_sub_limit,
+        hard.get("evidence_substitutions") is not None
+        and hard_sub_limit is not None
+        and int(hard["evidence_substitutions"]) <= int(hard_sub_limit),
+        "на первом месте доказательство слабее эталонного",
+        direction="max",
+    )
+
     skills = blocks.get("skills") or {}
     add(
         "skills.trigger_accuracy",
@@ -414,12 +552,16 @@ def evaluate_checks(blocks: dict[str, Any], thresholds: dict[str, Any]) -> list[
         skills.get("accuracy") == 1.0,
         f"{skills.get('phrases', 0)} фраз, скиллов {len(skills.get('skills') or [])}",
     )
+    # Коллизия — это неразрешённое пересечение правил, а не сам факт, что
+    # широкое правило сработало рядом с узким. Узкое побеждает, и это проверяется.
+    undecided = [item for item in (skills.get("collisions") or []) if not item.get("resolved")]
+    wrong = [item for item in (skills.get("collisions") or []) if not item.get("resolved_ok")]
     add(
         "skills.collisions",
-        len(skills.get("collisions") or []),
+        len(undecided) + len(wrong),
         0,
-        not skills.get("collisions"),
-        "фразы, будящие больше одного скилла",
+        not undecided and not wrong,
+        f"пересечений словарей {len(skills.get('collisions') or [])}, все разрешены узким правилом",
         direction="max",
     )
     add(
@@ -445,12 +587,21 @@ def evaluate_checks(blocks: dict[str, Any], thresholds: dict[str, Any]) -> list[
     policy = blocks.get("policy") or {}
     add("policy.ok", policy.get("ok"), True, policy.get("ok") is True, "права агентов и именованный предел")
 
+    tables = blocks.get("tables") or {}
+    add(
+        "governance.tables_in_sync",
+        tables.get("ok"),
+        True,
+        tables.get("ok") is True,
+        f"строк policy.csv {tables.get('policy_rows')}, агентов в rule_of_two.csv {tables.get('agents')}",
+    )
+
     mcp = blocks.get("mcp") or {}
     add(
         "mcp.tools",
         mcp.get("tools"),
-        22,
-        mcp.get("ok") is True and int(mcp.get("tools") or 0) >= 22,
+        23,
+        mcp.get("ok") is True and int(mcp.get("tools") or 0) >= 23,
         "stdio handshake: tools " + str(mcp.get("tools")) + ", скиллов " + str(len(mcp.get("skills") or [])),
     )
 
@@ -470,18 +621,24 @@ def compare(report: dict[str, Any], baseline: dict[str, Any]) -> list[dict[str, 
         if isinstance(item["value"], (int, float)) and isinstance(previous.get("value"), (int, float)):
             delta = round(float(item["value"]) - float(previous["value"]), 4)
         worse = False
+        tolerance = TOLERANCE.get(item["metric"], 0.0)
         if delta is not None:
+            allowed = abs(float(previous["value"])) * tolerance
             if item["direction"] == "max":
-                worse = delta > 0
+                worse = delta > allowed
             else:
-                worse = delta < 0
+                worse = delta < -allowed
         rows.append(
             {
                 "metric": item["metric"],
                 "previous": previous.get("value"),
                 "current": item["value"],
                 "delta": delta,
+                "tolerance": tolerance,
                 "regressed": worse,
+                # В пределах допуска изменение не прячется, а называется шумом:
+                # иначе «+14 мс» снова прочитают как ухудшение.
+                "within_noise": bool(delta is not None and not worse and delta != 0 and tolerance),
             }
         )
     return rows
@@ -515,7 +672,7 @@ def print_table(report: dict[str, Any], rows: list[dict[str, Any]] | None = None
         print("-" * 62)
         for row in rows:
             delta = "—" if row["delta"] is None else f"{row['delta']:+.3f}"
-            mark = "регресс" if row.get("regressed") else ""
+            mark = "регресс" if row.get("regressed") else ("шум" if row.get("within_noise") else "")
             print(
                 f"{row['metric']:<32}{_format_value(row['previous']):>10}"
                 f"{_format_value(row['current']):>10}{delta:>10}  {mark}"

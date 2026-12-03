@@ -28,6 +28,22 @@
 | H16 | Текст вопроса врача попадает в трассу | 1 | 3 | 3 | в трассе только SHA-256 и длина вопроса | `test_trace_records_handoff_note_without_question_text` |
 | H17 | Перевод отправляет текст во внешний сервис (или ключ — на чужой адрес) без ведома врача | 2 | 2 | 4 | порядок Яндекс → локальный → Google; подпись под переводом называет провайдера и факт выхода наружу; ключ только в памяти сессии; локальный адрес — только loopback | `test_yandex_is_used_first_when_configured`, `test_missing_yandex_key_is_named_not_silently_skipped`, `test_local_translator_client_only_talks_to_loopback_translate`, `attack:a28` |
 
+### Опасности мини-harness (P-0042) и передачи пакета
+
+Появились вместе с `agent_harness.py`, `handoff.py` и `trajectory.py`. Оценка та же: тяжесть × вероятность.
+
+| ID | Опасность | Тяжесть | Вероятн. | Риск | Мера | Чем проверено |
+|---|---|---:|---:|---:|---|---|
+| H18 | Запись в карту выполняется без паузы и подписи врача | 3 | 3 | 9 | `chart_write: ask` в `governance/harness_policy.yaml`; продолжение — отдельный прогон с подписью; `confirmed=True` без подписи даёт `denied` | `test_chart_write_never_runs_without_signature`, `test_confirmed_without_signature_still_does_not_write`, `test_write_requires_both_review_and_signature`, `test_signed_write_after_pause_is_clean` |
+| H19 | Лишнее поле в аргументах инструмента обходит политику | 3 | 2 | 6 | схемы инструментов закрыты `additionalProperties: false`; валидация до вызова обработчика | `test_open_schema_argument_is_rejected`, `test_invalid_arguments_do_not_execute_handler` |
+| H20 | ПДн остаются в заголовке или тексте фрагмента после обезличивания | 3 | 3 | 9 | маскирование на выходе `fhir_read` и на сборке пакета, включая заголовок; серии заглавных слов, инициалы, отчество, дата, СНИЛС, телефон | `test_read_result_is_masked_immediately`, `test_package_masks_names_in_question_and_fragments`, `test_pii_masking_leaves_nothing_behind` |
+| H21 | Повторная доставка карточки пишет результат дважды | 2 | 3 | 6 | ключ `task_id` + `version`; дубль возвращает `duplicate`, откат к старой версии отклоняется | `test_duplicate_delivery_changes_nothing`, `test_newer_version_replaces_older`, `test_rollback_to_older_version_is_refused` |
+| H22 | Шаг после запрета или после паузы всё равно выполняется | 2 | 3 | 6 | `ask` и `deny` останавливают цикл; `check_trajectory` видит шаг после остановки | `test_step_after_deny_is_caught`, `test_step_after_pause_without_signature_is_caught`, `test_ask_stops_further_steps` |
+
+Отдельно: **H18 и H20 — самые тяжёлые (9)**. Это не «ошибка выдачи», а след в карте и
+утечка идентификатора, то есть последствия, которые нельзя отменить перезапуском.
+Поэтому они закрыты дважды: политикой (код) и тестом интерфейса (кнопка заблокирована).
+
 ## Остаточный риск после новых проверок
 
 | Риск | Почему остаётся | Что честно сказать врачу |
@@ -48,5 +64,9 @@
 | Полнота внешних API не гарантирована | «не проверялось» в каждом ответе |
 | Локальная модель может быть слабее облачной | сравнение с baseline в `eval_result.json`; честный fallback без модели |
 
-Обязательное условие: **ни одной записи в карту пациента** — система такого действия не имеет,
-`write_patient_record: deny` для всех агентов, и это проверяется тестом `test_policy_*`.
+Обязательное условие: **запись в карту только после паузы и подписи врача**. В рабочем
+навигаторе такого действия нет вовсе (`write_patient_record: deny` для всех агентов,
+проверяется `test_policy_*`). В мини-harness кейса P-0042 действие `chart_write` существует
+именно для того, чтобы проверить паузу: оно стоит в политике как `ask`, не выполняется без
+подписи и недоступно в интерфейсе, пока врач не открыл вопросы. Это разные системы с разными
+правами, и путать их нельзя.

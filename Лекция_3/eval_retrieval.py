@@ -41,10 +41,17 @@ def _gold_docs(gold: list[str]) -> set[str]:
 
 
 def _expand(question: str) -> str:
-    """Расширить вопрос словарём так же, как это делает боевой поиск."""
-    from drug_entity import expand_class_terms
+    """Расширить вопрос так же, как это делает боевой поиск.
 
-    extra = expand_class_terms(question)
+    Два расширения, и они про разное: названия классов (``expand_class_terms``)
+    и клинические понятия (``expand_clinical_concepts``). Второе появилось
+    потому, что на английском корпусе русский вопрос находил только русские
+    клинические рекомендации — совпадали ровно те слова, которые в корпусе
+    написаны по-русски.
+    """
+    from drug_entity import expand_class_terms, expand_clinical_concepts
+
+    extra = [*expand_class_terms(question), *expand_clinical_concepts(question)]
     return f"{question} {' '.join(extra)}".strip() if extra else question
 
 
@@ -53,23 +60,32 @@ def baseline_top_docs(corpus: list[dict], question: str, k: int) -> list[str]:
     return [_doc_id(str(item.get("identifier"))) for item in corpus[:k]]
 
 
-def support_score(index, query: str, k: int = 4) -> float:
-    """Максимальная доля содержательных терминов запроса в одном фрагменте.
+def _query_terms_of(question: str) -> list[str]:
+    """Термины запроса ровно так, как их строит боевой поиск."""
+    from evidence_rag import build_query_terms, detect_drug_entities
 
-    Это «есть ли в найденном вообще то, о чём спросили». Метрика считается по
-    лучшему фрагменту, а не по объединению всех: объединение всегда покрывает
-    запрос целиком, если фрагментов достаточно много.
+    return build_query_terms(question, detect_drug_entities(question))
+
+
+def support_scores(index, question: str, *, k: int = 4, lexical_threshold: float | None = None) -> dict:
+    """Оба сигнала опоры для одного вопроса — из боевого правила отказа.
+
+    Раньше здесь была своя копия метрики, и она мерила не то правило, которое
+    видит врач: оценка считала по расширенному запросу и своему порогу, а
+    `retrieve_fragments` — по своим терминам. Отчёт и поведение расходились.
+    Теперь считается `evidence_rag.refusal_decision` — та же функция.
     """
-    from evidence_index import _query_terms, tokens
+    from evidence_rag import CONCEPT_THRESHOLD, REFUSAL_THRESHOLD, refusal_decision
 
-    terms = _query_terms(query)
-    if not terms:
-        return 1.0
-    best = 0.0
-    for hit in index.search(query, top=max(k, 4)):
-        haystack = set(tokens(f"{hit['title']} {hit['text']}"))
-        best = max(best, len(terms & haystack) / len(terms))
-    return round(best, 3)
+    hits = index.search(_expand(question), top=max(k, 4))
+    decision = refusal_decision(
+        hits,
+        question,
+        query_terms=_query_terms_of(question),
+        lexical_threshold=REFUSAL_THRESHOLD if lexical_threshold is None else lexical_threshold,
+        concept_threshold=CONCEPT_THRESHOLD,
+    )
+    return decision
 
 
 def refusal_curve(rows: list[dict], thresholds: list[float] | None = None) -> list[dict]:
@@ -126,16 +142,18 @@ def evaluate(k: int = 4, *, threshold: float = REFUSAL_THRESHOLD) -> dict:
         expanded_hits = index.search(expanded, top=k)
         arms["hybrid_expanded"][qid] = 1.0 if gold & {_doc_id(h["id"]) for h in expanded_hits} else 0.0
 
-        support = support_score(index, expanded, k=k)
+        decision = support_scores(index, query, k=k, lexical_threshold=threshold)
         rows.append(
             {
                 "id": qid,
                 "question": query,
                 "answerable": answerable,
-                "support": support,
+                "support": decision["lexical"],
+                "concept_support": decision["concepts"],
                 "gold": sorted(gold),
                 "top_ids": [_doc_id(h["id"]) for h in expanded_hits],
-                "refused": support < threshold,
+                # Отказ — из того же правила, что в боевом пути.
+                "refused": decision["refused"],
             }
         )
 

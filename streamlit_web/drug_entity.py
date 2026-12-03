@@ -323,3 +323,124 @@ def search_drug_dictionary(query: str, limit: int = 10) -> list[dict[str, Any]]:
         if len(results) >= limit:
             break
     return results
+
+
+# ---------------------------------------------------------------------------
+# Двуязычный клинический лексикон: русское понятие вопроса -> английские формы,
+# под которыми оно реально индексируется в PubMed.
+#
+# Зачем это отдельно от TERM_CLASSES. TERM_CLASSES знает названия препаратов и
+# классов. Но врач спрашивает «насколько снизился риск госпитализации при
+# строгом ограничении соли», а в аннотации написано «strict sodium restriction
+# reduced hospitalisation … hazard ratio». Ни одно слово не совпадает, и
+# гибридный поиск на английском корпусе возвращает русские клинические
+# рекомендации, потому что только в них есть русские слова. Названия классов
+# этого не лечат: вопрос не про класс препарата.
+#
+# Это НЕ переводчик и не модель: таблица понятий, которую можно прочитать
+# целиком и проверить глазами. Понятие срабатывает, если в вопросе встретилась
+# любая из русских форм. Покрытие ограничено: понятие вне таблицы не расширится,
+# и это названо в limits рядом с метрикой.
+#
+# Почему не «просто перевести вопрос моделью»: перевод — это вызов чужого
+# сервиса с текстом пациента. Лексикон работает офлайн и детерминированно, его
+# можно проверить тестом, и он не отправляет данные наружу.
+# ---------------------------------------------------------------------------
+CLINICAL_CONCEPTS: list[dict[str, Any]] = [
+    {"id": "reduce", "label": "польза/эффект", "ru": ["снижа", "снизи", "снижен", "уменьша", "уменьши", "защища", "помога",
+                           "улучша", "предотвращ", "профилакт", "эффективн"],
+     "en": ["reduce", "reduced", "reduction", "lower", "prevent", "improve", "protective", "benefit"]},
+    {"id": "risk", "label": "риск", "ru": ["риск", "вероятност", "частота", "чаще"],
+     "en": ["risk", "incidence", "rate", "frequency"]},
+    {"id": "hospitalisation", "label": "госпитализация", "ru": ["госпитализац", "госпитализ", "стационар", "госпитальн"],
+     "en": ["hospitalisation", "hospitalization", "admission", "readmission"]},
+    {"id": "mortality", "label": "смертность", "ru": ["смерт", "летальн"],
+     "en": ["mortality", "death", "fatal"]},
+    {"id": "falls", "label": "падения", "ru": ["падени", "пада от", "падают"],
+     "en": ["falls", "fall"]},
+    {"id": "adverse", "label": "нежелательные явления", "ru": ["побочн", "нежелательн", "переносимост", "безопасност", "осложнен"],
+     "en": ["adverse events", "adverse", "side effects", "tolerability", "safety"]},
+    {"id": "discontinuation", "label": "отмена препарата", "ru": ["прекращ", "отмена", "отмены", "непереносимост"],
+     "en": ["discontinuation", "withdrawal", "intolerance"]},
+    {"id": "dose", "label": "доза", "ru": ["доз", "дозировк", "пересматр"],
+     "en": ["dose", "dosage", "dosing", "adjustment"]},
+    {"id": "renal", "label": "почки", "ru": ["почк", "почечн", "клубочков", "скф", "фильтрац"],
+     "en": ["renal", "kidney", "glomerular", "filtration", "egfr"]},
+    {"id": "glucose", "label": "глюкоза крови", "ru": ["сахар в кров", "высок сахар", "гипергликем", "уровень глюкоз", "глюкоз", "гликем"],
+     "en": ["glucose", "glycaemia", "hyperglycaemia", "hba1c", "blood sugar"]},
+    {"id": "cardiac", "label": "сердце и сосуды", "ru": ["сердц", "сердечн", "кардиоваскуляр", "сосуд"],
+     "en": ["cardiac", "heart", "cardiovascular", "vascular"]},
+    {"id": "weight", "label": "вес", "ru": ["вес", "массу тела", "масса тела", "похуден", "ожирен"],
+     "en": ["weight", "weight loss", "obesity", "body weight"]},
+    {"id": "symptoms", "label": "симптомы", "ru": ["жажд", "мочеиспускан", "полиури", "полидипс", "симптом",
+                              "учащенное мочеиспускан", "частое мочеиспускан"],
+     "en": ["thirst", "polyuria", "urination", "symptoms"]},
+    {"id": "treatment", "label": "лечение", "ru": ["лечени", "терапи", "лекарств", "препарат", "чем лечат", "чем лечить"],
+     "en": ["treatment", "therapy", "drug", "agent", "medication"]},
+    {"id": "first_line", "label": "первая линия", "ru": ["первая линия", "первой линии", "препарат выбора", "начина"],
+     "en": ["first-line", "first line", "initial"]},
+    {"id": "pregnancy", "label": "беременность", "ru": ["беременност", "триместр", "беременн", "вынашиван"],
+     "en": ["pregnancy", "trimester"]},
+    {"id": "alcohol", "label": "алкоголь", "ru": ["алкогол"],
+     "en": ["alcohol"]},
+    {"id": "price", "label": "цена", "ru": ["стоимост", "цена", "цену", "аптек", "аптеках", "рублей"],
+     "en": ["cost", "price", "pharmacy"]},
+    {"id": "administrative", "label": "оформление/направление", "ru": ["инвалидност", "квот", "оформ", "записаться", "направлени"],
+     "en": ["disability", "referral", "administrative"]},
+    {"id": "vaccination", "label": "вакцинация", "ru": ["вакцин", "прививк", "грипп"],
+     "en": ["vaccination", "vaccine", "influenza"]},
+    {"id": "gout", "label": "подагра", "ru": ["подагр", "мочевую кислот", "мочевой кислот", "урат"],
+     "en": ["gout", "uric acid"]},
+    {"id": "cognitive", "label": "память и мышление", "ru": ["когнитивн", "памят", "деменц", "снижени памяти"],
+     "en": ["cognitive", "memory", "dementia"]},
+    {"id": "elderly", "label": "пожилой возраст", "ru": ["пожил", "старше", "возраст"],
+     "en": ["older adults", "elderly", "aged"]},
+    {"id": "trial", "label": "исследование", "ru": ["исследовани", "испытани", "триал"],
+     "en": ["trial", "study", "randomized"]},
+    {"id": "observational", "label": "наблюдательное исследование", "ru": ["наблюдательн", "регистр", "когорт"],
+     "en": ["observational", "cohort", "registry"]},
+    {"id": "meta_analysis", "label": "метаанализ", "ru": ["метаанализ", "мета-анализ", "систематическ"],
+     "en": ["meta-analysis", "systematic review"]},
+    {"id": "infection", "label": "инфекция", "ru": ["инфекц", "кандидоз", "микоз", "молочниц"],
+     "en": ["infection", "candidiasis", "mycotic"]},
+    {"id": "hypoglycaemia", "label": "гипогликемия", "ru": ["гипогликем", "низкий сахар", "низкого сахара"],
+     "en": ["hypoglycaemia", "hypoglycemia"]},
+    {"id": "lactic_acidosis", "label": "лактатацидоз", "ru": ["лактатацидоз", "лактат"],
+     "en": ["lactic acidosis", "lactate"]},
+    {"id": "ketoacidosis", "label": "кетоацидоз", "ru": ["кетоацидоз"],
+     "en": ["ketoacidosis"]},
+    {"id": "deficiency", "label": "дефицит", "ru": ["дефицит"],
+     "en": ["deficiency"]},
+    {"id": "conflict", "label": "противоречие источников", "ru": ["противореч", "расхожден", "конфликт", "спорн"],
+     "en": ["conflicting", "heterogeneity", "discrepancy", "controversy"]},
+    {"id": "change", "label": "что изменилось", "ru": ["что изменилось", "сравн", "разниц", "отлича"],
+     "en": ["update", "change", "comparison", "difference"]},
+    {"id": "prediabetes", "label": "предиабет", "ru": ["предиабет", "преддиабет", "нарушение толерантности"],
+     "en": ["prediabetes", "impaired glucose tolerance"]},
+]
+
+_CONCEPT_PATTERNS: list[tuple[re.Pattern[str], list[str]]] = [
+    (re.compile(rf"(?<!\w){re.escape(_norm(term))}"), entry["en"])
+    for entry in CLINICAL_CONCEPTS
+    for term in entry["ru"]
+]
+
+
+def expand_clinical_concepts(text: str, *, limit: int = 24) -> list[str]:
+    """Английские формы клинических понятий, найденных в русском вопросе.
+
+    Возвращает только английские варианты: русские слова уже есть в вопросе, и
+    дублировать их незачем. Порядок — порядок таблицы, поэтому результат
+    воспроизводим и его можно сравнить в двух прогонах.
+    """
+    haystack = _norm(text)
+    if not haystack:
+        return []
+    found: list[str] = []
+    for pattern, english in _CONCEPT_PATTERNS:
+        if not pattern.search(haystack):
+            continue
+        for value in english:
+            if value not in found:
+                found.append(value)
+    return found[:limit]

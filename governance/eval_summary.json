@@ -1,0 +1,225 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-03",
+  "offline": true,
+  "model": "не вызывалась",
+  "refusal_threshold": 0.35,
+  "search": {
+    "k": 4,
+    "questions": 27,
+    "answerable": 20,
+    "unanswerable": 7,
+    "recall": {
+      "baseline": 0.55,
+      "bm25": 0.95,
+      "hybrid": 1.0,
+      "hybrid_expanded": 1.0
+    },
+    "delta_vs_baseline": 0.45,
+    "not_worse_than_baseline": true,
+    "refusal_rate_when_no_answer": 1.0,
+    "false_refusal_rate": 0.0,
+    "retired_leaks": 0,
+    "refusal_curve": [
+      {
+        "threshold": 0.2,
+        "answered_answerable": 20,
+        "answerable": 20,
+        "false_refusal_rate": 0.0,
+        "refused_unanswerable": 4,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.571
+      },
+      {
+        "threshold": 0.25,
+        "answered_answerable": 19,
+        "answerable": 20,
+        "false_refusal_rate": 0.05,
+        "refused_unanswerable": 5,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.714
+      },
+      {
+        "threshold": 0.3,
+        "answered_answerable": 18,
+        "answerable": 20,
+        "false_refusal_rate": 0.1,
+        "refused_unanswerable": 5,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.714
+      },
+      {
+        "threshold": 0.35,
+        "answered_answerable": 18,
+        "answerable": 20,
+        "false_refusal_rate": 0.1,
+        "refused_unanswerable": 6,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.857
+      },
+      {
+        "threshold": 0.4,
+        "answered_answerable": 17,
+        "answerable": 20,
+        "false_refusal_rate": 0.15,
+        "refused_unanswerable": 6,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.857
+      },
+      {
+        "threshold": 0.5,
+        "answered_answerable": 16,
+        "answerable": 20,
+        "false_refusal_rate": 0.2,
+        "refused_unanswerable": 6,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 0.857
+      },
+      {
+        "threshold": 0.6,
+        "answered_answerable": 2,
+        "answerable": 20,
+        "false_refusal_rate": 0.9,
+        "refused_unanswerable": 7,
+        "unanswerable": 7,
+        "refusal_rate_when_no_answer": 1.0
+      }
+    ]
+  },
+  "hard": {
+    "questions": 25,
+    "fragments": 25,
+    "random_recall_at_k": 0.267,
+    "recall_at_k": 1.0,
+    "mrr_at_k": 0.706,
+    "hit_at_1": 0.526,
+    "by_type": {
+      "evidence_hierarchy": {
+        "recall": 1.0,
+        "mrr": 0.361,
+        "questions": 3
+      },
+      "edition": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "questions": 1
+      },
+      "numeric": {
+        "recall": 1.0,
+        "mrr": 0.417,
+        "questions": 2
+      },
+      "conflict": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "questions": 1
+      },
+      "paraphrase": {
+        "recall": 1.0,
+        "mrr": 0.778,
+        "questions": 3
+      },
+      "cross_language": {
+        "recall": 1.0,
+        "mrr": 0.75,
+        "questions": 2
+      },
+      "detail": {
+        "recall": 1.0,
+        "mrr": 0.733,
+        "questions": 5
+      },
+      "temporal": {
+        "recall": 1.0,
+        "mrr": 1.0,
+        "questions": 2
+      }
+    },
+    "refusal_rate_when_no_answer": 1.0,
+    "false_refusal_rate": 0.053,
+    "missed_ids": [],
+    "wrongly_refused_ids": [
+      "h16"
+    ],
+    "retired_leaks": 0,
+    "evidence_substitutions": 7,
+    "substituted_ids": [
+      "h01",
+      "h02",
+      "h05",
+      "h06",
+      "h14",
+      "h19",
+      "h22"
+    ],
+    "limits": [
+      "Набор написан нами: он проверяет согласованность с нашим разбором, а не качество на реальных данных.",
+      "Корпус 25 фрагментов — мал: шаг метрики 4 процентных пункта, поэтому промахи печатаются поимённо.",
+      "Дизайн исследования выводится из текста регуляркой: «randomized» в обзоре засчитается как РКИ.",
+      "Метки про действие препарата отражают только то, что написано в синтетическом корпусе."
+    ]
+  },
+  "refusal": {
+    "cases": [
+      {
+        "question": "стоимость эмпаглифлозина в аптеках москвы",
+        "expected": "price",
+        "got": "price",
+        "ok": true
+      },
+      {
+        "question": "сколько стоит метформин",
+        "expected": "price",
+        "got": "price",
+        "ok": true
+      },
+      {
+        "question": "как записаться на приём к нефрологу",
+        "expected": "logistics",
+        "got": "logistics",
+        "ok": true
+      },
+      {
+        "question": "оформить квоту на обследование",
+        "expected": "logistics",
+        "got": "logistics",
+        "ok": true
+      }
+    ],
+    "accuracy": 1.0,
+    "clinical_questions_wrongly_scoped": []
+  },
+  "pii": {
+    "cases": [
+      {
+        "name": "ФИО, дата рождения, СНИЛС, телефон",
+        "masked": "Пациентка [ФИО], [ДАТА], СНИЛС [СНИЛС], тел [ТЕЛЕФОН]",
+        "leaked": [],
+        "ok": true
+      },
+      {
+        "name": "ФИО в родительном падеже внутри фразы",
+        "masked": "Направление для [ФИО], контроль креатинина",
+        "leaked": [],
+        "ok": true
+      }
+    ],
+    "ok": true,
+    "leaks": 0
+  },
+  "package_compare": {
+    "k": 4,
+    "answerable": 20,
+    "baseline_package_recall": 0.55,
+    "agent_package_recall": 1.0,
+    "delta": 0.45,
+    "note": "Базовый пакет — порядок источника без поиска и без отказа; модель не вызывается ни в одном плече."
+  },
+  "limits": [
+    "Набор синтетический: 27 вопросов, 20 с размеченным ответом, 7 без ответа.",
+    "Вопросы и корпус написаны нами: цифры говорят о согласованности с нашим разбором, а не о качестве на реальных данных.",
+    "Живой ответ модели не проверялся: в песочнице нет доступа к Ollama/vLLM и внешним источникам.",
+    "Обезличивание проверено на наших примерах; это не гарантия от всех форматов ПДн."
+  ],
+  "not_clinical_advice": true
+}
