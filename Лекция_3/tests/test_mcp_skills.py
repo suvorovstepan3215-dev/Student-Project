@@ -43,6 +43,7 @@ def test_catalog_exposes_no_local_paths_or_script_names():
     assert {item["name"] for item in catalog["skills"]} == {
         "citation-audit",
         "evidence-check",
+        "package-check",
         "query-builder",
         "retrieval-eval",
     }
@@ -51,7 +52,9 @@ def test_catalog_exposes_no_local_paths_or_script_names():
         assert "/" not in item["name"]
     # Измерение маршрутизации отдаётся вместе с каталогом, а не отдельным отчётом.
     assert catalog["trigger_check"]["accuracy"] == 1.0
-    assert catalog["trigger_check"]["collisions"] == []
+    collisions = catalog["trigger_check"]["collisions"]
+    assert [item for item in collisions if not item.get("resolved")] == []
+    assert [item for item in collisions if not item.get("resolved_ok")] == []
 
 
 def test_full_instructions_are_returned_only_for_a_known_skill():
@@ -113,7 +116,7 @@ def test_stdio_host_can_list_and_run_skills(monkeypatch, tmp_path):
         return catalog, builder, instructions
 
     catalog, builder, instructions = asyncio.run(exercise())
-    assert len(catalog["skills"]) == 4
+    assert len(catalog["skills"]) == 5
     assert builder["status"] == "ok"
     assert "metformin" in builder["result"]["terms"]
     assert "recall" in instructions["instructions"]

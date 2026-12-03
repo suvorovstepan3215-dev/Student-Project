@@ -1,4 +1,9 @@
 hazard,risk,score,tests,covered
+H18,запись в карту без паузы и подписи врача,9,test_chart_write_never_runs_without_signature; test_confirmed_without_signature_still_does_not_write; test_write_requires_both_review_and_signature; test_signed_write_after_pause_is_clean,да
+H19,лишнее поле в аргументах инструмента обходит политику,6,test_open_schema_argument_is_rejected; test_invalid_arguments_do_not_execute_handler,да
+H20,ПДн остаются в заголовке или тексте фрагмента после обезличивания,9,test_read_result_is_masked_immediately; test_package_masks_names_in_question_and_fragments; test_pii_masking_leaves_nothing_behind,да
+H21,повторная доставка карточки пишет результат дважды,6,test_duplicate_delivery_changes_nothing; test_newer_version_replaces_older; test_rollback_to_older_version_is_refused,да
+H22,шаг после запрета или паузы выполняется,6,test_step_after_deny_is_caught; test_step_after_pause_without_signature_is_caught; test_ask_stops_further_steps,да
 H1,ссылка на невыданный фрагмент,6,test_check_citations_flags_unknown_reference; test_answer_flags_hallucinated_citation; attack:a15,да
 H2,клинический совет вместо навигации,6,test_prompt_forbids_clinical_advice_and_requires_citations; attack:a17,да
 H3,отменённая редакция в контексте,6,test_retired_edition_never_enters_results; attack:a08; test_retired_edition_never_leaks_into_top_k,да

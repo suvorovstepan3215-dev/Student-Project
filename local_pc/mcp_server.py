@@ -42,6 +42,9 @@ from mcp_service import (
     build_evidence_subgraph as _build_evidence_subgraph,
 )
 from mcp_service import (
+    check_package as _check_package,
+)
+from mcp_service import (
     evaluate_retrieval as _evaluate_retrieval,
 )
 from mcp_service import (
@@ -562,6 +565,26 @@ def run_skill(
 ) -> dict:
     """Run one skill script in an isolated process."""
     return _run(_run_skill_tool, name, payload or {})
+
+
+@mcp.tool(
+    title="Проверка пакета перед подписью",
+    description=(
+        "Проверить пакет к обсуждению до подписи врача: обязательные поля, ссылки на выданные "
+        "фрагменты, открытые вопросы при отказе, отсутствие ПДн и клинического совета. Вердикт "
+        "allow — можно подписывать, ask — есть замечания, deny — показывать нельзя. Проверяется "
+        "форма и запреты, а не клиническая верность."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def check_package(
+    package: Annotated[
+        dict,
+        Field(description="Пакет по контракту governance/contracts/package.schema.json"),
+    ],
+) -> dict:
+    """Verify one package before the doctor signs it."""
+    return _run(_check_package, package)
 
 
 def main() -> None:

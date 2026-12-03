@@ -705,12 +705,19 @@ with rag_tab:
             "yandex": "Яндекс GPT (Yandex AI Studio)",
             "remote": "Другой сервис по API-ключу (OpenAI-совместимый)",
         }
-        current_provider = llm_status.get("provider", "local")
-        # Если ключ GigaChat уже в окружении, человек сделал явный выбор — не
-        # заставляем его переключать провайдера вручную при каждом запуске.
+        # По умолчанию — локальная модель: правило курса в том, что данные
+        # пациента не покидают контур, и облако не должно выбираться само.
+        # Облачный провайдер — осознанное действие врача, а не стартовое значение.
+        current_provider = llm_status.get("family") or llm_status.get("provider") or "local"
+        if current_provider == "remote":
+            current_provider = "remote"
+        if current_provider not in provider_options:
+            current_provider = "local"
         if not st.session_state.get("rag_provider") and os.getenv("GIGACHAT_API_KEY") and not os.getenv("LLM_PROVIDER"):
-            current_provider = "gigachat"
+            # Ключ в окружении — явный выбор администратора, но он тоже
+            # показывается подписью, чтобы не выглядело как значение по умолчанию.
             st.session_state["rag_provider"] = "gigachat"
+            current_provider = "gigachat"
         selected_provider = st.radio(
             "Провайдер",
             list(provider_options),

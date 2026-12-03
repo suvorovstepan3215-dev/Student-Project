@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/lab_card.schema.json",
+  "title": "Карточка лабораторного результата",
+  "description": "Контракт передачи из лаборатории в пакет. Вниз идёт task_id, вверх — артефакт со ссылкой на источник. Повторное применение карточки не меняет результат: идемпотентность держится на task_id + version.",
+  "type": "object",
+  "required": [
+    "task_id",
+    "context_id",
+    "patient_ref",
+    "collected_at",
+    "received_at",
+    "version",
+    "analytes",
+    "history",
+    "not_clinical_advice"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"type": "string", "minLength": 1, "description": "Один на передачу; по нему разбирают спор"},
+    "context_id": {"type": "string", "minLength": 1},
+    "patient_ref": {
+      "type": "string",
+      "pattern": "^P-[0-9]{4}$",
+      "description": "Псевдоним, а не ФИО: карточка не должна содержать идентификаторов человека"
+    },
+    "collected_at": {"type": "string", "description": "ISO-8601, дата взятия материала"},
+    "received_at": {"type": "string", "description": "ISO-8601, дата получения результата"},
+    "version": {"type": "integer", "minimum": 1, "description": "Растёт при пересдаче; повтор с тем же номером считается дублем"},
+    "stale": {"type": "boolean", "description": "true — результат старше клинически значимого срока"},
+    "duplicate_of": {"type": "string", "description": "task_id исходной передачи, если это повторная доставка"},
+    "analytes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "required": ["code", "value", "unit"],
+        "additionalProperties": false,
+        "properties": {
+          "code": {"type": "string", "description": "Например creatinine"},
+          "value": {"type": "number"},
+          "unit": {"type": "string", "description": "Единица обязательна: 124 мкмоль/л и 1.4 мг/дл — разные числа"},
+          "reference": {"type": "string"},
+          "comment": {"type": "string", "maxLength": 400}
+        }
+      }
+    },
+    "history": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"enum": ["SUBMITTED", "WORKING", "INPUT_REQUIRED", "COMPLETED", "FAILED"]},
+      "description": "История состояний на стороне лаборатории. Что было внутри — не передаётся и не должно."
+    },
+    "source_url": {"type": "string", "description": "Ссылка на первоисточник результата"},
+    "not_clinical_advice": {"const": true}
+  }
+}

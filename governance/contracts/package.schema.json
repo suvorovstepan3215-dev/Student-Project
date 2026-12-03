@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://student-project.local/contracts/package.schema.json",
+  "title": "Пакет к обсуждению",
+  "description": "То, что один агент передаёт другому и что видит врач. Вниз идёт задача с решениями, вверх — артефакт по схеме со ссылками; свободный пересказ контрактом не является.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "case_id",
+    "question_masked",
+    "status",
+    "answer",
+    "fragments",
+    "open_questions",
+    "not_clinical_advice"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": 1},
+    "case_id": {"type": "string", "pattern": "^[A-Za-z0-9._-]{3,64}$"},
+    "question_masked": {
+      "type": "string",
+      "maxLength": 1000,
+      "description": "Вопрос после обезличивания. ФИО, дата рождения, СНИЛС и телефон не сохраняются."
+    },
+    "status": {
+      "enum": ["ok", "partial", "not_found", "refused_role", "error"],
+      "description": "not_found — ответа в источниках нет; refused_role — вопрос вне назначения системы"
+    },
+    "answer": {"type": "string", "maxLength": 8000},
+    "fragments": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "required": ["n", "id", "title", "source"],
+        "additionalProperties": false,
+        "properties": {
+          "n": {"type": "integer", "minimum": 1, "maximum": 10},
+          "id": {"type": "string"},
+          "title": {"type": "string", "maxLength": 400},
+          "source": {"type": "string"},
+          "published": {"type": "string"},
+          "version": {"type": "string"},
+          "url": {"type": "string", "description": "Ссылка на первоисточник; пустая строка, если её нет"},
+          "text": {"type": "string", "maxLength": 2000}
+        }
+      }
+    },
+    "open_questions": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {"type": "string", "maxLength": 500},
+      "description": "Что решает врач. Пустой список допустим, но он означает «вопросов не найдено», а не «всё верно»."
+    },
+    "citations_ok": {"type": ["boolean", "null"], "description": "null — проверка не выполнялась"},
+    "model_used": {"type": "boolean"},
+    "offline": {"type": "boolean"},
+    "refusal_reason": {"type": "string", "maxLength": 1000},
+    "not_checked": {
+      "type": "array",
+      "items": {"type": "string", "maxLength": 500},
+      "description": "Что в этом прогоне не проверялось — называется, а не подразумевается"
+    },
+    "release": {"type": "string"},
+    "not_clinical_advice": {"const": true}
+  }
+}

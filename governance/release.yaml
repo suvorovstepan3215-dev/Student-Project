@@ -32,7 +32,7 @@ components:
     bm25: "k1=1.5 b=0.75"
     status_filter: "active only (retired отбрасывается до поиска)"
   drug_dictionary: "drug_entity.CURATED_DRUGS@47 МНН (курируемый, не исчерпывающий)"
-  server: "mcp_server@22 tools (stdio, read-only hints; +list_skills/read_skill/run_skill)"
+  server: "mcp_server@23 tools (stdio, read-only hints; +list_skills/read_skill/run_skill/check_package)"
   governance:
     policy: "governance/policy.yaml@schema1"
     rule_of_two: "governance/rule_of_two.yaml@schema1"

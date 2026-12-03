@@ -502,6 +502,29 @@ def read_skill_text(name: str) -> dict:
     return {"skill": name, "instructions": text, "available": skills()}
 
 
+def check_package(package: dict) -> dict:
+    """Проверить пакет к обсуждению до подписи врача.
+
+    Обёртка над скиллом ``package-check``: правило проверки живёт в одном месте
+    (``governance/skills/package-check/scripts/check.py``), а MCP-инструмент и
+    интерфейс вызывают его. Копия правила в сервисе разошлась бы с оригиналом.
+
+    Вердикт — это данные, а не исключение: ``deny`` означает «показывать нельзя»,
+    и агент обязан это увидеть, а не получить ошибку транспорта.
+    """
+    if not isinstance(package, dict):
+        raise ValueError("package должен быть объектом JSON.")
+    encoded = json.dumps(package, ensure_ascii=False)
+    if len(encoded) > SKILL_PAYLOAD_MAX_CHARS:
+        raise ValueError(f"Пакет длиннее {SKILL_PAYLOAD_MAX_CHARS} символов.")
+    envelope = run_skill_tool("package-check", package)
+    if envelope.get("status") != "ok":
+        return {"verdict": "error", "reason": envelope.get("error") or "скилл не выполнен", "not_clinical_advice": True}
+    result = dict(envelope.get("result") or {})
+    result["not_clinical_advice"] = True
+    return result
+
+
 def run_skill_tool(name: str, payload: dict | None = None) -> dict:
     """Run a skill script with a bounded, typed payload."""
     from skill_registry import SkillNotFound, run_skill, skills

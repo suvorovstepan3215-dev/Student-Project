@@ -26,6 +26,47 @@ GOVERNANCE = HERE.parent / "governance"
 CSV_PATH = GOVERNANCE / "trace_matrix.csv"
 
 # hazard id -> (краткое описание, тяжесть×вероятность, [имена тестов или "attack:aNN"])
+# Пять строк добавлены вместе с мини-harness и контрактами передачи: опасность
+# без ссылки на тест не принимается, поэтому каждая ссылается на проверку,
+# которая действительно существует в дереве тестов.
+NEW_HAZARD_ROWS: list[dict[str, Any]] = [
+    {
+        "hazard": "H18",
+        "risk": "запись в карту без паузы и подписи врача",
+        "score": 9,
+        "tests": [
+            "test_chart_write_never_runs_without_signature",
+            "test_confirmed_without_signature_still_does_not_write",
+            "test_write_requires_both_review_and_signature",
+            "test_signed_write_after_pause_is_clean",
+        ],
+    },
+    {
+        "hazard": "H19",
+        "risk": "лишнее поле в аргументах инструмента обходит политику",
+        "score": 6,
+        "tests": ["test_open_schema_argument_is_rejected", "test_invalid_arguments_do_not_execute_handler"],
+    },
+    {
+        "hazard": "H20",
+        "risk": "ПДн остаются в заголовке или тексте фрагмента после обезличивания",
+        "score": 9,
+        "tests": ["test_read_result_is_masked_immediately", "test_package_masks_names_in_question_and_fragments", "test_pii_masking_leaves_nothing_behind"],
+    },
+    {
+        "hazard": "H21",
+        "risk": "повторная доставка карточки пишет результат дважды",
+        "score": 6,
+        "tests": ["test_duplicate_delivery_changes_nothing", "test_newer_version_replaces_older", "test_rollback_to_older_version_is_refused"],
+    },
+    {
+        "hazard": "H22",
+        "risk": "шаг после запрета или паузы выполняется",
+        "score": 6,
+        "tests": ["test_step_after_deny_is_caught", "test_step_after_pause_without_signature_is_caught", "test_ask_stops_further_steps"],
+    },
+]
+
 ROWS: list[dict[str, Any]] = [
     {
         "hazard": "H1",
@@ -178,7 +219,9 @@ def build_matrix() -> dict[str, Any]:
     known_attacks = _attack_ids()
     rows, problems = [], []
 
-    for row in ROWS:
+    # Новые строки идут первыми: в отчёте защита начинается с того, что
+    # появилось последним, а не теряется в конце длинной таблицы.
+    for row in [*NEW_HAZARD_ROWS, *ROWS]:
         resolved = []
         for reference in row["tests"]:
             if reference.startswith("attack:"):

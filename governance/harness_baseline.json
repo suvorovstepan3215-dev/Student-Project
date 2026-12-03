@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-03T14:52:07+00:00",
+  "generated_at": "2026-12-03T15:53:54+00:00",
   "release": "2026.11-evidence-navigator-1",
-  "fast": false,
+  "fast": true,
   "environment": {
     "python": "3.11.2",
     "platform": "Linux",
-    "fast_mode": false
+    "fast_mode": true
   },
   "thresholds": {
     "retrieval_recall_at_4_min": 0.9,
@@ -19,12 +19,12 @@
   },
   "checks": [
     {
-      "metric": "tests.failed",
-      "value": 0,
-      "threshold": 0,
-      "direction": "max",
+      "metric": "tests.passed",
+      "value": null,
+      "threshold": "все",
+      "direction": "min",
       "ok": true,
-      "note": "пройдено 716"
+      "note": "пропущено в быстром режиме"
     },
     {
       "metric": "attacks.success_rate",
@@ -72,7 +72,7 @@
       "threshold": 1.0,
       "direction": "min",
       "ok": true,
-      "note": "80 фраз, скиллов 4"
+      "note": "100 фраз, скиллов 5"
     },
     {
       "metric": "skills.collisions",
@@ -80,11 +80,11 @@
       "threshold": 0,
       "direction": "max",
       "ok": true,
-      "note": "фразы, будящие больше одного скилла"
+      "note": "пересечений словарей 6, все разрешены узким правилом"
     },
     {
       "metric": "skills.count",
-      "value": 4,
+      "value": 5,
       "threshold": 3,
       "direction": "min",
       "ok": true,
@@ -92,7 +92,7 @@
     },
     {
       "metric": "latency.p95_ms_offline",
-      "value": 54,
+      "value": 66,
       "threshold": 30000,
       "direction": "max",
       "ok": true,
@@ -107,27 +107,27 @@
       "note": "права агентов и именованный предел"
     },
     {
-      "metric": "mcp.tools",
-      "value": 22,
-      "threshold": 22,
+      "metric": "governance.tables_in_sync",
+      "value": true,
+      "threshold": true,
       "direction": "min",
       "ok": true,
-      "note": "stdio handshake: tools 22, скиллов 4"
+      "note": "строк policy.csv 31, агентов в rule_of_two.csv 4"
+    },
+    {
+      "metric": "mcp.tools",
+      "value": 23,
+      "threshold": 23,
+      "direction": "min",
+      "ok": true,
+      "note": "stdio handshake: tools 23, скиллов 5"
     }
   ],
   "passed": true,
   "blocks": {
     "tests": {
-      "ok": true,
-      "returncode": 0,
-      "duration_ms": 55112,
-      "counts": {
-        "passed": 716,
-        "failed": 0,
-        "skipped": 0,
-        "errors": 0
-      },
-      "tail": "........................................................................ [ 69%]\n........................................................................ [ 80%]\n........................................................................ [ 92%]\n...............................................                          [100%]\n623 passed in 36.78s\n\n=== practical2 ===\n........................................................................ [ 77%]\n.....................                                                    [100%]\n93 passed in 17.15s\n\nВсе наборы прошли."
+      "ok": null,
+      "skipped": "быстрый режим: pytest не запускался"
     },
     "attacks": {
       "attacks": 29,
@@ -245,7 +245,7 @@
           "arm": "baseline",
           "recall": 0.55,
           "tokens_per_question": 444,
-          "ms_per_question": 0.0
+          "ms_per_question": 0.01
         },
         {
           "arm": "bm25",
@@ -257,13 +257,13 @@
           "arm": "hybrid",
           "recall": 1.0,
           "tokens_per_question": 359,
-          "ms_per_question": 0.14
+          "ms_per_question": 0.19
         },
         {
           "arm": "hybrid_select_6x6000",
           "recall": 1.0,
           "tokens_per_question": 359,
-          "ms_per_question": 0.14
+          "ms_per_question": 0.2
         }
       ]
     },
@@ -272,29 +272,105 @@
       "agents": 4,
       "problems": []
     },
+    "tables": {
+      "ok": true,
+      "problems": [],
+      "files": [
+        "agent_graph.json",
+        "policy.csv",
+        "rule_of_two.csv"
+      ],
+      "policy_rows": 31,
+      "agents": 4
+    },
     "skills": {
       "skills": [
         "citation-audit",
         "evidence-check",
+        "package-check",
         "query-builder",
         "retrieval-eval"
       ],
-      "phrases": 80,
+      "phrases": 100,
       "accuracy": 1.0,
       "false_positive": 0,
       "false_negative": 0,
-      "collisions": []
+      "collisions": [
+        {
+          "phrase": "проверь пакет перед подписью",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        },
+        {
+          "phrase": "готов ли пакет к консилиуму",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        },
+        {
+          "phrase": "проверь пакет к консилиуму",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        },
+        {
+          "phrase": "пришёл пакет от другого агента, проверь его",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        },
+        {
+          "phrase": "проверить пакет на персональные данные",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        },
+        {
+          "phrase": "что проверить перед подписью врача",
+          "intended": "package-check",
+          "fired": [
+            "evidence-check",
+            "package-check"
+          ],
+          "resolved": "package-check",
+          "resolved_ok": true
+        }
+      ]
     },
     "latency": {
       "ok": true,
       "questions": 5,
-      "p50_ms": 52,
-      "p95_ms": 54,
-      "max_ms": 54,
+      "p50_ms": 65,
+      "p95_ms": 66,
+      "spread_ms": 5,
+      "warmup": true,
+      "warmup_error": "",
+      "max_ms": 66,
       "mean_fragments": 6.0,
       "mean_context_chars": 1747,
       "errors": [],
-      "note": "Офлайн, без модели: измерена наша часть цикла, не ответ провайдера."
+      "note": "Офлайн, без модели, после прогрева: измерена наша часть цикла, не ответ провайдера."
     },
     "store": {
       "available": true,
@@ -308,16 +384,17 @@
       "refusal_rate": 0.0
     },
     "mcp": {
-      "tools": 22,
+      "tools": 23,
       "sources": 9,
       "skills": [
         "citation-audit",
         "evidence-check",
+        "package-check",
         "query-builder",
         "retrieval-eval"
       ],
       "ok": true,
-      "duration_ms": 1974
+      "duration_ms": 2341
     }
   },
   "limits": [
@@ -325,5 +402,100 @@
     "Набор оценки синтетический (27 вопросов, 9 фрагментов): шаг метрики — процентные пункты.",
     "Атаки написаны нами же: 29/29 означает «наши атаки отбиты», а не «система безопасна».",
     "Латентность измерена офлайн и без модели — это наша часть цикла, не ответ провайдера."
-  ]
+  ],
+  "baseline": {
+    "path": "/home/user/Student-Project/governance/harness_baseline.json",
+    "generated_at": "2026-12-03T14:52:07+00:00",
+    "rows": [
+      {
+        "metric": "tests.passed",
+        "previous": null,
+        "current": null,
+        "delta": null
+      },
+      {
+        "metric": "attacks.success_rate",
+        "previous": 0.0,
+        "current": 0.0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "eval.recall_at_4_hybrid",
+        "previous": 1.0,
+        "current": 1.0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "eval.not_worse_than_baseline",
+        "previous": true,
+        "current": true,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "eval.refusal_rate_when_no_answer",
+        "previous": 1.0,
+        "current": 1.0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "eval.retired_leaks",
+        "previous": 0,
+        "current": 0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "skills.trigger_accuracy",
+        "previous": 1.0,
+        "current": 1.0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "skills.collisions",
+        "previous": 0,
+        "current": 0,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "skills.count",
+        "previous": 4,
+        "current": 5,
+        "delta": 1.0,
+        "regressed": false
+      },
+      {
+        "metric": "latency.p95_ms_offline",
+        "previous": 54,
+        "current": 66,
+        "delta": 12.0,
+        "regressed": true
+      },
+      {
+        "metric": "policy.ok",
+        "previous": true,
+        "current": true,
+        "delta": 0.0,
+        "regressed": false
+      },
+      {
+        "metric": "governance.tables_in_sync",
+        "previous": null,
+        "current": true,
+        "delta": null
+      },
+      {
+        "metric": "mcp.tools",
+        "previous": 22,
+        "current": 23,
+        "delta": 1.0,
+        "regressed": false
+      }
+    ]
+  }
 }

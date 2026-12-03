@@ -43,7 +43,8 @@ def blocks(**overrides):
         "skills": {"accuracy": 1.0, "phrases": 80, "collisions": [], "skills": ["a", "b", "c", "d"]},
         "latency": {"p95_ms": 60},
         "policy": {"ok": True},
-        "mcp": {"ok": True, "tools": 22, "skills": ["a", "b", "c", "d"]},
+        "tables": {"ok": True, "policy_rows": 31, "agents": 4},
+        "mcp": {"ok": True, "tools": 23, "skills": ["a", "b", "c", "d"]},
     }
     base.update(overrides)
     return base
@@ -118,17 +119,33 @@ def test_thresholds_come_from_the_release_file(harness):
 
 def test_comparison_marks_a_regression_in_the_right_direction(harness):
     report = {"checks": harness.evaluate_checks(blocks(), THRESHOLDS)}
-    baseline_blocks = blocks(latency={"p95_ms": 40}, attacks={"success_rate": 0.0, "defended": 29, "attacks": 29})
+    baseline_blocks = blocks(latency={"p95_ms": 20}, attacks={"success_rate": 0.0, "defended": 29, "attacks": 29})
     baseline = {"checks": harness.evaluate_checks(baseline_blocks, THRESHOLDS)}
     rows = {row["metric"]: row for row in harness.compare(report, baseline)}
-    # Латентность выросла — это регрессия (direction=max).
-    assert rows["latency.p95_ms_offline"]["delta"] == 20
+    # Латентность выросла с 20 до 60 мс (трёхкратно) — это регрессия (direction=max).
+    assert rows["latency.p95_ms_offline"]["delta"] == 40
     assert rows["latency.p95_ms_offline"]["regressed"] is True
+
+    # Небольшой рост — шум машины, а не регресс. Без допуска отчёт каждый раз
+    # показывал бы «регресс» на одном и том же коде.
+    noisy = {"checks": harness.evaluate_checks(blocks(latency={"p95_ms": 70}), THRESHOLDS)}
+    rows = {row["metric"]: row for row in harness.compare(report, noisy)}
+    assert rows["latency.p95_ms_offline"]["delta"] == -10  # 60 → 70: дельта считается от базы
+    assert rows["latency.p95_ms_offline"]["regressed"] is False
+    assert rows["latency.p95_ms_offline"]["within_noise"] is True
 
     better = {"checks": harness.evaluate_checks(blocks(latency={"p95_ms": 50000}), THRESHOLDS)}
     rows = {row["metric"]: row for row in harness.compare(report, better)}
     # Латентность упала — не регрессия.
     assert rows["latency.p95_ms_offline"]["regressed"] is False
+
+    # Метрики качества допуска не имеют: падение recall на любую величину — регресс.
+    weak_eval = dict(blocks()["eval"])
+    weak_eval["recall"] = {"baseline": 0.55, "bm25": 0.95, "hybrid": 1.0, "hybrid_expanded": 0.99}
+    weak = {"checks": harness.evaluate_checks(blocks(eval=weak_eval), THRESHOLDS)}
+    # compare(новый, база): слабый прогон идёт первым, база — вторым.
+    rows = {row["metric"]: row for row in harness.compare(weak, report)}
+    assert rows["eval.recall_at_4_hybrid"]["regressed"] is True
 
 
 def test_release_has_thresholds_for_everything_the_harness_checks(harness):
@@ -154,7 +171,8 @@ def test_report_is_written_and_carries_limits(harness, tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "run_skills", lambda: {"accuracy": 1.0, "phrases": 80, "collisions": [], "skills": ["a", "b", "c"]})
     monkeypatch.setattr(harness, "run_latency", lambda: {"p95_ms": 10})
     monkeypatch.setattr(harness, "run_store", lambda: {"available": False})
-    monkeypatch.setattr(harness, "run_mcp", lambda: {"ok": True, "tools": 22, "skills": []})
+    monkeypatch.setattr(harness, "run_mcp", lambda: {"ok": True, "tools": 23, "skills": []})
+    monkeypatch.setattr(harness, "run_tables", lambda: {"ok": True, "policy_rows": 31, "agents": 4})
 
     exit_code = harness.main(["--fast"])
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
