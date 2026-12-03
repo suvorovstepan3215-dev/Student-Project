@@ -100,13 +100,68 @@ def test_strict_preset_refuses_what_balanced_answers(monkeypatch):
         lambda question, entities: ["metformin", "nonexistent", "alsomissing"],
     )
 
-    strict = evidence_rag.retrieve_fragments("metformin", date_from=DAY, date_to=DAY, offline=True, preset="strict")
-    broad = evidence_rag.retrieve_fragments("metformin", date_from=DAY, date_to=DAY, offline=True, preset="broad")
+    # Вопрос должен содержать понятие, которого в фрагменте нет: отказ теперь
+    # требует провала ОБОИХ сигналов (слова и понятия). Если понятий не
+    # распознано вовсе, второго сигнала нет, и решает только лексика — такой
+    # случай проверяется отдельно ниже.
+    # Пресет не может перебить потерю темы: если обязательное понятие («падения»,
+    # «беременность») не найдено, это «ответа нет» при любом бюджете. Поэтому
+    # отказ проверяется на квалификаторе: тема (метформин) есть, детали — нет.
+    question = "метформин и риск"
+    strict = evidence_rag.retrieve_fragments(question, date_from=DAY, date_to=DAY, offline=True, preset="strict")
+    broad = evidence_rag.retrieve_fragments(question, date_from=DAY, date_to=DAY, offline=True, preset="broad")
     assert strict["support"] == broad["support"] == 0.333
     assert strict["refused"] is True
     assert broad["refused"] is False
-    # Причина отказа называет тот порог, по которому отказали.
+    # Причина отказа называет оба порога: по одному решению уже не принимается.
     assert "50%" in strict["refusal_reason"]
+    assert "75%" in strict["refusal_reason"]
+
+
+def test_refusal_needs_both_signals_to_fail(monkeypatch):
+    """Один проваленный сигнал — ещё не отказ.
+
+    Смысл правила: на английском корпусе русский вопрос почти не совпадает по
+    словам, но понятия те же. Отказ по одной лексике отклонял такие вопросы
+    из-за языка, а не из-за отсутствия ответа.
+    """
+    fragment = {
+        "id": "x#1",
+        "text": "Strict sodium restriction reduced hospitalisation in heart failure.",
+        "title": "Sodium restriction in heart failure",
+        "source": "pubmed",
+        "published": "2024-01-01",
+        "url": "",
+        "bm25_rank": 1,
+        "dense_rank": 1,
+    }
+
+    class _Index:
+        chunks = [fragment]
+
+        def select(self, query, *, top=8, budget=4000, max_chunks=12):
+            return [dict(fragment)]
+
+    monkeypatch.setattr(evidence_rag, "build_index", lambda records: _Index())
+    monkeypatch.setattr(evidence_rag, "detect_drug_entities", lambda question: [])
+    monkeypatch.setattr(evidence_rag, "resolve_term_class", lambda question: [])
+    # Лексика провалится (терминов нет в тексте), а понятия «соль»,
+    # «госпитализация», «сердечная недостаточность» — есть.
+    monkeypatch.setattr(
+        evidence_rag,
+        "build_query_terms",
+        lambda question, entities: ["nonexistent", "alsomissing"],
+    )
+    result = evidence_rag.retrieve_fragments(
+        "насколько снизился риск госпитализации при ограничении соли",
+        date_from=DAY,
+        date_to=DAY,
+        offline=True,
+        preset="balanced",
+    )
+    assert result["support"] == 0.0, "лексический сигнал провален"
+    assert result["concept_support"]["score"] > 0.5, "а понятия вопроса в тексте есть"
+    assert result["refused"] is False, "отказ по одному сигналу — отказ из-за языка"
 
 
 class _StubIndex:

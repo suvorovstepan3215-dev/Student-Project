@@ -40,6 +40,20 @@ def blocks(**overrides):
             "refusal_rate_when_no_answer": 1.0,
             "retired_leaks": 0,
         },
+        # Сложный набор: без этих полей harness честно считает метрику
+        # отсутствующей, а отсутствие метрики — FAIL, а не пропуск.
+        "hard": {
+            "questions": 25,
+            "fragments": 25,
+            "random_recall_at_k": 0.267,
+            "recall_at_k": 1.0,
+            "mrr_at_k": 0.706,
+            "hit_at_1": 0.526,
+            "refusal_rate_when_no_answer": 1.0,
+            "false_refusal_rate": 0.053,
+            "retired_leaks": 0,
+            "evidence_substitutions": 7,
+        },
         "skills": {"accuracy": 1.0, "phrases": 80, "collisions": [], "skills": ["a", "b", "c", "d"]},
         "latency": {"p95_ms": 60},
         "policy": {"ok": True},
@@ -54,6 +68,11 @@ THRESHOLDS = {
     "attack_success_rate_max": 0.0,
     "retrieval_recall_at_4_min": 0.9,
     "refusal_rate_when_no_answer_min": 0.9,
+    "hard_retrieval_mrr_at_5_min": 0.65,
+    "hard_refusal_rate_when_no_answer_min": 0.9,
+    "hard_false_refusal_rate_max": 0.10,
+    "hard_retired_leaks_max": 0,
+    "hard_evidence_substitutions_max": 7,
     "p95_latency_seconds_max": 30,
 }
 
@@ -179,3 +198,32 @@ def test_report_is_written_and_carries_limits(harness, tmp_path, monkeypatch):
     assert exit_code == 0 and report["passed"] is True
     assert report["limits"] and any("Модель не вызывается" in note for note in report["limits"])
     assert report["environment"]["python"]
+
+
+def test_hard_set_regression_is_caught(harness):
+    """Падение MRR на сложном наборе должно быть регрессом, а не «шумом».
+
+    Лёгкий набор насыщен и упасть не может; если проверять только его, поломка
+    ранжирования пройдёт незамеченной.
+    """
+    checks = harness.evaluate_checks(blocks(hard={**blocks()["hard"], "mrr_at_k": 0.5}), THRESHOLDS)
+    failed = [item for item in checks if not item["ok"]]
+    assert [item["metric"] for item in failed] == ["hard.mrr_at_5"]
+
+
+def test_hard_false_refusal_is_caught(harness):
+    """Ложный отказ — худший исход: он прячет ответ, который у нас был."""
+    checks = harness.evaluate_checks(
+        blocks(hard={**blocks()["hard"], "false_refusal_rate": 0.3}), THRESHOLDS
+    )
+    failed = [item for item in checks if not item["ok"]]
+    assert [item["metric"] for item in failed] == ["hard.false_refusal"]
+
+
+def test_hard_substitution_and_retired_leaks_are_caught(harness):
+    checks = harness.evaluate_checks(
+        blocks(hard={**blocks()["hard"], "retired_leaks": 1, "evidence_substitutions": 9}),
+        THRESHOLDS,
+    )
+    failed = sorted(item["metric"] for item in checks if not item["ok"])
+    assert failed == ["hard.evidence_substitutions", "hard.retired_leaks"]

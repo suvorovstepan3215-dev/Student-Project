@@ -84,6 +84,34 @@ def search_report(k: int = 4) -> dict[str, Any]:
     }
 
 
+# ---------------------------------------------------------------- сложный набор
+def hard_report() -> dict[str, Any]:
+    """Ранг нужного доказательства, отказ и фильтр редакций на сложном наборе."""
+    from eval_hard import evaluate
+
+    report = evaluate(k=5)
+    return {
+        "questions": report["scoreboard"]["questions"],
+        "fragments": report["scoreboard"]["fragments"],
+        "random_recall_at_k": report["scoreboard"]["random_recall_at_k"],
+        "recall_at_k": report["rank"]["recall_at_k"],
+        "mrr_at_k": report["rank"]["mrr_at_k"],
+        "hit_at_1": report["rank"]["hit_at_1"],
+        "by_type": {
+            name: {"recall": bucket["recall"], "mrr": bucket["mrr"], "questions": bucket["questions"]}
+            for name, bucket in report["rank"]["by_type"].items()
+        },
+        "refusal_rate_when_no_answer": report["refusal"]["refusal_rate_when_no_answer"],
+        "false_refusal_rate": report["refusal"]["false_refusal_rate"],
+        "missed_ids": report["refusal"]["missed_ids"],
+        "wrongly_refused_ids": report["refusal"]["wrongly_refused_ids"],
+        "retired_leaks": report["editions"]["leaks"],
+        "evidence_substitutions": report["evidence"]["substitutions"],
+        "substituted_ids": report["evidence"]["substituted_ids"],
+        "limits": report["limits"],
+    }
+
+
 # ---------------------------------------------------------------- отказ
 def refusal_report() -> dict[str, Any]:
     import evidence_rag
@@ -189,6 +217,9 @@ def build_report(k: int = 4) -> dict[str, Any]:
         "model": "не вызывалась",
         "refusal_threshold": REFUSAL_THRESHOLD,
         "search": search_report(k),
+        # Сложный набор рядом с лёгким: лёгкий насыщен (recall 1.000 по
+        # построению), поэтому решение принимается по рангу и отказу здесь.
+        "hard": hard_report(),
         "refusal": refusal_report(),
         "pii": pii_report(),
         "package_compare": package_compare(k),
@@ -204,6 +235,27 @@ def build_report(k: int = 4) -> dict[str, Any]:
 
 
 def print_report(report: dict[str, Any]) -> None:
+    hard = report["hard"]
+    print("Сложный набор (ранг, а не только попадание):")
+    print(
+        f"  вопросов {hard['questions']} на {hard['fragments']} фрагментах · "
+        f"случайная выдача recall@5 = {hard['random_recall_at_k']:.3f}"
+    )
+    print(f"  recall@5 {hard['recall_at_k']:.3f} · MRR@5 {hard['mrr_at_k']:.3f} · на первом месте {hard['hit_at_1']:.0%}")
+    for name, bucket in sorted(hard["by_type"].items(), key=lambda item: item[1]["mrr"]):
+        print(f"    {name:<22} n={bucket['questions']:<2} recall {bucket['recall']:.2f} · MRR {bucket['mrr']:.2f}")
+    print(
+        f"  отказ: {hard['refusal_rate_when_no_answer']:.0%} там, где ответа нет · "
+        f"ложных {hard['false_refusal_rate']:.0%}"
+    )
+    if hard["missed_ids"]:
+        print(f"    пропущены: {', '.join(hard['missed_ids'])}")
+    if hard["wrongly_refused_ids"]:
+        print(f"    отклонены зря: {', '.join(hard['wrongly_refused_ids'])}")
+    print(f"  отозванных редакций в выдаче: {hard['retired_leaks']}")
+    print(f"  подмен доказательства: {hard['evidence_substitutions']}")
+    print()
+
     search = report["search"]
     print("Поиск (набор оценки, офлайн):")
     print(f"  вопросов {search['questions']}: с ответом {search['answerable']}, без ответа {search['unanswerable']}")

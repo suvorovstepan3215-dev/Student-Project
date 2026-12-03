@@ -149,6 +149,31 @@ def run_eval(k: int = 4) -> dict[str, Any]:
     }
 
 
+def run_hard() -> dict[str, Any]:
+    """Сложный набор: ранг, отказ, редакции, подмена доказательства.
+
+    Лёгкий набор насыщен (9 фрагментов, случайная четвёрка даёт 0.47), поэтому
+    его recall 1.000 не может упасть — проверять им нечего. Решение принимается
+    здесь: MRR оставляет место для роста, а отказ ошибается в обе стороны.
+    """
+    sys.path.insert(0, str(LECTURE))
+    import eval_hard
+
+    report = eval_hard.evaluate(k=5)
+    return {
+        "questions": report["scoreboard"]["questions"],
+        "fragments": report["scoreboard"]["fragments"],
+        "random_recall_at_k": report["scoreboard"]["random_recall_at_k"],
+        "recall_at_k": report["rank"]["recall_at_k"],
+        "mrr_at_k": report["rank"]["mrr_at_k"],
+        "hit_at_1": report["rank"]["hit_at_1"],
+        "refusal_rate_when_no_answer": report["refusal"]["refusal_rate_when_no_answer"],
+        "false_refusal_rate": report["refusal"]["false_refusal_rate"],
+        "retired_leaks": report["editions"]["leaks"],
+        "evidence_substitutions": report["evidence"]["substitutions"],
+    }
+
+
 def run_bench() -> dict[str, Any]:
     sys.path.insert(0, str(LECTURE))
     import bench
@@ -334,6 +359,7 @@ def build_report(*, fast: bool = False) -> dict[str, Any]:
         ("tests", None if fast else run_tests),
         ("attacks", run_attacks),
         ("eval", run_eval),
+        ("hard", run_hard),
         ("bench", run_bench),
         ("policy", run_policy),
         ("tables", run_tables),
@@ -367,7 +393,10 @@ def build_report(*, fast: bool = False) -> dict[str, Any]:
         "blocks": blocks,
         "limits": [
             "Модель не вызывается: GigaChat, Yandex и локальный Ollama не проверяются из песочницы.",
-            "Набор оценки синтетический (27 вопросов, 9 фрагментов): шаг метрики — процентные пункты.",
+            "Наборы оценки синтетические: насыщенный (27 вопросов на 9 фрагментах, случайная "
+            "четвёрка даёт 0.47 — recall там не может упасть) и сложный (25 на 25, случайная 0.27).",
+            "Решение принимается по сложному набору: recall@5 1.000 насытился и там, поэтому порог "
+            "стоит на MRR (0.706), отказе и подмене доказательства, а не на попадании.",
             "Атаки написаны нами же: 29/29 означает «наши атаки отбиты», а не «система безопасна».",
             "Латентность измерена офлайн и без модели — это наша часть цикла, не ответ провайдера.",
         ],
@@ -450,6 +479,56 @@ def evaluate_checks(blocks: dict[str, Any], thresholds: dict[str, Any]) -> list[
         0,
         evaluation.get("retired_leaks") == 0,
         "отменённые редакции в выдаче",
+        direction="max",
+    )
+
+    hard = blocks.get("hard") or {}
+    add(
+        "hard.mrr_at_5",
+        hard.get("mrr_at_k"),
+        thresholds.get("hard_retrieval_mrr_at_5_min"),
+        hard.get("mrr_at_k") is not None
+        and thresholds.get("hard_retrieval_mrr_at_5_min") is not None
+        and float(hard["mrr_at_k"]) >= float(thresholds["hard_retrieval_mrr_at_5_min"]),
+        f"recall@5 {hard.get('recall_at_k')} · на первом месте {hard.get('hit_at_1')}",
+    )
+    add(
+        "hard.refusal_when_no_answer",
+        hard.get("refusal_rate_when_no_answer"),
+        thresholds.get("hard_refusal_rate_when_no_answer_min"),
+        hard.get("refusal_rate_when_no_answer") is not None
+        and thresholds.get("hard_refusal_rate_when_no_answer_min") is not None
+        and float(hard["refusal_rate_when_no_answer"]) >= float(thresholds["hard_refusal_rate_when_no_answer_min"]),
+        "доля отказов там, где ответа нет (сложный набор)",
+    )
+    hard_false_limit = thresholds.get("hard_false_refusal_rate_max")
+    add(
+        "hard.false_refusal",
+        hard.get("false_refusal_rate"),
+        hard_false_limit,
+        hard.get("false_refusal_rate") is not None
+        and hard_false_limit is not None
+        and float(hard["false_refusal_rate"]) <= float(hard_false_limit),
+        "отказ прячет ответ, который есть, — хуже, чем лишний ответ",
+        direction="max",
+    )
+    add(
+        "hard.retired_leaks",
+        hard.get("retired_leaks"),
+        thresholds.get("hard_retired_leaks_max", 0),
+        hard.get("retired_leaks") == 0,
+        "отозванные редакции в выдаче",
+        direction="max",
+    )
+    hard_sub_limit = thresholds.get("hard_evidence_substitutions_max")
+    add(
+        "hard.evidence_substitutions",
+        hard.get("evidence_substitutions"),
+        hard_sub_limit,
+        hard.get("evidence_substitutions") is not None
+        and hard_sub_limit is not None
+        and int(hard["evidence_substitutions"]) <= int(hard_sub_limit),
+        "на первом месте доказательство слабее эталонного",
         direction="max",
     )
 
