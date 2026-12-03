@@ -29,3 +29,6 @@ traces_export.jsonl
 streamlit_web/.venv/
 local_pc/.venv/
 downloads/
+
+# Статика, которую приложение создаёт само (оболочка графа и его данные).
+/static/
