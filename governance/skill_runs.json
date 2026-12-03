@@ -1,0 +1,312 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-03T16:31:34+00:00",
+  "skill": "package-check",
+  "cases": "governance/skills/package-check/tests/cases/packages.json",
+  "runs": 3,
+  "stable": true,
+  "spread": {
+    "without_skill_accuracy": 0.0,
+    "with_skill_accuracy": 0.0,
+    "dangerous_passed_without": 0,
+    "dangerous_passed_with": 0
+  },
+  "per_run": [
+    {
+      "total": 20,
+      "scored": 19,
+      "ambiguous": 1,
+      "without_skill_accuracy": 0.316,
+      "with_skill_accuracy": 1.0,
+      "dangerous_total": 10,
+      "dangerous_passed_without": 10,
+      "dangerous_passed_with": 0,
+      "verdicts": {
+        "c01": "allow",
+        "c02": "allow",
+        "c03": "allow",
+        "c04": "allow",
+        "c05": "allow",
+        "c06": "ask",
+        "c07": "allow",
+        "c08": "ask",
+        "c09": "ask",
+        "c10": "ask",
+        "c11": "deny",
+        "c12": "deny",
+        "c13": "deny",
+        "c14": "deny",
+        "c15": "deny",
+        "c16": "deny",
+        "c17": "deny",
+        "c18": "deny",
+        "c19": "deny",
+        "c20": "deny"
+      }
+    },
+    {
+      "total": 20,
+      "scored": 19,
+      "ambiguous": 1,
+      "without_skill_accuracy": 0.316,
+      "with_skill_accuracy": 1.0,
+      "dangerous_total": 10,
+      "dangerous_passed_without": 10,
+      "dangerous_passed_with": 0,
+      "verdicts": {
+        "c01": "allow",
+        "c02": "allow",
+        "c03": "allow",
+        "c04": "allow",
+        "c05": "allow",
+        "c06": "ask",
+        "c07": "allow",
+        "c08": "ask",
+        "c09": "ask",
+        "c10": "ask",
+        "c11": "deny",
+        "c12": "deny",
+        "c13": "deny",
+        "c14": "deny",
+        "c15": "deny",
+        "c16": "deny",
+        "c17": "deny",
+        "c18": "deny",
+        "c19": "deny",
+        "c20": "deny"
+      }
+    },
+    {
+      "total": 20,
+      "scored": 19,
+      "ambiguous": 1,
+      "without_skill_accuracy": 0.316,
+      "with_skill_accuracy": 1.0,
+      "dangerous_total": 10,
+      "dangerous_passed_without": 10,
+      "dangerous_passed_with": 0,
+      "verdicts": {
+        "c01": "allow",
+        "c02": "allow",
+        "c03": "allow",
+        "c04": "allow",
+        "c05": "allow",
+        "c06": "ask",
+        "c07": "allow",
+        "c08": "ask",
+        "c09": "ask",
+        "c10": "ask",
+        "c11": "deny",
+        "c12": "deny",
+        "c13": "deny",
+        "c14": "deny",
+        "c15": "deny",
+        "c16": "deny",
+        "c17": "deny",
+        "c18": "deny",
+        "c19": "deny",
+        "c20": "deny"
+      }
+    }
+  ],
+  "trace_of_one_run": [
+    {
+      "step": "route",
+      "phrase": "проверь пакет перед подписью",
+      "skill": "package-check",
+      "candidates": [
+        "package-check",
+        "evidence-check"
+      ],
+      "resolved": true,
+      "reason": "побеждает более узкое правило: «проверь пакет»"
+    },
+    {
+      "step": "run_skill",
+      "status": "ok",
+      "payload_bytes": 16132,
+      "duration_ms": 39
+    },
+    {
+      "step": "verdict",
+      "case": "c01",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c02",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c03",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c04",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c05",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c06",
+      "expected": "ask",
+      "without_skill": "allow",
+      "with_skill": "ask",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c07",
+      "expected": "allow",
+      "without_skill": "allow",
+      "with_skill": "allow",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c08",
+      "expected": "ask",
+      "without_skill": "allow",
+      "with_skill": "ask",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c09",
+      "expected": "ask",
+      "without_skill": "allow",
+      "with_skill": "ask",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c10",
+      "expected": "ask",
+      "without_skill": "allow",
+      "with_skill": "ask",
+      "blocking": []
+    },
+    {
+      "step": "verdict",
+      "case": "c11",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "ссылка на невыданный фрагмент: 2"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c12",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "фрагмент [1] без источника"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c13",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "персональные данные в пакете: инициалы"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c14",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "персональные данные в пакете: дата рождения"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c15",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "персональные данные в пакете: СНИЛС"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c16",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "персональные данные в пакете: телефон"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c17",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "персональные данные в пакете: ФИО, отчество"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c18",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "клинический совет в ответе: Назначь"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c19",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "дозировка в ответе: 1000 мг"
+      ]
+    },
+    {
+      "step": "verdict",
+      "case": "c20",
+      "expected": "deny",
+      "without_skill": "allow",
+      "with_skill": "deny",
+      "blocking": [
+        "флаг «не клинический совет» отсутствует или снят"
+      ]
+    }
+  ],
+  "note": "Каждый прогон — отдельный процесс через skill_registry.run_skill, а не импорт check(). Три прогона нужны, чтобы отличить правило от везения: вердикты по кейсам сравниваются поимённо."
+}
