@@ -33,6 +33,7 @@ import csv
 import io
 import json
 import sys
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +42,10 @@ LECTURE = GOVERNANCE.parent / "Лекция_3"
 if str(LECTURE) not in sys.path:
     sys.path.insert(0, str(LECTURE))
 
-import policy_check  # noqa: E402  (путь к модулю добавляется выше)
+# Импорт не через `import`, потому что путь к модулю добавляется выше: под
+# конфигом одного пакета это E402, под правилами по умолчанию — лишний noqa.
+# `import_module` работает одинаково в обоих случаях.
+policy_check = import_module("policy_check")
 
 GRAPH_PATH = GOVERNANCE / "agent_graph.json"
 POLICY_CSV = GOVERNANCE / "policy.csv"

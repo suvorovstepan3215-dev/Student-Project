@@ -152,11 +152,25 @@ def test_mcp_tool_rejects_non_object():
         raise AssertionError("список должен отклоняться")
 
 
+def _load_mcp_client():
+    """Клиент по пути, а не по имени.
+
+    Имя `mcp_client` есть ещё в `practical2/`, и `AppTest` из соседнего набора
+    добавляет эту папку в `sys.path`. Тогда `import mcp_client` отдаёт чужой
+    модуль, и проверка падает не из-за MCP, а из-за порядка запуска тестов.
+    """
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "mcp_client.py"
+    spec = importlib.util.spec_from_file_location("lecture3_mcp_client", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_check_package_is_registered_over_stdio():
     import asyncio
 
-    import mcp_client
-
-    state = asyncio.run(mcp_client.fetch_demo_state())
+    state = asyncio.run(_load_mcp_client().fetch_demo_state())
     assert "check_package" in state["tool_names"]
     assert len(state["tool_names"]) >= 23
