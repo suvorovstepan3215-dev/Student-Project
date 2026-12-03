@@ -10,7 +10,6 @@
 проверял бы pytest, а не логику раннера.
 """
 
-import json
 import sys
 from pathlib import Path
 
