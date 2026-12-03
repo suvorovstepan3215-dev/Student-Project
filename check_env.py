@@ -8,7 +8,8 @@
 2. Куда смотрит модель и разрешена ли она политикой (локально — да, облако — только
    по явному флагу);
 3. Есть ли данные: каталог, набор оценки, база, трассы;
-4. Можно ли запускать тесты без сети и без модели.
+4. Можно ли запускать тесты без сети и без модели;
+5. Тот ли это Python: запущен ли `check_env.py` из `.venv`, а не системным.
 
 Код возврата: 0 — можно работать, 1 — есть блокирующая проблема. Молча
 «предупредить и продолжить» здесь нельзя: на защите первым делом запускают
@@ -128,6 +129,44 @@ def check_model() -> dict[str, Any]:
     }
 
 
+def check_interpreter() -> dict[str, Any]:
+    """Тот ли Python запущен: из `.venv` репозитория, а не системный.
+
+    Зачем отдельная проверка. `'.venv' is not recognized` в `cmd` и
+    `ModuleNotFoundError: streamlit` — это одна и та же ошибка: человек
+    запускает не тот интерпретатор. Сообщение «пакет не установлен» уводит к
+    `pip install`, хотя зависимости уже стоят в окружении, а команда взята не
+    та. Поэтому сначала отвечаем на вопрос «кто я», а уже потом «чего нет».
+    """
+    executable = Path(sys.executable)
+    expected = (ROOT / ".venv").resolve()
+    # Сравнивать надо sys.prefix, а не путь к исполняемому файлу: в linux-venv
+    # `.venv/bin/python` — симлинк на системный, и resolve() уводит наружу.
+    is_project_venv = expected.is_dir() and Path(sys.prefix).resolve() == expected
+    inside_venv = sys.prefix != getattr(sys, "base_prefix", sys.prefix)
+    if sys.platform == "win32":
+        path = r".venv\Scripts\python.exe"
+    else:
+        path = ".venv/bin/python"
+    if is_project_venv:
+        return {
+            "name": "интерпретатор",
+            "ok": True,
+            "detail": f"окружение проекта: {executable}",
+            "hint": "",
+        }
+    where = "системный Python" if not inside_venv else "чужое окружение"
+    return {
+        "name": "интерпретатор",
+        "ok": False,
+        "detail": f"{where}: {executable}",
+        "hint": (
+            f"Запускайте из окружения проекта: {path} check_env.py — "
+            "иначе проверка увидит не те пакеты, с которыми вы работаете"
+        ),
+    }
+
+
 def check_data_files() -> list[dict[str, Any]]:
     """Данные и артефакты: без них запуск бессмысленен, но сеть не нужна."""
     targets = [
@@ -165,8 +204,24 @@ def check_tests() -> dict[str, Any]:
     }
 
 
+def _next_commands() -> list[str]:
+    """Команды «что дальше» в синтаксисе той системы, где их будут выполнять.
+
+    README уже разводит `cmd` и Linux, а вывод `check_env` раньше всегда
+    печатал `.venv/bin/python`-стиль. На Windows это давало ровно ту ошибку,
+    из-за которой файл и запускают: `'.venv' is not recognized`.
+    """
+    python = r".venv\Scripts\python.exe" if sys.platform == "win32" else ".venv/bin/python"
+    return [
+        f'{python} run.py "метформин первая линия при сахарном диабете 2 типа"',
+        f"{python} run_eval.py",
+        f"{python} -m streamlit run app.py",
+        f"{python} -m pytest -q",
+    ]
+
+
 def collect() -> dict[str, Any]:
-    checks: list[dict[str, Any]] = [check_python(), *check_packages()]
+    checks: list[dict[str, Any]] = [check_interpreter(), check_python(), *check_packages()]
     model = check_model()
     checks.append(model)
     checks.extend(check_data_files())
@@ -177,12 +232,7 @@ def collect() -> dict[str, Any]:
         "checks": checks,
         "blocking": [item["name"] for item in blocking],
         "model": model,
-        "next": [
-            'python run.py "метформин первая линия при сахарном диабете 2 типа"',
-            "python run_eval.py",
-            "streamlit run ui/app.py",
-            "python -m pytest -q",
-        ],
+        "next": _next_commands(),
     }
 
 

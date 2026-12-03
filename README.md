@@ -23,6 +23,12 @@
 
 Требуется Python 3.11 или новее и доступ в интернет для установки библиотек и живого поиска.
 
+Номер версии в командах (`py -3.12`) — это пример, а не требование. Подставьте ту,
+которая установлена: `py --list` печатает доступные, `py -3.11 -m venv .venv`
+работает так же, как `py -3.12`. Если `py` не знает запрошенную версию, он
+ответит `Requested Python version (3.12) not installed` — это не поломка
+проекта, а несовпадение с вашей установкой.
+
 ### Если не помните, где лежит папка (Windows CMD)
 
 Откройте `cmd.exe` (Win+R → `cmd` → Enter). Первым делом полезно включить
@@ -120,7 +126,24 @@ py -3.12 -m venv .venv
 
 ### Если что-то не запускается (Windows CMD)
 
-Три ошибки, которые встречаются чаще остальных, и что каждая значит.
+Четыре ошибки, которые встречаются чаще остальных, и что каждая значит.
+
+**`'.venv' is not recognized as an internal or external command`.** В `cmd`
+попала команда из Linux/macOS. В `cmd` нет пути `.venv/bin/python`: разделитель —
+обратная косая черта, а исполняемые файлы окружения лежат в `Scripts`, не в `bin`.
+Сравните, что вы вставили, с таблицей:
+
+| Система | Окружение создаётся | Запуск Python из окружения |
+|---|---|---|
+| Windows `cmd` | `py -3.12 -m venv .venv` | `.venv\Scripts\python.exe` |
+| Windows PowerShell | `py -3.12 -m venv .venv` | `.\.venv\Scripts\python.exe` |
+| Linux / macOS | `python3 -m venv .venv` | `.venv/bin/python` |
+
+То же касается `python3`: в Windows пусковик называется `py`, а `python3`
+обычно не существует. Признак ошибки — `'.venv' is not recognized`,
+`'python3' is not recognized` или `The system cannot find the path specified`.
+Правильный блок для `cmd` целиком приведён выше в разделе «Windows CMD — с нуля»;
+создавать окружение повторно после неудачных попыток не нужно.
 
 **`'python' is not recognized`.** Python не установлен или не попал в `PATH`.
 Проверьте, что он есть, и запускайте через `py` — этот пусковик ставится вместе
@@ -163,7 +186,10 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe check_env.py
 ```
 
-Код возврата `0` — можно работать; `1` — есть блокирующая проблема, и `check_env`
+Первая строка вывода — **интерпретатор**: каким Python запущена проверка. Если
+там написано «системный Python», значит команда взята не та, и все следующие
+«пакет не найден» относятся к другому Python, а не к вашему окружению. Код
+возврата `0` — можно работать; `1` — есть блокирующая проблема, и `check_env`
 называет её в последней строке.
 
 ### Windows PowerShell
@@ -500,7 +526,7 @@ python run.py "метформин при снижении СКФ"           # в
 python run.py "..." --json                           # то же машинно-читаемо
 python run_eval.py                                   # поиск, отказ, обезличивание, сравнение с базой
 streamlit run ui/app.py                              # экран врача (или ./run_ui.sh)
-python -m pytest -q                                  # 1039 тестов без сети и без модели
+python -m pytest -q                                  # 1066 тестов без сети и без модели
 python tools/run_all_tests.py                        # 1132: оба набора, одним кодом возврата
 ```
 
@@ -525,7 +551,7 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | `run_eval.py` | поиск, отказ, обезличивание, сравнение с базой без модели | `run_eval.py` |
 | `ui/app.py`, экран врача | пакет агента рядом с базовым пакетом, запись после подписи | `ui/app.py` |
 | `P0042_BASE_URL` / `P0042_MODEL` | поддерживаются наравне с `LLM_*`, адрес проверяется на локальность | `Лекция_3/llm_client.py` |
-| 1039 тестов без сети | сеть и модель не нужны | `Лекция_3/tests`, `tests` |
+| 1066 тестов без сети | сеть и модель не нужны | `Лекция_3/tests`, `tests` |
 
 **Модель по умолчанию локальная.** Адрес `http://localhost:11434/v1` (Ollama) или vLLM/llama.cpp;
 облачный адрес требует явного разрешения (`LLM_ALLOW_REMOTE=1`) и в политике стоит как `ask`.
@@ -542,7 +568,7 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | Скиллы | `governance/skills/*/SKILL.md`, `triggers.json` (10/10 фраз на скилл) | `skills.trigger_accuracy = 1.000` в harness |
 | Контракты передачи | `governance/contracts/package.schema.json`, `lab_card.schema.json` | `test_handoff.py` (19 тестов) |
 | Трасса одного случая | `governance/trace/P-0042-signed.jsonl` (одна строка на шаг) | `test_trace_is_one_json_line_per_step` |
-| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 1039 тестов, 29 атак |
+| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 1066 тестов, 29 атак |
 | Опасности и матрица | `governance/hazards.md` (22), `trace_matrix.csv` (22 строки) | `trace_matrix.py` сверяет каждую ссылку с живым тестом |
 | Оценка на наборах | `run_eval.py`, `evalsets/retrieval_hard.json`, `Лекция_3/eval_hard.py` | два набора: насыщенный и сложный (MRR, отказ, подмена доказательства) |
 | Готовность к пилоту | `governance/release.yaml`, `RUNBOOK.md`, `ui/app.py` | `release_gate.py`, `test_doctor_ui.py` |

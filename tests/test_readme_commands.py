@@ -15,6 +15,8 @@
 """
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,17 +100,79 @@ def test_entry_points_the_readme_relies_on_exist(relative):
     assert (ROOT / relative).exists(), relative
 
 
-def test_documented_test_count_matches_the_suite():
-    """Число тестов в README совпадает с фактическим.
+def _collected_test_count() -> int:
+    """Сколько тестов реально собирается из корня — без запуска и без сети.
 
-    Устаревшее число («730 тестов») читается как небрежность: непонятно, что
-    ещё в документе не обновили. Тест держит его честным.
+    `--collect-only` занимает около двух секунд, потому что импорт модулей не
+    выполняет сетевых вызовов; ради честного числа это приемлемая цена.
+    """
+    completed = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q"],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    match = re.search(r"(\d+) tests? collected", completed.stdout)
+    assert match, completed.stdout[-2000:]
+    return int(match.group(1))
+
+
+def test_documented_test_count_matches_the_suite():
+    """Число тестов в README совпадает с фактическим — числом, а не порядком.
+
+    Раньше здесь проверялось только «больше тысячи» и «не 730». Этого мало:
+    README обещал 1039 тестов, когда их было 1058, и тест молчал. Проверяющий
+    читает число как обязательство, поэтому сверка идёт с живым сбором тестов.
     """
     text = README.read_text(encoding="utf-8")
-    counts = {int(value) for value in re.findall(r"(\d{3,4}) тест", text)}
-    assert counts, "README не называет число тестов"
-    # Допускаем два числа: набор Лекция_3 и полный прогон с practical2.
-    assert any(count >= 1000 for count in counts), counts
-    assert not [count for count in counts if 700 <= count < 900], (
-        f"в README осталось устаревшее число тестов: {sorted(counts)}"
+    documented = {int(value) for value in re.findall(r"(\d{3,4}) тест", text)}
+    assert documented, "README не называет число тестов"
+    actual = _collected_test_count()
+    wrong = sorted(value for value in documented if value != actual)
+    assert wrong == [], (
+        f"README называет {wrong} тестов, а собирается {actual}: "
+        "обновите число в трёх местах таблицы запуска"
     )
+
+
+def test_windows_commands_do_not_mix_in_shell_syntax():
+    """Windows-блоки README не содержат синтаксиса Linux: `bin`, `python3`.
+
+    Реальная поломка: человек в `cmd` выполнил `.venv/bin/python` из
+    linux-раздела и получил `'.venv' is not recognized`. README был прав в
+    обоих разделах по отдельности — и бесполезен для того, кто их перепутал.
+    Поэтому проверяется не наличие верных команд, а отсутствие чужих в
+    `bat`/`powershell`-блоках.
+    """
+    text = README.read_text(encoding="utf-8")
+    blocks = re.findall(r"```(bat|powershell)\n(.*?)```", text, re.DOTALL)
+    assert blocks, "в README не осталось Windows-блоков"
+    broken = []
+    for language, body in blocks:
+        for line in body.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if ".venv/bin/" in stripped:
+                broken.append((language, stripped))
+            if re.search(r"(?<!\w)python3\s", stripped):
+                broken.append((language, stripped))
+    assert broken == [], (
+        "в Windows-блоке README команда из Linux/macOS: "
+        f"{broken}. Нужно .venv\\Scripts\\python.exe и py -3.x"
+    )
+
+
+def test_readme_explains_the_mixed_shell_symptom():
+    """Симптом `.venv is not recognized` назван в README дословно.
+
+    Ошибку ищут поиском по тексту сообщения, а не по слову «окружение».
+    """
+    text = README.read_text(encoding="utf-8")
+    assert "is not recognized" in text
+    table_rows = re.findall(r"^\|\s*Windows `cmd`.*$", text, re.MULTILINE)
+    assert table_rows, "нет таблицы соответствия команд для трёх систем"
+    assert all(".venv\\Scripts\\python.exe" in row for row in table_rows), table_rows
