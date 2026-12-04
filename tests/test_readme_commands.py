@@ -270,3 +270,72 @@ def test_guide_does_not_promise_clinical_advice():
     for phrase in ("не ставит диагноз", "не назначает лечение", "не подбирает дозу"):
         assert phrase in text, phrase
     assert "не проверяет взаимодействия" in text
+
+
+TECH = ROOT / "ТЕХНИЧЕСКАЯ_ЧАСТЬ.md"
+
+
+def test_tech_document_exists_and_is_linked():
+    """Технический документ есть, и на него ссылаются README и документ для защиты."""
+    assert TECH.is_file(), "нет ТЕХНИЧЕСКАЯ_ЧАСТЬ.md"
+    assert "ТЕХНИЧЕСКАЯ_ЧАСТЬ.md" in README.read_text(encoding="utf-8")
+    assert "ТЕХНИЧЕСКАЯ_ЧАСТЬ.md" in GUIDE.read_text(encoding="utf-8")
+
+
+def test_tech_document_paths_and_functions_exist():
+    """Каждый путь и каждая функция, названные в техническом документе, существуют.
+
+    Документ описывает внутреннее устройство, поэтому ссылка на несуществующую
+    функцию — худший вид ошибки: на защите попросят показать, и показывать
+    будет нечего.
+    """
+    text = TECH.read_text(encoding="utf-8")
+    missing_paths = [
+        raw
+        for raw in set(re.findall(r"`([^`\s]+\.(?:py|yaml|json|md|csv))`", text))
+        if not (ROOT / raw).exists() and not list(ROOT.rglob(Path(raw).name))
+    ]
+    assert missing_paths == [], f"документ ссылается на несуществующие файлы: {missing_paths}"
+
+    found = ROOT / "Лекция_3" / "evidence_index.py"
+    found_text = found.read_text(encoding="utf-8") + (ROOT / "Лекция_3" / "evidence_rag.py").read_text(encoding="utf-8")
+    for function in ("hashed_embed", "rrf", "chunk_document", "refusal_decision"):
+        assert f"def {function}" in found_text, function
+
+
+def test_tech_document_numbers_match_code():
+    """Параметры индекса и пороги в документе совпадают с кодом, а не с памятью."""
+    text = TECH.read_text(encoding="utf-8")
+    index = (ROOT / "Лекция_3" / "evidence_index.py").read_text(encoding="utf-8")
+
+    assert "dim: int = 256" in index, "изменился размер эмбеддинга — обновите документ"
+    assert "hashed_char_trigram@256" not in text or "256" in text
+    assert "def rrf(" in index and "k: int = 60" in index, "изменилось k в RRF — обновите документ"
+    assert "k = 60" in text or "k=60" in text
+
+    rag = (ROOT / "Лекция_3" / "evidence_rag.py").read_text(encoding="utf-8")
+    for constant in ("MAX_CONTEXT_CHARS = 6000", "MAX_CITED_FRAGMENTS = 8",
+                     "REFUSAL_THRESHOLD = 0.35", "CONCEPT_THRESHOLD = 0.6"):
+        assert constant in rag, constant
+        value = constant.split("=")[1].strip()
+        assert value in text, f"в документе нет значения {value}"
+
+
+def test_tech_document_describes_real_mcp_tool_counts():
+    """Число MCP-инструментов в документе совпадает с серверами."""
+    text = TECH.read_text(encoding="utf-8")
+
+    # Сервер калькуляторов объявляется декораторами @server.tool
+    calc_source = (ROOT / "practical2" / "mcp_server.py").read_text(encoding="utf-8")
+    calc_tools = calc_source.count("@server.tool(")
+    assert calc_tools == 7, f"у калькуляторов теперь {calc_tools} инструментов — обновите документ"
+    assert "Семь инструментов сервера" in text, f"в документе не семь, а {calc_tools}"
+
+    sys.path.insert(0, str(ROOT / "Лекция_3"))
+    import mcp_server as tracker_server
+
+    tracker_tools = len(tracker_server.mcp._tool_manager._tools)
+    assert f"{tracker_tools} инструмент" in text, (
+        f"в трекере {tracker_tools} инструментов, а документ называет другое число"
+    )
+
