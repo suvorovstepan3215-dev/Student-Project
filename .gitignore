@@ -32,3 +32,7 @@ downloads/
 
 # Статика, которую приложение создаёт само (оболочка графа и его данные).
 /static/
+
+# Локальная база справочника: собирается из evalsets/reference_corpus.json
+# командой `python tools/build_reference.py`. Это артефакт, а не исходник.
+governance/reference/

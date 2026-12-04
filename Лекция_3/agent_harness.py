@@ -293,6 +293,11 @@ class Run:
                         "decision": step.decision,
                         "status": step.status,
                         "arguments": step.arguments,
+                        # Результат нужен в строке, а не только в памяти: без него
+                        # по трассе нельзя понять, что именно вернул инструмент,
+                        # и «одна строка на оборот» перестаёт быть проверяемой.
+                        "result": step.result,
+                        "stop_reason": self.stop_reason if step.index == len(self.steps) else "",
                         "note": step.note,
                         "release": "2026.11-evidence-navigator-1",
                         "not_clinical_advice": True,
@@ -357,6 +362,29 @@ def _chart_write(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _mcp_call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Вызвать инструмент своего MCP-сервера по протоколу, а не импортом.
+
+    Разница принципиальная: импорт проверяет питон, а протокол — то, что клиент
+    действительно видит схему и вызывает инструмент. Требование «хост вызывает
+    инструменты из harness» без этого осталось бы словами.
+    """
+    from reference_chat import call_mcp
+
+    response = call_mcp(tool, arguments)
+    if not response.get("ok"):
+        raise RuntimeError(f"MCP-инструмент «{tool}»: {response.get('error') or 'ошибка'}")
+    return {"tool": tool, "source": response.get("source", "mcp:stdio"), "data": response.get("result")}
+
+
+def _mcp_egfr(arguments: dict[str, Any]) -> dict[str, Any]:
+    return _mcp_call("egfr_stage", arguments)
+
+
+def _mcp_search(arguments: dict[str, Any]) -> dict[str, Any]:
+    return _mcp_call("search_reference", arguments)
+
+
 REGISTRY: dict[str, Tool] = {
     "fhir_read": Tool(
         name="fhir_read",
@@ -397,6 +425,31 @@ REGISTRY: dict[str, Tool] = {
         ),
         handler=_chart_write,
         side_effect="chart",
+    ),
+    "egfr_stage": Tool(
+        name="egfr_stage",
+        description="Стадия ХБП по СКФ и пороги пересмотра дозы: числа из MCP-инструмента.",
+        schema=_require(
+            {"egfr_ml_min": {"type": "number", "minimum": 0, "maximum": 250}},
+            ["egfr_ml_min"],
+            "Стадия по СКФ",
+        ),
+        handler=_mcp_egfr,
+        side_effect="read",
+    ),
+    "search_reference": Tool(
+        name="search_reference",
+        description="Поиск по локальному справочнику: id, источник, год, версия и сходство.",
+        schema=_require(
+            {
+                "question": {"type": "string", "maxLength": 500},
+                "threshold": {"type": "number", "minimum": 0, "maximum": 0.95},
+            },
+            ["question"],
+            "Поиск по справочнику",
+        ),
+        handler=_mcp_search,
+        side_effect="read",
     ),
 }
 
@@ -497,8 +550,11 @@ def run_plan(
         except Exception as exc:  # noqa: BLE001 - падение инструмента не должно убивать трассу
             run.steps.append(Step(index, tool, arguments, decision, "error", note=f"{type(exc).__name__}: {exc}"))
             continue
+        # Хук после каждого чтения внешнего текста. Раньше проверка была только
+        # у `fhir_read`, то есть новый инструмент чтения прошёл бы мимо неё
+        # молча. Теперь условие — побочный эффект «чтение», а не имя инструмента.
         note = ""
-        if tool == "fhir_read":
+        if REGISTRY[tool].side_effect == "read":
             left = leaked_pii(result)
             note = "ПДн не найдены" if not left else f"остались ПДн: {', '.join(left)}"
         run.steps.append(Step(index, tool, arguments, decision, "ok", result, note))

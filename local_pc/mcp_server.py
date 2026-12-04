@@ -106,6 +106,11 @@ mcp = MCPServer(
 )
 
 
+# Инструменты справочника живут в `reference_chat`: тот же код строит индекс и
+# отвечает в интерфейсе. Второй экземпляр правила разошёлся бы с первым.
+from reference_chat import egfr_stage as _egfr_stage  # noqa: E402
+from reference_chat import search as _search_reference  # noqa: E402
+
 def _run(func, *args, **kwargs):
     """Вызвать сервисную функцию и перевести ValueError в ToolError."""
     try:
@@ -585,6 +590,90 @@ def check_package(
 ) -> dict:
     """Verify one package before the doctor signs it."""
     return _run(_check_package, package)
+
+
+@mcp.tool(
+    title="Стадия ХБП по СКФ",
+    description=(
+        "Определить стадию хронической болезни почек по значению СКФ и вернуть строку таблицы, "
+        "а также пороги пересмотра дозы и отмены метформина. Числа берутся из справочника, "
+        "модель их не считает и не пересказывает."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def egfr_stage(
+    egfr_ml_min: Annotated[
+        float,
+        Field(
+            ge=0,
+            le=250,
+            description="Расчётная СКФ в мл/мин/1,73 м2, например 38.5",
+        ),
+    ],
+) -> dict:
+    """Detached, read-only: stage + thresholds for one eGFR value."""
+    return _run(_egfr_stage, egfr_ml_min)
+
+
+@mcp.tool(
+    title="Поиск по справочнику",
+    description=(
+        "Найти близкие фрагменты учебного справочника по вопросу и вернуть их id, источник, год, "
+        "версию и сходство. Отозванные редакции в выдачу не попадают; их наличие можно проверить "
+        "флагом include_retired."
+    ),
+    annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False),
+)
+def search_reference(
+    question: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=500,
+            description="Вопрос по-русски, например: какая доза метформина при снижении СКФ",
+        ),
+    ],
+    threshold: Annotated[
+        float,
+        Field(
+            ge=0.0,
+            le=0.95,
+            description="Порог сходства; ниже него фрагмент не считается опорой",
+        ),
+    ] = 0.30,
+    include_retired: Annotated[
+        bool,
+        Field(description="Показать отозванные редакции — для демонстрации фильтра"),
+    ] = False,
+) -> dict:
+    """Read-only search over the local reference index."""
+    return _run(_search_reference, question, threshold=threshold, include_retired=include_retired)
+
+
+def close_schemas(server) -> list[str]:
+    """Закрыть схемы всех инструментов: `additionalProperties: false`.
+
+    Требование «схемы с additionalProperties: false» относится к тому, что видит
+    клиент в `tools/list`, а не к тому, что написано в питоне. FastMCP собирает
+    схему из аннотаций и поле не выставляет, поэтому оно проставляется здесь, на
+    сервере, а не в документации. Возвращается список имён: на защите проверка
+    «схемы закрыты» должна быть вызовом, а не утверждением.
+
+    `Parameter` — вложенные объекты: без закрытия во вложенной схеме клиент мог
+    передать лишнее поле внутрь аргумента и оно доходило до обработчика.
+    """
+    closed: list[str] = []
+    for name, tool in server._tool_manager._tools.items():
+        schema = tool.parameters
+        schema["additionalProperties"] = False
+        for spec in (schema.get("properties") or {}).values():
+            if isinstance(spec, dict) and spec.get("type") == "object":
+                spec["additionalProperties"] = False
+        closed.append(name)
+    return closed
+
+
+CLOSED_SCHEMAS = close_schemas(mcp)
 
 
 def main() -> None:
