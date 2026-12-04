@@ -23,14 +23,28 @@ PPTX = ROOT / "Презентация_Суворов_Степан.pptx"
 PDF = ROOT / "Презентация_Суворов_Степан.pdf"
 BUILDER = ROOT / "tools" / "presentation" / "build_deck.py"
 
-pytest.importorskip("pptx", reason="python-pptx нужен только для презентации")
-pymupdf = pytest.importorskip("pymupdf", reason="pymupdf нужен только для проверки PDF")
+def _require(*modules: str):
+    """Импортирует необязательные пакеты или пропускает тест.
+
+    Импорт внутри теста, а не на уровне модуля: модульный `importorskip`
+    убирает из счёта сразу все тесты файла, и задокументированное «сколько
+    тестов собирается» начинает зависеть от того, доставлены ли необязательные
+    пакеты. Счёт должен быть одинаковым на любой машине.
+    """
+    imported = []
+    for name in modules:
+        try:
+            imported.append(__import__(name))
+        except ImportError:
+            pytest.skip(f"{name} не установлен — проверка презентации недоступна")
+    return imported[0] if len(imported) == 1 else imported
 
 
 @pytest.fixture(scope="module")
 def built(tmp_path_factory):
     """Собирает оба файла заново во временный каталог: проверяем сборку, а не
     когда-то сохранённый артефакт."""
+    _require("pptx", "pymupdf", "reportlab")
     target = tmp_path_factory.mktemp("deck")
     pptx_path = target / "deck.pptx"
     pdf_path = target / "deck.pdf"
@@ -61,6 +75,8 @@ def test_pdf_has_the_same_pages_as_pptx(built):
     """Число страниц совпадает — форматы собраны из одного списка слайдов."""
     from pptx import Presentation
 
+    pymupdf = _require("pymupdf")
+
     pptx_path, pdf_path = built
     slides = len(Presentation(str(pptx_path)).slides)
     pages = pymupdf.open(str(pdf_path)).page_count
@@ -76,6 +92,7 @@ def test_pdf_keeps_russian_text(built):
     из PDF извлекаются знакомые слова слайдов.
     """
     _, pdf_path = built
+    pymupdf = _require("pymupdf")
     doc = pymupdf.open(str(pdf_path))
     text = " ".join(page.get_text() for page in doc)
     for word in ("Навигатор", "доказательств", "Суворов", "доказательств"):
@@ -105,6 +122,7 @@ def test_pdf_text_fits_inside_the_page(built):
     вправо.
     """
     _, pdf_path = built
+    pymupdf = _require("pymupdf")
     doc = pymupdf.open(str(pdf_path))
     width, height = doc[0].rect.width, doc[0].rect.height
     outside = []

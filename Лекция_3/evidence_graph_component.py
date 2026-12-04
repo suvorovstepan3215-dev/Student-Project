@@ -44,6 +44,10 @@ DATA_NAME = "data.json"
 
 STATIC_PREFIX = "app/static/evidence_graph/"
 
+# Адрес бандла внутри оболочки. Оболочка и бандл лежат в одном каталоге, поэтому
+# путь относительный: так он работает и на localhost, и за прокси, и с baseUrl.
+SHELL_BUNDLE = "bundle.js"
+
 
 def _asset_url(name: str, *, absolute: bool = False) -> str:
     """URL ассета внутри приложения.
@@ -90,7 +94,7 @@ def data_asset_name(graph_data: dict) -> str:
     return name
 
 
-def _shell_html(height: int) -> str:
+def _shell_html(height: int, bundle_size: int = 0) -> str:
     return f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -117,8 +121,12 @@ def _shell_html(height: int) -> str:
     fallback.textContent = 'Данные графа не переданы.';
     return;
   }}
+  // Адрес бандла — ОТНОСИТЕЛЬНЫЙ и считается от самой оболочки, а не от корня
+  // приложения. `app/static/evidence_graph/...` здесь давал 404: браузер
+  // склеивал его с адресом оболочки и получалось
+  // `/app/static/evidence_graph/app/static/evidence_graph/bundle.js`.
   Promise.all([
-    fetch('{_asset_url("bundle.js")}', {{ cache: 'force-cache' }}).then(function (r) {{
+    fetch('{SHELL_BUNDLE}?v={bundle_size}',  {{ cache: 'force-cache' }}).then(function (r) {{
       if (!r.ok) throw new Error('bundle ' + r.status);
       return r.text();
     }}),
@@ -151,12 +159,13 @@ def _shell_html(height: int) -> str:
 
 def _prepare_assets() -> str:
     """Создать оболочку, бандл и подкаталог с данными. Возвращает имя оболочки."""
-    _write_asset(BUNDLE_NAME, (STATIC_DIR / "evidence_graph_bundle.js").read_bytes())
+    bundle_bytes = (STATIC_DIR / "evidence_graph_bundle.js").read_bytes()
+    _write_asset(BUNDLE_NAME, bundle_bytes)
     # Данные лежат в подкаталоге: у Streamlit нет параметра пути, только имени
     # файла, поэтому «имя» — это `evidence_graph_data/data-<хеш>.json`.
     (ASSET_DIR / DATA_SUBDIR).mkdir(parents=True, exist_ok=True)
     shell = SHELL_NAME
-    _write_asset(shell, _shell_html(920).encode("utf-8"))
+    _write_asset(shell, _shell_html(920, len(bundle_bytes)).encode("utf-8"))
     return shell
 
 
