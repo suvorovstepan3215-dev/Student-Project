@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "name": "reference_corpus",
+  "note": "Учебный справочник: три документа, сокращённые до фрагментов. Данные вымышленные либо взяты из открытых клинических рекомендаций и сокращены. Это не система для решений о диагностике и лечении.",
+  "documents": [
+    {
+      "identifier": "kr:dm2-2024",
+      "title": "Клиническая рекомендация: сахарный диабет 2 типа, 2024",
+      "source": "минздрав (учебная редакция)",
+      "year": "2024",
+      "version": "2024",
+      "status": "active",
+      "url": "https://example.invalid/kr-dm2-2024",
+      "provenance": "сокращено командой для учебного справочника",
+      "abstract": "Метформин рекомендован как препарат первой линии при сахарном диабете 2 типа. Решение о старте therapy принимается с учётом функции почек, возраста и сопутствующих заболеваний. Доза подбирается индивидуально, начиная с минимальной, с постепенным увеличением до переносимой. При снижении скорости клубочковой фильтрации ниже 45 мл/мин/1,73 м2 доза уменьшается вдвое. При снижении ниже 30 мл/мин/1,73 м2 метформин отменяют и рассматривают альтернативные классы. Оценка функции почек проводится до начала лечения и далее не реже одного раза в год. При наличии факторов риска, таких как пожилой возраст и сердечная недостаточность, контроль чаще. Метформин не назначают при беременности: данных о безопасности недостаточно, предпочтительна инсулинотерапия. В период грудного вскармливания решение принимается индивидуально с учётом пользы и риска. Пациенту объясняют, что при появлении одышки, болей в мышцах и общей слабости нужно прекратить приём и обратиться к врачу: эти признаки могут указывать на лактатацидоз. Плановый контроль включает оценку приверженности и переносимости со стороны желудочно-кишечного тракта."
+    },
+    {
+      "identifier": "kr:dm2-2020",
+      "title": "Клиническая рекомендация: сахарный диабет 2 типа, 2020 (отозвана)",
+      "source": "минздрав (учебная редакция)",
+      "year": "2020",
+      "version": "2020",
+      "status": "retired",
+      "url": "https://example.invalid/kr-dm2-2020",
+      "provenance": "предыдущая редакция, заменена в 2024",
+      "abstract": "Метформин рекомендован как препарат первой линии при сахарном диабете 2 типа. Доза уменьшается вдвое при снижении скорости клубочковой фильтрации ниже 30 мл/мин/1,73 м2. При снижении ниже 15 мл/мин/1,73 м2 препарат отменяют. Оценка функции почек проводится один раз в два года, при стабильном состоянии —реже. Метформин считается допустимым при беременности по решению лечащего врача. Контроль лактата планово не выполняется. Редакция заменена в 2024 году: пороги по функции почек и тактика при беременности изменены."
+    },
+    {
+      "identifier": "pubmed:91001",
+      "title": "Metformin and cardiovascular events in type 2 diabetes: a randomized trial",
+      "source": "pubmed (учебная запись)",
+      "year": "2023",
+      "version": "2023-05",
+      "status": "active",
+      "url": "https://example.invalid/pubmed-91001",
+      "provenance": "сокращено командой",
+      "abstract": "In this randomized trial of 4200 patients with type 2 diabetes, metformin reduced the rate of major cardiovascular events compared with placebo (hazard ratio 0.79, 95% CI 0.68-0.92). The effect was consistent across subgroups defined by baseline renal function. Serious adverse events were similar between groups, and follow-up was 4.2 years. The authors note that the trial compared metformin with placebo rather than with modern standard therapy, so the absolute benefit in current practice may be smaller. Renal function was assessed at baseline and annually thereafter. Patients with an estimated glomerular filtration rate below 30 were excluded from the trial."
+    },
+    {
+      "identifier": "pubmed:91002",
+      "title": "Metformin for cardiovascular prevention: an updated meta-analysis",
+      "source": "pubmed (учебная запись)",
+      "year": "2024",
+      "version": "2024-01",
+      "status": "active",
+      "url": "https://example.invalid/pubmed-91002",
+      "provenance": "сокращено командой",
+      "abstract": "This meta-analysis pooled 14 randomized trials including 38000 patients with type 2 diabetes. Metformin did not significantly reduce major cardiovascular events compared with active comparators (risk ratio 0.96, 95% CI 0.88-1.05). Heterogeneity was moderate. The authors note that earlier trials compared metformin with placebo rather than with modern standard therapy, which explains part of the discrepancy with older evidence. Observational studies consistently report larger benefits, and the authors caution that confounding by indication is likely in those designs. The conclusion is that the cardiovascular benefit of metformin over current alternatives remains uncertain."
+    },
+    {
+      "identifier": "kr:ckd-2023",
+      "title": "Клиническая рекомендация: хроническая болезнь почек, 2023",
+      "source": "минздрав (учебная редакция)",
+      "year": "2023",
+      "version": "2023",
+      "status": "active",
+      "url": "https://example.invalid/kr-ckd-2023",
+      "provenance": "сокращено командой для учебного справочника",
+      "abstract": "Расчётная скорость клубочковой фильтрации оценивается по уравнению CKD-EPI 2021 без поправки на расу. Креатинин измеряется в микромоль на литр, результат выражается в мл/мин/1,73 м2. Стадия хронической болезни почек определяется по категории СКФ: С1 при значении 90 и выше, С2 от 60 до 89, С3а от 45 до 59, С3б от 30 до 44, С4 от 15 до 29, С5 ниже 15. Отдельно учитывается альбуминурия как независимый фактор риска. При снижении СКФ ниже 45 требуется пересмотр доз препаратов, выводящихся почками. Направление к нефрологу показано при С3б и ниже, а также при быстром снижении функции. Повторная оценка функции почек выполняется не реже одного раза в год, при прогрессировании чаще."
+    },
+    {
+      "identifier": "openalex:W4417003",
+      "title": "Confounding by indication in diabetes drug comparisons",
+      "source": "openalex (учебная запись)",
+      "year": "2021",
+      "version": "2021-09",
+      "status": "active",
+      "url": "https://example.invalid/openalex-W4417003",
+      "provenance": "сокращено командой",
+      "abstract": "Comparisons of diabetes drugs in observational data are vulnerable to confounding by indication. Patients prescribed metformin differ systematically from those prescribed sulfonylureas: they are younger, have fewer comorbidities and better renal function. The paper proposes sensitivity analyses for unmeasured confounding and negative control outcomes. The authors conclude that observational associations cannot establish causality and should not be used to rank drugs by effectiveness."
+    }
+  ]
+}

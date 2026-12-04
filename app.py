@@ -17,6 +17,12 @@ evidence_page = st.Page(
     icon="🔎",
     default=True,
 )
+reference_page = st.Page(
+    str(ROOT / "Лекция_3" / "reference_app.py"),
+    title="Справочный чат",
+    url_path="reference-chat",
+    icon="💬",
+)
 tracker_page = st.Page(
     str(ROOT / "Лекция_3" / "streamlit_app.py"),
     title="Трекер публикаций",
@@ -37,7 +43,7 @@ home_page = st.Page(
 
 navigation = st.navigation(
     {
-        "Медицинская информация": [home_page, evidence_page, tracker_page],
+        "Медицинская информация": [home_page, reference_page, evidence_page, tracker_page],
         "Клинические инструменты": [calculators_page],
     }
 )
