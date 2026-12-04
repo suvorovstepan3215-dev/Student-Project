@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "reference_corpus",
-  "note": "Учебный справочник: три документа, сокращённые до фрагментов. Данные вымышленные либо взяты из открытых клинических рекомендаций и сокращены. Это не система для решений о диагностике и лечении.",
+  "note": "Учебный справочник: три документа, сокращённые до фрагментов. Данные вымышленные либо взяты из открытых клинических рекомендаций и сокращены. Это не система для решений о диагностике и лечении. Три записи pubmed:31187887, pubmed:39160349, pubmed:38090422 — настоящие статьи, abstract скачан из PubMed.",
   "documents": [
     {
       "identifier": "kr:dm2-2024",
@@ -68,6 +68,39 @@
       "url": "https://example.invalid/openalex-W4417003",
       "provenance": "сокращено командой",
       "abstract": "Comparisons of diabetes drugs in observational data are vulnerable to confounding by indication. Patients prescribed metformin differ systematically from those prescribed sulfonylureas: they are younger, have fewer comorbidities and better renal function. The paper proposes sensitivity analyses for unmeasured confounding and negative control outcomes. The authors conclude that observational associations cannot establish causality and should not be used to rank drugs by effectiveness."
+    },
+    {
+      "identifier": "pubmed:31187887",
+      "title": "Metformin: time to review its role and safety in chronic kidney disease",
+      "source": "pubmed (Med J Aust, реальная запись)",
+      "year": "2019",
+      "version": "2019-07",
+      "status": "active",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/31187887/",
+      "provenance": "abstract скачан из PubMed E-utilities (efetch), текст без изменений",
+      "abstract": "Metformin is recommended as first-line therapy for type 2 diabetes because of its safety, low cost and potential cardiovascular benefits. The use of metformin was previously restricted in people with chronic kidney disease (CKD), a condition that commonly coexists with diabetes, due to concerns over drug accumulation and metformin-associated lactic acidosis. There are limited data from observational studies and small randomised controlled trials to suggest that metformin, independent of its antihyperglycaemic effects, may be associated with lower risk of myocardial infarction, stroke and all-cause mortality in people with type 2 diabetes and CKD. Research into the risk of metformin-associated lactic acidosis in CKD has previously been limited and conflicting, resulting in significant variation across international guidelines on the safe prescribing and dosing of metformin at different stages of renal impairment. Present-day large scale cohort studies now provide supporting evidence for the safe use of metformin in mild to moderate renal impairment (estimated glomerular filtration rate 30-60 mL/min/1.73m2). However, prescribing metformin in people with severe renal impairment (eGFR below 30 mL/min/1.73m2) remains a controversial issue. Due to observed increased risk of lactic acidosis and all-cause mortality in people with type 2 diabetes and severe renal impairment, it is generally recommended that metformin is discontinued if renal function falls below this level or during acute renal deterioration."
+    },
+    {
+      "identifier": "pubmed:39160349",
+      "title": "Modeling Metformin and Dapagliflozin Pharmacokinetics in Chronic Kidney Disease",
+      "source": "pubmed (AAPS J, реальная запись)",
+      "year": "2024",
+      "version": "2024-08",
+      "status": "active",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/39160349/",
+      "provenance": "abstract скачан из PubMed E-utilities (efetch), текст без изменений",
+      "abstract": "Chronic kidney disease (CKD) is a complication of diabetes that affects circulating drug concentrations and elimination of drugs from the body. Multiple drugs may be prescribed for treatment of diabetes and co-morbidities, and CKD complicates the pharmacotherapy selection and dosing regimen. Characterizing variations in renal drug clearance using models requires large clinical datasets that are costly and time-consuming to collect. We propose a flexible approach to incorporate impaired renal clearance in pharmacokinetic models using descriptive statistics and secondary data with mechanistic models and pharmacokinetic first principles. Probability density functions were generated for various drug clearance mechanisms based on the degree of renal impairment and used to estimate the total clearance starting from glomerular filtration for metformin and dapagliflozin. Metformin renal clearance decreased proportionally with a reduction in estimated glomerular filtration rate and estimated net tubular transport rates. Dapagliflozin total clearance varied little with renal impairment and decreased proportionally to reported non-renal clearance rates. Dose adjustment based on reduced clearance levels estimated correspondingly lower doses for metformin and dapagliflozin while maintaining desired dose exposure. Estimation of drug clearance rates using descriptive statistics and secondary data with mechanistic models and pharmacokinetic first principles improves modeling of CKD in diabetes and can guide treatment selection."
+    },
+    {
+      "identifier": "pubmed:38090422",
+      "title": "Metformin-Associated Lactic Acidosis in Individuals Without Chronic Kidney Disease on Therapeutic Dose",
+      "source": "pubmed (Cureus, реальная запись)",
+      "year": "2023",
+      "version": "2023-11",
+      "status": "active",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/38090422/",
+      "provenance": "abstract скачан из PubMed E-utilities (efetch), текст без изменений",
+      "abstract": "Metformin-associated lactic acidosis (MALA) is a severe side effect of metformin treatment. We encountered an exceedingly rare case of MALA in a patient taking metformin at recommended doses who had no risk factors except for advanced age. A 77-year-old male with a diagnosis of lactic acidosis was referred to our facility. He was taking 250 mg per day of metformin for diabetes. Although he had no pre-existing chronic kidney disease, he developed acute kidney injury upon admission, leading to the diagnosis of MALA based on the test results and history of metformin use. His lactic acidosis improved without extracorporeal treatment through metformin discontinuation and proper circulatory management. When encountering patients with unexplained lactic acidosis, it is important to consider MALA as part of the differential diagnosis and to confirm the patient's medication history. Specifically, when metformin use is identified, attention should be directed toward the potential for MALA."
     }
   ]
 }
