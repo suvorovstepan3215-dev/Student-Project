@@ -215,9 +215,13 @@ def test_graph_is_served_as_small_shell_with_separate_data_and_bundle(monkeypatc
     shell = (evidence_graph_component.ASSET_DIR / evidence_graph_component.SHELL_NAME).read_text(encoding="utf-8")
     bundle = (evidence_graph_component.ASSET_DIR / evidence_graph_component.BUNDLE_NAME).read_text(encoding="utf-8")
     assert "bundle.js" in shell
-    assert "evidence-graph-root" in shell
+    assert 'id="graph"' in shell and 'id="graph-wrap"' in shell
     assert '<script src="./evidence_graph_bundle.js"></script>' not in shell
-    assert len(shell) < 8_000, "оболочка разрослась — похоже, бандл снова вставлен внутрь"
+    # Порог поднят с 8 КБ до 24 КБ намеренно: оболочка теперь = разметка
+    # шаблона (~15 КБ, без неё бандл не стартует) + загрузчик (~2 КБ). Бандл
+    # (58 КБ) по-прежнему НЕ внутри: его тянут отдельным файлом.
+    assert len(shell) < 24_000, "оболочка разрослась — похоже, бандл снова вставлен внутрь"
+    assert len(shell) < len(bundle), "оболочка не должна быть больше самого бандла"
 
     # Всё, что нужно интерфейсу графа, живёт в статике, а не пропало.
     static_parts = shell + bundle + (evidence_graph_component.STATIC_DIR / "index.html").read_text(encoding="utf-8")
@@ -291,3 +295,55 @@ def test_shell_fetches_bundle_by_relative_url_that_resolves_next_to_it(monkeypat
     # Каталог данных запрашивается относительно оболочки и лежит внутри него.
     assert "evidence_graph_data/" in shell_html
     assert (evidence_graph_component.ASSET_DIR / evidence_graph_component.DATA_SUBDIR).is_dir()
+
+
+def test_shell_contains_every_element_the_bundle_looks_for():
+    """В оболочке iframe есть вся разметка, на которую рассчитывает бандл.
+
+    Здесь была причина «окошка нет, ошибки нет». Оболочка собиралась с нуля и
+    содержала только `#evidence-graph-root`, а бандл — это готовый интерфейс:
+    он сразу ищет `#graph`, `#graph-wrap`, `#graph-stats`, `#term-filters`,
+    `#type-filters`, `#node-search`, `#node-card`, `#details` и падает на первом
+    же обращении к отсутствующему узлу. Ошибка происходила внутри iframe:
+    Streamlit её не показывает, а загрузчик уже успевал убрать надпись
+    «Загружаем карту связей…». Снаружи это выглядело как пустое место.
+
+    Тест сверяет два списка: что запрашивает бандл и что есть в оболочке.
+    """
+    shell_html = evidence_graph_component._shell_html(920, bundle_size=12345)
+    bundle = (
+        evidence_graph_component.STATIC_DIR / "evidence_graph_bundle.js"
+    ).read_text(encoding="utf-8")
+
+    wanted = set(re.findall(r'getElementById\("([^"]+)"\)', bundle))
+    # Эти два узла бандл создаёт сам — требует их не от шаблона.
+    wanted -= {"evidence-graph-fallback", "focus-neighborhood"}
+    present = set(re.findall(r'id="([^"]+)"', shell_html))
+
+    missing = sorted(wanted - present)
+    assert missing == [], f"бандл ищет элементы, которых нет в оболочке: {missing}"
+
+
+def test_shell_startup_payload_is_base64_as_bundle_expects():
+    """Загрузчик кладёт данные в base64 — ровно в том виде, в каком их ждёт бандл.
+
+    Бандл читает `#evidence-graph-data` через `atob`. Если положить туда сырой
+    JSON, разбор падает на первом же не-ASCII символе (а весь текст графа —
+    русский), и карта снова не появляется.
+    """
+    shell_html = evidence_graph_component._shell_html(920, bundle_size=12345)
+    bundle = (
+        evidence_graph_component.STATIC_DIR / "evidence_graph_bundle.js"
+    ).read_text(encoding="utf-8")
+
+    assert "atob(" in bundle, "бандл перестал ждать base64 — проверка устарела"
+    assert "btoa(" in shell_html, "загрузчик не кодирует данные в base64"
+    assert "JSON.stringify(data)" in shell_html
+
+
+def test_shell_height_is_taken_from_the_call_not_hardcoded():
+    """Высота iframe задаётся снаружи: иначе граф обрезался бы на высоких экранах."""
+    short = evidence_graph_component._shell_html(690, bundle_size=1)
+    tall = evidence_graph_component._shell_html(920, bundle_size=1)
+    assert "min-height: 690px" in short
+    assert "min-height: 920px" in tall
