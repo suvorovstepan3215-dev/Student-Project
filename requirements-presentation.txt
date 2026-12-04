@@ -1,0 +1,4 @@
+# Только для пересборки презентации (tools/presentation/build_deck.py), приложению
+# эти пакеты не нужны — поэтому отдельный файл, а не основной requirements.txt.
+python-pptx==1.0.2
+reportlab==5.1.3

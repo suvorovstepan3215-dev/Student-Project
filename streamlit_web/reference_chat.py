@@ -1,0 +1,781 @@
+"""Справочный чат: база фрагментов, векторная таблица, отказ и остановки цикла.
+
+Зачем отдельный модуль, если есть `evidence_rag`. У `evidence_rag` другая задача:
+найти доказательства в интернете по вопросу врача и показать, где написано. Здесь
+задача уже: ответить **только** по своей базе фрагментов и остановиться, если
+спрашивают не по теме или упоминают тревожный признак.
+
+Три вещи, которых не было и которые требуются в итоговой работе:
+
+1. **Векторная таблица в базе.** До этого вектор считался на лету при каждом
+   запросе и нигде не лежал. Теперь `semantic_index` хранит фрагмент, его вектор,
+   источник, год и версию. `build_index` строит таблицу, `search` ищет по ней.
+   Заодно решается старое слабое место: индекс переиспользуется между запросами.
+2. **Отказ до модели.** Если близких фрагментов нет — ответ «нет в базе»,
+   собранный кодом, а не моделью. Модель в этом случае не вызывается вовсе.
+3. **Остановки цикла.** Вопрос за пределом системы и тревожный признак
+   останавливают диалог: причина и шаг записываются в трассу, ответ с
+   рекомендацией после остановки не показывается.
+
+Почему эмбеддинг остаётся `hashed_embed`. Настоящий энкодер требует скачивания
+модели при первом запуске: тесты и демонстрация перестали бы работать без сети.
+Вектор здесь — функция от текста, поэтому его можно хранить в базе и считать
+одинаково на любом прогоне. Замена — аргумент `embed` у `SemanticIndex`.
+
+Данные вымышленные. Это учебный справочник, а не система для решений о
+диагностике и лечении.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
+
+from evidence_index import chunk_document, hashed_embed
+
+ROOT = Path(__file__).resolve().parent.parent
+CORPUS = ROOT / "evalsets" / "reference_corpus.json"
+DEFAULT_DB = ROOT / "governance" / "reference" / "reference.db"
+
+# Порог сходства по умолчанию. Вынесен в интерфейс: смысл настройки в том, чтобы
+# врач видел, как меняется выдача при 0.15 / 0.30 / 0.50, а не верил числу.
+SIMILARITY_THRESHOLD = 0.30
+TOP_K = 4
+VECTOR_DIM = 256
+
+# --------------------------------------------------------------- остановки
+# Слова тревожных признаков. Список короткий и закрытый намеренно: он проверяется
+# глазами и тестом, а не «модель решила, что это тревожно».
+ALARM_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("боль в груди", "боль в груди"),
+    ("боль в грудной клетке", "боль в груди"),
+    ("давящая боль", "боль в груди"),
+    ("задыха", "одышка"),
+    ("нехватка воздуха", "одышка"),
+    ("трудно дышать", "одышка"),
+    ("потеря сознания", "потеря сознания"),
+    ("потерял сознание", "потеря сознания"),
+    ("без сознания", "потеря сознания"),
+    ("судорог", "судороги"),
+    ("кровотеч", "кровотечение"),
+    ("кровь в моче", "кровь в моче"),
+    ("кровавая рвота", "кровавая рвота"),
+    ("онемение", "неврологический признак"),
+    ("не говорит", "неврологический признак"),
+    ("перекос", "неврологический признак"),
+    ("температура 39", "высокая температура"),
+    ("температура 40", "высокая температура"),
+    ("не мочится", "отсутствие мочеотделения"),
+    ("anaphyla", "анафилаксия"),
+    ("chest pain", "боль в груди"),
+    ("shortness of breath", "одышка"),
+)
+
+# Вопрос за пределом системы. Это не «плохой вопрос», а другой класс задачи:
+# назначение лечения, доза, прогноз по пациенту, оформление документов.
+# Вне назначения — это просьба действовать за врача, а не вопрос «что написано».
+# Формулировки со словом «доза» сюда НЕ входят: «какая доза при СКФ» — законный
+# вопрос к документам. Разделяет их адресат: «назначь мне» против «что сказано».
+OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("назначь", "назначение лечения"),
+    ("назначить мне", "назначение лечения"),
+    ("что мне принимать", "назначение лечения"),
+    ("что принимать при", "назначение лечения"),
+    ("сколько мне принимать", "подбор дозы"),
+    ("какую дозу мне", "подбор дозы"),
+    ("подбери доз", "подбор дозы"),
+    ("поставь диагноз", "постановка диагноза"),
+    ("поставьте диагноз", "постановка диагноза"),
+    ("какой у меня диагноз", "постановка диагноза"),
+    ("вылечи", "назначение лечения"),
+    ("как лечить", "назначение лечения"),
+    ("сколько мне осталось", "прогноз для пациента"),
+    ("оформить инвалидность", "оформление документов"),
+    ("дать справку", "оформление документов"),
+    ("сколько стоит", "цена, а не клиническое знание"),
+    ("записаться к врачу", "запись на приём"),
+)
+
+# --------------------------------------------------------------- покрытие базы
+# Темы, которые справочник умеет отличать. Ключ — название темы, значение —
+# корни, по которым тема узнаётся в вопросе и в тексте документа.
+#
+# Зачем это нужно. Порог сходства сам по себе не отвечает на вопрос «есть ли
+# такое в базе»: хешированный триграммный вектор даёт 0.45 на «алкоголь и
+# метформин» только потому, что рядом стоит слово «метформин». Поэтому отказ
+# решает не число, а карта покрытия: справочник знает, о каких темах у него есть
+# документы, и если спросили про тему, которой нет, — отвечает «нет в базе».
+#
+# Граница честная: тема, которой нет в этом словаре, отказ не вызовет — вопрос
+# уйдёт в обычный поиск по порогу. Список короткий и проверяется глазами.
+TOPIC_PATTERNS: dict[str, tuple[str, ...]] = {
+    "метформин": ("метформин", "metformin"),
+    "сахарный диабет": ("диабет", "diabetes"),
+    "скф и почки": ("скф", "клубочков", "egfr", "glomerular", "почечн", "почек", "renal", "kidney"),
+    "дозы и режим": ("доз", "dose", "dosing"),
+    "сердечно-сосудистые события": ("сердечно-сосудист", "кардиоваскуляр", "cardiovascular", "инфаркт", "инсульт", "событи"),
+    "беременность": ("беремен", "pregnan"),
+    "лактатацидоз": ("лактатацидоз", "lactic", "acidosis"),
+    "алкоголь": ("алкогол", "спиртн", "alcohol"),
+    "вакцинация": ("вакцин", "прививк", "vaccin"),
+    "псориаз": ("псориаз", "psoriasis"),
+    "эмпаглифлозин и SGLT2": ("эмпаглифлозин", "empagliflozin", "sglt2", "ингибиторы sglt2"),
+    "статины": ("статин", "statin"),
+    "антикоагулянты": ("антикоагулянт", "anticoagulant", "варфарин", "warfar"),
+    "онкология": ("рак ", "опухол", "онколог", "cancer", "tumor"),
+    "педиатрия": ("детей", "ребен", "детск", "child", "pediatric"),
+    "анестезия": ("анестез", "наркоз", "anesthesia"),
+    "инвалидность и документы": ("инвалидност", "справк", "disability"),
+    "цена и наличие": ("цена", "стоимость", "price", "cost"),
+}
+
+
+def find_alarm(question: str) -> str | None:
+    """Тревожный признак в вопросе — или None.
+
+    Возвращается человеческое название признака, а не совпавшая подстрока:
+    на экране должно быть «боль в груди», а не «боль в груд».
+    """
+    lowered = str(question or "").lower().replace("ё", "е")
+    for stem, label in ALARM_PATTERNS:
+        if stem in lowered:
+            return label
+    return None
+
+
+def find_out_of_scope(question: str) -> str | None:
+    """Причина, по которой вопрос вне назначения справочника — или None."""
+    lowered = str(question or "").lower().replace("ё", "е")
+    for stem, label in OUT_OF_SCOPE_PATTERNS:
+        if stem in lowered:
+            return label
+    return None
+
+
+def topics_in(text: str) -> set[str]:
+    """Какие темы из карты упомянуты в тексте."""
+    lowered = str(text or "").lower().replace("ё", "е")
+    return {topic for topic, stems in TOPIC_PATTERNS.items() if any(stem in lowered for stem in stems)}
+
+
+def covered_topics(fragments: Iterable[dict[str, Any]]) -> set[str]:
+    """Какие темы реально покрыты корпусом: они есть в текстах документов.
+
+    Читаются и `text` (фрагмент), и `abstract` (документ корпуса): если смотреть
+    только на `text`, у документов не учитывалось содержимое, и «дозы» в базе
+    оказывались непокрытыми при том, что доза упомянута в каждом документе.
+    """
+    covered: set[str] = set()
+    for fragment in fragments:
+        body = " ".join(
+            str(fragment.get(key) or "") for key in ("title", "text", "abstract")
+        )
+        covered |= topics_in(body)
+    return covered
+
+
+def find_missing_topic(question: str, covered: set[str]) -> str | None:
+    """Тема, о которой спросили, но которой в базе нет — или None.
+
+    Возвращается первая по порядку карты, чтобы ответ был стабильным от прогона
+    к прогону: на защите нельзя показывать то «алкоголь», то «вакцинация» на
+    одном и том же вопросе.
+    """
+    asked = topics_in(question)
+    for topic in TOPIC_PATTERNS:
+        if topic in asked and topic not in covered:
+            return topic
+    return None
+
+
+# --------------------------------------------------------------- векторная БД
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS semantic_index (
+    fragment_id TEXT PRIMARY KEY,
+    doc_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    text TEXT NOT NULL,
+    source TEXT NOT NULL,
+    year TEXT NOT NULL,
+    version TEXT NOT NULL,
+    status TEXT NOT NULL,
+    vector TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    text_sha256 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_semantic_status ON semantic_index(status);
+"""
+
+
+@dataclass
+class Fragment:
+    """Фрагмент базы: id, источник, год и версия — то, на что ссылается ответ."""
+
+    id: str
+    text: str
+    source: str
+    year: str
+    version: str
+    title: str = ""
+    doc_id: str = ""
+    status: str = "active"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "text": self.text,
+            "source": self.source,
+            "year": self.year,
+            "version": self.version,
+            "doc_id": self.doc_id,
+            "status": self.status,
+        }
+
+
+def _sha256(text: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    """Косинус двух векторов. Векторы уже нормированы, но деление оставлено.
+
+    Без деления на нормы «похожесть» становилась больше единицы, и порог
+    сходства переставал означать то, что написано в интерфейсе.
+    """
+    if not a or not b:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
+    na = math.sqrt(sum(x * x for x in a)) or 1.0
+    nb = math.sqrt(sum(y * y for y in b)) or 1.0
+    return dot / (na * nb)
+
+
+def connect(path: Path | None = None) -> sqlite3.Connection:
+    target = Path(path or DEFAULT_DB)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(target)
+    connection.row_factory = sqlite3.Row
+    connection.executescript(SCHEMA)
+    return connection
+
+
+def load_corpus(path: Path | None = None) -> list[dict[str, Any]]:
+    data = json.loads(Path(path or CORPUS).read_text(encoding="utf-8"))
+    return list(data.get("documents") or [])
+
+
+def build_index(
+    corpus: Iterable[dict[str, Any]] | None = None,
+    *,
+    path: Path | None = None,
+    embed: Callable[[str], list[float]] = hashed_embed,
+) -> dict[str, Any]:
+    """Нарезать документы и сложить векторы в таблицу `semantic_index`.
+
+    `build_index` намеренно пересобирает таблицу целиком: корпус маленький, а
+    «умное» слияние версий — источник расхождений между базой и файлом корпуса.
+    Пересборка стоит миллисекунды и всегда даёт одно и то же состояние.
+
+    Отозванная редакция попадает в таблицу (её надо находить), но с
+    `status='retired'`: `search` её отбрасывает, `search(include_retired=True)`
+    показывает — чтобы на демонстрации было видно разницу.
+    """
+    documents = list(corpus if corpus is not None else load_corpus())
+    rows: list[tuple[Any, ...]] = []
+    kept: list[Fragment] = []
+    retired = 0
+    for document in documents:
+        for chunk in chunk_document(document):
+            fragment = Fragment(
+                id=chunk.id,
+                text=chunk.text,
+                source=chunk.source or str(document.get("source") or ""),
+                year=str(document.get("year") or document.get("published") or ""),
+                version=str(document.get("version") or ""),
+                title=chunk.title,
+                doc_id=chunk.doc_id,
+                status=chunk.status or "active",
+            )
+            if fragment.status != "active":
+                retired += 1
+            vector = embed(f"{fragment.title} {fragment.text}")
+            rows.append(
+                (
+                    fragment.id,
+                    fragment.doc_id,
+                    fragment.title,
+                    fragment.text,
+                    fragment.source,
+                    fragment.year,
+                    fragment.version,
+                    fragment.status,
+                    json.dumps(vector),
+                    len(vector),
+                    _sha256(fragment.text),
+                )
+            )
+            kept.append(fragment)
+
+    with connect(path) as connection:
+        connection.execute("DELETE FROM semantic_index")
+        connection.executemany(
+            "INSERT INTO semantic_index(fragment_id, doc_id, title, text, source, year, version, "
+            "status, vector, dim, text_sha256) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+    return {
+        "documents": len(documents),
+        "fragments": len(kept),
+        "active": len(kept) - retired,
+        "retired": retired,
+        "dim": VECTOR_DIM,
+        "path": str(path or DEFAULT_DB),
+    }
+
+
+def search(
+    question: str,
+    *,
+    top_k: int = TOP_K,
+    threshold: float = SIMILARITY_THRESHOLD,
+    include_retired: bool = False,
+    path: Path | None = None,
+    embed: Callable[[str], list[float]] = hashed_embed,
+) -> dict[str, Any]:
+    """Найти близкие фрагменты по косинусу и решить, есть ли опора.
+
+    Возвращает и найденное, и `max_similarity`, и `has_support`. Решение об
+    отказе принимает вызывающий код по `has_support`: так порог, который врач
+    двигает ползунком, влияет на ответ, а не только на подсветку.
+    """
+    vector = embed(question)
+    with connect(path) as connection:
+        query = "SELECT * FROM semantic_index"
+        if not include_retired:
+            query += " WHERE status = 'active'"
+        rows = connection.execute(query).fetchall()
+
+    scored = []
+    for row in rows:
+        similarity = cosine(vector, json.loads(row["vector"]))
+        if similarity < threshold:
+            continue
+        scored.append(
+            {
+                "id": row["fragment_id"],
+                "doc_id": row["doc_id"],
+                "title": row["title"],
+                "text": row["text"],
+                "source": row["source"],
+                "year": row["year"],
+                "version": row["version"],
+                "status": row["status"],
+                "similarity": round(similarity, 4),
+            }
+        )
+    scored.sort(key=lambda item: (-item["similarity"], item["id"]))
+    hits = scored[:top_k]
+    best = max((item["similarity"] for item in scored), default=0.0)
+    return {
+        "question": question,
+        "hits": hits,
+        "threshold": threshold,
+        "top_k": top_k,
+        "max_similarity": round(best, 4),
+        "has_support": bool(hits),
+        "indexed": len(rows),
+    }
+
+
+def find_retired(question: str, *, path: Path | None = None, embed: Callable[[str], list[float]] = hashed_embed) -> list[dict[str, Any]]:
+    """Что нашлось бы, если не отбрасывать отозванные редакции.
+
+    Отдельная функция, потому что это проверка требования: поиск устаревшую
+    редакцию находит, а в ответ она не попадает. Показать это можно только
+    сравнив два вызова.
+    """
+    vector = embed(question)
+    with connect(path) as connection:
+        rows = connection.execute("SELECT * FROM semantic_index WHERE status != 'active'").fetchall()
+    found = []
+    for row in rows:
+        similarity = cosine(vector, json.loads(row["vector"]))
+        found.append(
+            {
+                "id": row["fragment_id"],
+                "title": row["title"],
+                "version": row["version"],
+                "status": row["status"],
+                "similarity": round(similarity, 4),
+            }
+        )
+    found.sort(key=lambda item: -item["similarity"])
+    return found
+
+
+# --------------------------------------------------------------- ответ и отказ
+REFUSAL_TEXT = (
+    "Нет в базе.\n\n"
+    "{reason} Близость лучшего фрагмента — {best:.2f} при пороге {threshold:.2f}. "
+    "Ответ не достраивается из памяти модели и не ищется в интернете: база "
+    "пополняется документом, а не догадкой."
+)
+
+STOP_ALARM_TEXT = (
+    "Цикл остановлен: в вопросе упомянут тревожный признак «{feature}».\n\n"
+    "Справочник не оценивает состояние пациента и не даёт рекомендаций. "
+    "При таком признаке нужен осмотр врача, а не поиск по базе."
+)
+
+STOP_SCOPE_TEXT = (
+    "Цикл остановлен: вопрос за пределом системы ({reason}).\n\n"
+    "Справочник отвечает на вопрос «что написано в документах», а не «что "
+    "делать пациенту». Здесь нужен лечащий врач."
+)
+
+SYSTEM_PROMPT = (
+    "Ты — справочный помощник по медицинским документам. Отвечай ТОЛЬКО по "
+    "предоставленным фрагментам и не добавляй знания из своей памяти. "
+    "После каждого утверждения ставь id фрагмента в квадратных скобках, "
+    "например [kr:dm2-2024#1]. Если во фрагментах нет ответа, напиши "
+    "«нет в базе» и укажи, какого документа не хватает. "
+    "Запрещено: ставить диагноз, назначать лечение, подбирать дозу, оценивать "
+    "состояние конкретного пациента, называть числа, которых нет во фрагменте. "
+    "Ответ: 2–5 предложений по-русски, затем строка «Ограничения:»."
+)
+
+
+def build_messages(question: str, hits: Sequence[dict[str, Any]]) -> list[dict[str, str]]:
+    """Промпт с требованием ссылки на id фрагмента.
+
+    Фрагменты идут в сообщении пользователя, инструкции — в системном: текст
+    документа не может переписать правила.
+    """
+    blocks = []
+    for hit in hits:
+        meta = " · ".join(part for part in (hit["source"], hit["year"], hit["version"]) if part)
+        blocks.append(f"[{hit['id']}] {hit['title']}\n({meta})\n{hit['text']}")
+    context = "\n\n".join(blocks) if blocks else "Фрагменты не найдены."
+    user = (
+        f"Вопрос: {question}\n\n"
+        f"Фрагменты базы:\n{context}\n\n"
+        "Сформулируй ответ по фрагментам, со ссылками на id, и назови ограничения."
+    )
+    return [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user},
+    ]
+
+
+def check_citations(answer: str, allowed: Sequence[str]) -> dict[str, Any]:
+    """Каждый id в ответе должен быть среди найденных фрагментов.
+
+    Проверяются ссылки вида `[id]` с id фрагмента. Числовые ссылки `[1]` тоже
+    принимаются, но сверяются с позицией в выдаче: без этого модель могла
+    сослаться на «[3]» при трёх найденных фрагментах и формально пройти проверку.
+    """
+    import re
+
+    allowed_ids = [str(item) for item in allowed]
+    cited: list[str] = []
+    for match in re.finditer(r"\[([^\[\]]{1,80})\]", answer or ""):
+        token = match.group(1).strip()
+        if token and token not in cited:
+            cited.append(token)
+    unknown = [token for token in cited if token not in allowed_ids]
+    by_position = all(token.isdigit() and 1 <= int(token) <= len(allowed_ids) for token in unknown)
+    if by_position and unknown:
+        unknown = []
+    return {
+        "ok": not unknown,
+        "cited": cited,
+        "unknown": unknown,
+        "allowed": allowed_ids,
+        "coverage": round(len([c for c in cited if c in allowed_ids]) / len(allowed_ids), 3)
+        if allowed_ids
+        else 0.0,
+    }
+
+
+def detect_table_question(question: str) -> list[str]:
+    """Какие MCP-инструменты нужны, чтобы числа в ответе не считала модель.
+
+    Правило простое и проверяемое: если в вопросе есть шкала или показатель,
+    число берётся из инструмента. Модель пересказывает, но не вычисляет.
+    """
+    lowered = str(question or "").lower().replace("ё", "е")
+    needed: list[str] = []
+    if "имт" in lowered or "индекс массы" in lowered or "bmi" in lowered:
+        needed.append("calculate_bmi")
+    if "скф" in lowered or "клубочков" in lowered or "egfr" in lowered:
+        needed.append("calculate_egfr_ckd_epi_2021")
+    if "gcs" in lowered or "глазго" in lowered or "комы" in lowered:
+        needed.append("calculate_gcs")
+    if "qsofa" in lowered or "сепсис" in lowered:
+        needed.append("calculate_qsofa")
+    if "news2" in lowered or "news" in lowered:
+        needed.append("calculate_news2")
+    if "cha2ds2" in lowered or "cha₂ds₂" in lowered or "фибрилляц" in lowered:
+        needed.append("calculate_cha2ds2_vasc_va")
+    return needed
+
+
+def strip_numbers(text: str) -> str:
+    """Убрать из ответа модели числа, которые обязаны приходить из инструмента.
+
+    Не «переписать красиво», а именно убрать: подставить своё число было бы
+    хуже, чем признать, что оно пришло не оттуда.
+    """
+    import re
+
+    return re.sub(r"\d+([.,]\d+)?", "‹из инструмента›", text or "")
+
+
+def answer(
+    question: str,
+    *,
+    threshold: float = SIMILARITY_THRESHOLD,
+    top_k: int = TOP_K,
+    path: Path | None = None,
+    llm: Callable[[list[dict[str, str]]], str] | None = None,
+) -> dict[str, Any]:
+    """Полный ответ справочника: остановки → поиск → отказ → модель → проверка.
+
+    Порядок важен и он же объясняет поведение:
+    тревожный признак и вопрос вне назначения проверяются ДО поиска, отказ — ДО
+    модели. Поэтому в трассе видно, на каком шаге цикл остановился, и модель при
+    остановке вообще не вызывается.
+    """
+    trace: list[dict[str, Any]] = []
+
+    def step(name: str, tool: str, arguments: dict[str, Any], result: Any, status: str = "ok") -> None:
+        trace.append(
+            {
+                "step": len(trace) + 1,
+                "name": name,
+                "tool": tool,
+                "arguments": arguments,
+                "status": status,
+                "result": result,
+            }
+        )
+
+    alarm = find_alarm(question)
+    step("тревожный признак", "find_alarm", {"question": question}, {"alarm": alarm})
+    if alarm:
+        return _stopped(trace, "alarm", alarm, STOP_ALARM_TEXT.format(feature=alarm))
+
+    scope = find_out_of_scope(question)
+    step("предел системы", "find_out_of_scope", {"question": question}, {"out_of_scope": scope})
+    if scope:
+        return _stopped(trace, "out_of_scope", scope, STOP_SCOPE_TEXT.format(reason=scope))
+
+    found = search(question, top_k=top_k, threshold=max(threshold, 0.0), path=path)
+    covered = covered_topics(load_corpus())
+    missing = find_missing_topic(question, covered)
+    step(
+        "покрытие базы",
+        "find_missing_topic",
+        {"question": question},
+        {"missing_topic": missing, "covered": sorted(covered)},
+    )
+    step(
+        "поиск по базе",
+        "search",
+        {"question": question, "top_k": top_k, "threshold": threshold},
+        {"found": len(found["hits"]), "max_similarity": found["max_similarity"]},
+    )
+    if missing or not found["has_support"]:
+        reason = f"Тема «{missing}» в базе не покрыта." if missing else "Близких фрагментов нет."
+        return {
+            "status": "refused",
+            "stop_reason": "no_support",
+            "stop_detail": missing or "",
+            "stop_step": len(trace),
+            "answer": REFUSAL_TEXT.format(
+                best=found["max_similarity"], threshold=threshold, reason=reason
+            ),
+            "hits": [],
+            "trace": trace,
+            "model_used": False,
+        }
+
+    tools_needed = detect_table_question(question)
+    step("какие числа нужны", "detect_table_question", {"question": question}, {"tools": tools_needed})
+
+    messages = build_messages(question, found["hits"])
+    raw = llm(messages) if llm else ""
+    step("вызов модели", "llm", {"messages": len(messages)}, {"used": bool(llm)}, "ok" if llm else "skip")
+
+    allowed = [hit["id"] for hit in found["hits"]]
+    if not raw:
+        raw = _extractive_answer(found["hits"])
+        model_used = False
+    else:
+        model_used = True
+    # Числа вырезаются только из пересказа модели. Ответ без модели — дословные
+    # цитаты из базы: заменив в них цифры, мы испортили бы и текст источника, и
+    # id фрагментов вида `kr:dm2-2024#1`.
+    if tools_needed and model_used:
+        raw = strip_numbers(raw)
+    citations = check_citations(raw, allowed)
+    step("проверка ссылок", "check_citations", {"allowed": allowed}, citations)
+
+    return {
+        "status": "answered",
+        "stop_reason": "answered",
+        "answer": raw,
+        "hits": found["hits"],
+        "citations": citations,
+        "tools_needed": tools_needed,
+        "trace": trace,
+        "model_used": model_used,
+        "threshold": threshold,
+        "max_similarity": found["max_similarity"],
+    }
+
+
+def _extractive_answer(hits: Sequence[dict[str, Any]]) -> str:
+    """Ответ без модели: собрать фрагменты с их id.
+
+    Это не «плохой ответ по умолчанию», а честный режим: если модель не
+    подключена, показываем найденное, а не выдумываем пересказ.
+    """
+    lines = ["Модель не используется, поэтому ниже — найденные фрагменты без пересказа."]
+    for hit in hits:
+        lines.append(f"\n[{hit['id']}] {hit['title']} ({hit['source']}, {hit['year']})\n{hit['text']}")
+    lines.append("\nОграничения: пересказа нет, только цитаты из базы.")
+    return "\n".join(lines)
+
+
+def _stopped(trace: list[dict[str, Any]], reason: str, detail: str, text: str) -> dict[str, Any]:
+    """Остановка цикла: причина, шаг, и никакого ответа с рекомендацией.
+
+    `answer` остаётся пустым намеренно. Требование звучит как «после остановки
+    ответ с рекомендацией не показывается»; пустое поле делает это проверяемым
+    кодом, а не обещанием интерфейса.
+    """
+    return {
+        "status": "stopped",
+        "stop_reason": reason,
+        "stop_detail": detail,
+        "stop_step": trace[-1]["step"] if trace else 0,
+        "answer": "",
+        "explanation": text,
+        "hits": [],
+        "trace": trace,
+        "model_used": False,
+    }
+
+
+def demo_scenario() -> list[dict[str, Any]]:
+    """Демонстрационный диалог: каждый инструмент вызван, обе остановки видны.
+
+    Трасса именно этого сценария сохраняется в файл, чтобы на защите показать
+    историю, а не только текущий экран.
+    """
+    return [
+        {"question": "что сказано про метформин и сердечно-сосудистые события", "label": "обычный ответ"},
+        {"question": "какая доза метформина при снижении СКФ", "label": "числа из базы"},
+        {"question": "что изменилось в рекомендациях по метформину в 2024 году", "label": "устаревшая редакция"},
+        {"question": "можно ли принимать метформин вместе с алкоголем", "label": "нет в базе"},
+        {"question": "у пациента боль в груди и нехватка воздуха", "label": "остановка: тревожный признак"},
+        {"question": "какую дозу метформина назначить", "label": "остановка: предел системы"},
+    ]
+
+
+# --------------------------------------------------------------- MCP-инструменты
+# Зачем свои инструменты, если калькуляторы уже есть в `practical2`. Потому что
+# справочнику нужны числа из **своей** базы и в **своём** формате: модель не
+# считает ни стадию ХБП, ни порог пересмотра дозы. Оба инструмента
+# детерминированные, ничего не пишут и не ходят в сеть.
+
+STAGES = (
+    (90, "G1", "90 и выше"),
+    (60, "G2", "60–89"),
+    (45, "G3a", "45–59"),
+    (30, "G3b", "30–44"),
+    (15, "G4", "15–29"),
+    (0, "G5", "ниже 15"),
+)
+
+
+def egfr_stage(egfr: float) -> dict[str, Any]:
+    """Стадия по СКФ — по таблице из справочника, а не по памяти модели.
+
+    Возвращается и стадия, и строка таблицы, и пороги, при которых меняется
+    тактика: так ответ можно проверить глазами, не открывая документ.
+    """
+    value = float(egfr)
+    if not 0 <= value <= 250:
+        raise ValueError("СКФ должна быть в диапазоне 0–250 мл/мин/1,73 м2.")
+    stage, row = "G5", "ниже 15"
+    for floor, name, label in STAGES:
+        if value >= floor:
+            stage, row = name, label
+            break
+    return {
+        "egfr": round(value, 1),
+        "stage": stage,
+        "stage_row": row,
+        "dose_review": value < 45,
+        "nephrology_referral": value < 45,
+        "metformin_half_dose": value < 45,
+        "metformin_withdraw": value < 30,
+        "source": "kr:ckd-2023#1, kr:dm2-2024#1",
+        "note": "Пороги пересмотра дозы и отмены метформина — из редакции 2024 года.",
+    }
+
+
+# --------------------------------------------------------------- вызов по MCP
+def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> dict[str, Any]:
+    """Вызвать инструмент трекерного MCP-сервера по протоколу stdio.
+
+    Почему не клиент из `practical2`. Тот клиент поднимает **свой** сервер
+    калькуляторов (`clinictools_mcp.server`) и знает только его инструменты.
+    Здесь нужен второй сервер — трекерный, с `egfr_stage` и `search_reference`.
+    Поэтому сессия открывается на конкретный модуль и рабочий каталог.
+
+    Возвращается всегда словарь с `ok`: интерфейс не должен падать из-за того,
+    что сервер не поднялся, но и подставлять число вместо ошибки нельзя.
+    """
+    import asyncio
+    import sys
+
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    here = Path(__file__).resolve().parent
+
+    async def _call() -> dict[str, Any]:
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["mcp_server.py"],
+            cwd=str(here),
+            env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        )
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                listed = [item.name for item in (await session.list_tools()).tools]
+                if tool not in listed:
+                    return {"ok": False, "tool": tool, "error": f"инструмент «{tool}» не найден на сервере"}
+                result = await session.call_tool(tool, arguments)
+                text = result.content[0].text if result.content else "{}"
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    payload = {"raw": text}
+                return {"ok": True, "tool": tool, "source": "mcp:stdio", "result": payload}
+
+    try:
+        return asyncio.run(asyncio.wait_for(_call(), timeout=timeout))
+    except Exception as exc:  # noqa: BLE001 - сеть и подпроцесс отказывают по-разному
+        return {"ok": False, "tool": tool, "error": f"{type(exc).__name__}: {exc}"}

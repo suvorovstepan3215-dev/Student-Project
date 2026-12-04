@@ -12,8 +12,13 @@
 
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
+from reportlab.lib.colors import Color
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
 
 INK = RGBColor(0x14, 0x21, 0x2B)
 MUTED = RGBColor(0x5B, 0x6B, 0x77)
@@ -41,8 +46,9 @@ def blank(prs):
 
 
 def rect(slide, x, y, w, h, fill=None, line=None):
-    from pptx.enum.shapes import MSO_SHAPE
-
+    """Прямоугольник в дюймах. Один и тот же вызов рисует и pptx, и PDF:
+    у PDF-слайда add_shape принимает любую «фигуру» и всё равно рисует
+    прямоугольник — других фигур в макете нет."""
     shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     shape.shadow.inherit = False
     if fill is None:
@@ -97,7 +103,11 @@ def header(slide, title, kicker=None, number=None):
 
 
 def notes(slide, content):
-    slide.notes_slide.notes_text_frame.text = content
+    """Заметки докладчика. В pptx — отдельная панель, в PDF не переносятся:
+    там notes_slide нет, и заметки молча пропускаются."""
+    notes_slide = getattr(slide, "notes_slide", None)
+    if notes_slide is not None:
+        notes_slide.notes_text_frame.text = content
 
 
 # ─────────────────────────────────────────────────────────────── 1. титул
@@ -656,21 +666,431 @@ def slide_limits(prs):
     return s
 
 
-def build(path: str) -> None:
+SLIDES = (
+    slide_title,
+    slide_problem,
+    slide_product,
+    slide_arch,
+    slide_rag,
+    slide_refusal,
+    slide_prompt,
+    slide_mcp,
+    slide_numbers,
+    slide_safety,
+    slide_limits,
+)
+
+
+def build(path: str) -> int:
+    """Собирает pptx. Возвращает число страниц — для проверки из теста."""
     prs = new_deck()
-    slide_title(prs)
-    slide_problem(prs)
-    slide_product(prs)
-    slide_arch(prs)
-    slide_rag(prs)
-    slide_refusal(prs)
-    slide_prompt(prs)
-    slide_mcp(prs)
-    slide_numbers(prs)
-    slide_safety(prs)
-    slide_limits(prs)
+    for make in SLIDES:
+        make(prs)
     prs.save(path)
     print(f"сохранено: {path} · слайдов: {len(prs.slides)}")
+    return len(prs.slides)
+
+
+# ─────────────────────────────────────────────────────────── экспорт в PDF
+# Зачем второй формат: pptx открывается только там, где есть PowerPoint, и
+# вёрстка зависит от шрифтов машины. PDF открывается везде, выглядит одинаково
+# и весит в разы меньше — им и показывать. Собирается тем же кодом слайдов.
+
+PDF_W, PDF_H = 960, 540   # 16:9: те же 13,33 × 7,5 дюйма в масштабе 72 dpi
+PT = 72.0                 # дюйм pptx → пункты PDF (1 дюйм = 72 pt)
+EMU_PER_INCH = 914400     # Inches() из python-pptx возвращает EMU, не дюймы
+LINE_SPACING = 1.32       # межстрочный интервал как доля кегля
+
+FONT_DIRS = ("/usr/share/fonts/truetype/dejavu/", "C:/Windows/Fonts/", "/Library/Fonts/")
+FONT_FILES = {
+    "sans": "DejaVuSans.ttf",
+    "sans-bold": "DejaVuSans-Bold.ttf",
+    "mono": "DejaVuSansMono.ttf",
+    "mono-bold": "DejaVuSansMono-Bold.ttf",
+}
+# В Windows DejaVu может отсутствовать — берём близкие по метрикам системные.
+WINDOWS_FALLBACK = {
+    "sans": "segoeui.ttf",
+    "sans-bold": "segoeuib.ttf",
+    "mono": "consola.ttf",
+    "mono-bold": "consolab.ttf",
+}
+
+
+def _register_fonts() -> dict:
+    """Регистрирует в reportlab шрифты с кириллицей и возвращает их имена.
+
+    Без TTF-шрифта reportlab рисует кириллицу пустыми квадратами, поэтому
+    отсутствие шрифта — ошибка сборки, а не молчаливый дефект PDF.
+    """
+    from pathlib import Path
+
+    found = {}
+    for key, filename in FONT_FILES.items():
+        for directory in FONT_DIRS:
+            for name in (filename, WINDOWS_FALLBACK[key]):
+                path = Path(directory) / name
+                if path.exists():
+                    found[key] = str(path)
+                    break
+            if key in found:
+                break
+
+    if "sans" not in found or "sans-bold" not in found:
+        raise RuntimeError(
+            "не найден шрифт с кириллицей: нужен DejaVu (fonts-dejavu-core) "
+            "или Segoe UI. Без него PDF выйдет с пустыми квадратами."
+        )
+
+    registry = {}
+    for key, path in found.items():
+        name = f"deck-{key}"
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, path))
+        registry[key] = name
+    # Курсив в макете не используется; если встретится — уводим на базовый.
+    registry["sans-italic"] = registry["sans"]
+    registry["sans-bold-italic"] = registry["sans-bold"]
+    return registry
+
+
+def _color(value):
+    """RGBColor из pptx → Color из reportlab."""
+    return Color(value[0] / 255, value[1] / 255, value[2] / 255)
+
+
+class _PdfStyle:
+    """Оформление фигуры (заливка или обводка) в терминах python-pptx.
+
+    Код rect() пишет в стиль так же, как в pptx: `shape.fill.solid()`,
+    `shape.fill.fore_color.rgb = цвет`. Здесь те же вызовы складывают цвет в
+    состояние фигуры, а рисует она уже по готовому состоянию.
+    """
+
+    def __init__(self, shape, target):
+        self.shape = shape
+        self.target = target  # "fill" или "line"
+
+    @property
+    def fill(self):
+        """`shape.line.fill.background()` — «линии нет»."""
+        return self
+
+    # методы, которые есть у pptx и которые нам не нужны
+    def background(self):
+        return self
+
+    def solid(self):
+        return self
+
+    @property
+    def fore_color(self):
+        return self
+
+    @property
+    def color(self):
+        return self
+
+    @property
+    def rgb(self):
+        return self.shape.state[self.target]
+
+    @rgb.setter
+    def rgb(self, value):
+        self.shape.state[self.target] = value
+
+    @property
+    def width(self):
+        return self.shape.state["line_width"]
+
+    @width.setter
+    def width(self, value):
+        # из pptx приходит Pt(0.75) — это EMU (9525), а не пункты: без
+        # перевода в pt линия толщиной 9525 pt залила бы всю страницу
+        self.shape.state["line_width"] = float(getattr(value, "pt", value) or 0)
+
+
+class _PdfShape:
+    """Прямоугольник из pptx-разметки, нарисованный в PDF."""
+
+    def __init__(self, slide, x, y, w, h):
+        # дюймы → пункты: дальше всё считается в одной единице (pt)
+        self.slide = slide
+        self.x, self.y, self.w, self.h = x * PT, y * PT, w * PT, h * PT
+        self.state = {"fill": None, "line": None, "line_width": 0.75}
+        # shadow.inherit = False — у PDF теней нет вовсе
+        self.shadow = self
+
+    @property
+    def fill(self):
+        return _PdfStyle(self, "fill")
+
+    @property
+    def line(self):
+        return _PdfStyle(self, "line")
+
+    @property
+    def inherit(self):
+        return True
+
+    @inherit.setter
+    def inherit(self, _value):
+        pass
+
+    def draw(self):
+        pdf = self.slide.pdf
+        # pptx считает от левого верхнего угла, PDF — от левого нижнего
+        x = self.x
+        y = PDF_H - (self.y + self.h)
+        w, h = self.w, self.h
+        fill = self.state["fill"]
+        line = self.state["line"]
+        if fill is not None:
+            pdf.setFillColor(_color(fill))
+            pdf.rect(x, y, w, h, stroke=0, fill=1)
+        if line is not None:
+            pdf.setStrokeColor(_color(line))
+            pdf.setLineWidth(max(0.8, self.state["line_width"]))
+            pdf.rect(x, y, w, h, stroke=1, fill=0)
+
+
+class _PdfPara:
+    def __init__(self):
+        self.runs = []
+        self.alignment = PP_ALIGN.LEFT
+        self._space_after = 0.0
+
+    @property
+    def space_after(self):
+        return self._space_after
+
+    @space_after.setter
+    def space_after(self, value):
+        # сюда приходит Pt(6) из python-pptx — это EMU, а не пункты
+        self._space_after = float(getattr(value, "pt", value) or 0)
+
+    def add_run(self):
+        run = _PdfRun()
+        self.runs.append(run)
+        return run
+
+
+class _PdfRun:
+    """Кусок текста с оформлением — как run в python-pptx."""
+
+    def __init__(self):
+        self.text = ""
+        self.size = 12.0
+        self.bold = False
+        self.name = ""
+        self.color = None
+
+    @property
+    def font(self):
+        return _PdfFont(self)
+
+    @property
+    def color_setter(self):
+        return self
+
+    @property
+    def rgb(self):
+        return self.color
+
+    @rgb.setter
+    def rgb(self, value):
+        self.color = value
+
+
+class _PdfFont:
+    """`run.font.color.rgb = ...` и `run.font.size/bold/name` в терминах PDF."""
+
+    def __init__(self, run):
+        self.run = run
+
+    @property
+    def color(self):
+        return self.run
+
+    @property
+    def size(self):
+        return self.run.size
+
+    @size.setter
+    def size(self, value):
+        # Pt(...) — это EMU; .pt отдаёт пункты, обычное число тоже пункты
+        self.run.size = float(getattr(value, "pt", value) or 0)
+
+    @property
+    def bold(self):
+        return self.run.bold
+
+    @bold.setter
+    def bold(self, value):
+        self.run.bold = bool(value)
+
+    @property
+    def name(self):
+        return self.run.name
+
+    @name.setter
+    def name(self, value):
+        self.run.name = str(value)
+
+
+class _PdfFrame:
+    def __init__(self, box):
+        self.box = box
+        self.paragraphs = [_PdfPara()]
+        self.word_wrap = True
+        self.vertical_anchor = MSO_ANCHOR.TOP
+        # поля в pptx по умолчанию 0,1 дюйма; в слайдах они обнуляются
+        self.margin_left = self.margin_right = self.margin_top = self.margin_bottom = 0
+
+    def add_paragraph(self):
+        para = _PdfPara()
+        self.paragraphs.append(para)
+        return para
+
+    def render(self):
+        """Раскладывает параграфы сверху вниз, переносит строки по ширине рамки."""
+        slide = self.box.slide
+        pdf = slide.pdf
+        y = self.box.y  # верх рамки, координаты PDF считаются сверху вниз
+        for para in self.paragraphs:
+            for run in para.runs:
+                if not run.text:
+                    continue
+                key = "mono" if run.name == MONO else "sans"
+                key += "-bold" if run.bold else ""
+                font = slide.fonts.get(key) or slide.fonts["sans"]
+                size = run.size
+                pdf.setFont(font, size)
+                pdf.setFillColor(_color(run.color or INK))
+                for chunk in _wrap(run.text, font, size, self.box.w):
+                    width = pdfmetrics.stringWidth(chunk, font, size)
+                    if para.alignment == PP_ALIGN.RIGHT:
+                        pdf.drawString(self.box.x + self.box.w - width, PDF_H - y - size, chunk)
+                    elif para.alignment == PP_ALIGN.CENTER:
+                        pdf.drawString(self.box.x + (self.box.w - width) / 2, PDF_H - y - size, chunk)
+                    else:
+                        pdf.drawString(self.box.x, PDF_H - y - size, chunk)
+                    y += size * LINE_SPACING
+            y += para.space_after
+
+
+def _wrap(text, font, size, max_width):
+    """Перенос по словам под ширину рамки. Явные \n — жёсткий перенос."""
+    lines = []
+    for raw in str(text).split("\n"):
+        current = ""
+        for word in raw.split(" "):
+            candidate = f"{current} {word}" if current else word
+            if not current or pdfmetrics.stringWidth(candidate, font, size) <= max_width:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines
+
+
+class _PdfText:
+    """Текстовое поле pptx, отрисованное в PDF."""
+
+    def __init__(self, slide, x, y, w, h):
+        self.slide = slide
+        # дюймы → пункты, как и у фигур: ширина рамки сразу в pt
+        self.x, self.y, self.w, self.h = x * PT, y * PT, w * PT, h * PT
+        self.frame = _PdfFrame(self)
+
+    @property
+    def text_frame(self):
+        return self.frame
+
+    @property
+    def has_text_frame(self):
+        return True
+
+
+class _PdfSlide:
+    """Слайд, который вместо pptx-объектов копит объекты PDF.
+
+    Нужен, чтобы общие rect/text и функции slide_* писали в PDF тем же кодом,
+    что и в pptx: иначе каждый слайд пришлось бы вести в двух версиях, и
+    форматы начали бы расходиться.
+    """
+
+    def __init__(self, fonts):
+        self.pdf = None
+        self.fonts = fonts
+        self.objects = []
+
+    @property
+    def shapes(self):
+        """`slide.shapes.add_shape(...)` как в pptx: методы те же, что ниже."""
+        return self
+
+    def add_shape(self, _kind, left, top, width, height):
+        # Inches() → EMU; переводим в дюймы, дальше всё считается в дюймах
+        shape = _PdfShape(self, float(left) / EMU_PER_INCH, float(top) / EMU_PER_INCH,
+                          float(width) / EMU_PER_INCH, float(height) / EMU_PER_INCH)
+        self.objects.append(shape)
+        return shape
+
+    def add_textbox(self, left, top, width, height):
+        box = _PdfText(self, float(left) / EMU_PER_INCH, float(top) / EMU_PER_INCH,
+                       float(width) / EMU_PER_INCH, float(height) / EMU_PER_INCH)
+        self.objects.append(box)
+        return box
+
+
+class _PdfSlideList(list):
+    """Список слайдов с методом add_slide — как prs.slides у python-pptx."""
+
+    def __init__(self, fonts):
+        super().__init__()
+        self.fonts = fonts
+
+    def add_slide(self, _layout=None):
+        slide = _PdfSlide(self.fonts)
+        self.append(slide)
+        return slide
+
+
+class _PdfDeck:
+    """Вместо Presentation(): тот же `prs.slides.add_slide(...)`, но в PDF."""
+
+    def __init__(self, fonts):
+        self.slides = _PdfSlideList(fonts)
+        self.slide_layouts = (None,) * 7  # в pptx индекс 6 — пустой макет
+
+
+def build_pdf(pdf_path: str) -> int:
+    """Собирает те же 11 слайдов в PDF. Заметки докладчика в PDF не попадают.
+
+    Возвращает число страниц — для проверки из теста, что формат не отстал.
+    """
+    deck = _PdfDeck(_register_fonts())
+    for make in SLIDES:
+        make(deck)
+
+    pdf = canvas.Canvas(pdf_path, pagesize=(PDF_W, PDF_H))
+    pdf.setTitle("Навигатор медицинских доказательств — Суворов Степан")
+    pdf.setAuthor("Суворов Степан")
+    for slide in deck.slides:
+        slide.pdf = pdf
+        # сначала подложки и линии, потом текст — иначе панели закроют буквы
+        for obj in slide.objects:
+            if isinstance(obj, _PdfShape):
+                obj.draw()
+        for obj in slide.objects:
+            if isinstance(obj, _PdfText):
+                obj.frame.render()
+        pdf.showPage()
+    pdf.save()
+    print(f"сохранено: {pdf_path} · страниц: {len(deck.slides)}")
+    return len(deck.slides)
 
 
 if __name__ == "__main__":
@@ -678,3 +1098,4 @@ if __name__ == "__main__":
 
     root = Path(__file__).resolve().parents[2]
     build(str(root / "Презентация_Суворов_Степан.pptx"))
+    build_pdf(str(root / "Презентация_Суворов_Степан.pdf"))
