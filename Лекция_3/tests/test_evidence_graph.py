@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -240,3 +241,53 @@ def test_graph_is_served_as_small_shell_with_separate_data_and_bundle(monkeypatc
     assert "ForceGraph3D" not in static_parts and "THREE" not in static_parts
     assert calls["height"] == 760
     evidence_graph_component.invalidate()
+
+
+def test_shell_fetches_bundle_by_relative_url_that_resolves_next_to_it(monkeypatch):
+    """Оболочка берёт бандл по адресу, который после склейки с её URL существует.
+
+    Здесь был живой дефект: в оболочке стояло `app/static/evidence_graph/bundle.js`,
+    а оболочка сама отдаётся по `/app/static/evidence_graph/shell.html`. Браузер
+    склеивает адреса, и запрос уходил на
+    `/app/static/evidence_graph/app/static/evidence_graph/bundle.js` — 404 и
+    надпись «Не удалось показать карту связей: bundle 404». В тесте не было
+    ничего про этот адрес, поэтому поломка прошла проверки: тест смотрел на
+    еслиrame и на содержимое файлов, но не на то, куда реально пойдёт fetch.
+
+    Проверяем именно склейку: берём адрес оболочки из `st.iframe`, вытаскиваем
+    путь из `fetch(...)` и разрешаем его относительно оболочки — как браузер.
+    """
+    from urllib.parse import urljoin
+
+    calls = {}
+    monkeypatch.setattr(
+        evidence_graph_component.st,
+        "iframe",
+        lambda src, **kwargs: calls.update(src=src, **kwargs),
+    )
+    evidence_graph_component.evidence_graph(build_demo_evidence_graph())
+
+    shell_src = calls["src"]
+    shell_url = f"http://localhost:8501{shell_src}"
+    shell_html = (evidence_graph_component.ASSET_DIR / evidence_graph_component.SHELL_NAME).read_text(
+        encoding="utf-8"
+    )
+
+    # Все адреса из fetch('...') в оболочке.
+    fetched = re.findall(r"fetch\('([^']+)'", shell_html)
+    assert fetched, "в оболочке не нашлось ни одного fetch — проверять нечего"
+
+    for raw in fetched:
+        # Внутри оболочки путь для данных склеивается в рантайме; статическую
+        # часть до плюса проверяем отдельно.
+        if "' +" in raw or raw.endswith("/"):
+            continue
+        resolved = urljoin(shell_url, raw).replace("http://localhost:8501", "").split("?")[0]
+        expected = f"/app/static/evidence_graph/{raw.split('?')[0]}"
+        assert resolved == expected, f"адрес {raw!r} разрешается в {resolved}, а файл лежит в {expected}"
+        # Двойного префикса быть не должно — именно он давал 404.
+        assert "/app/static/evidence_graph/app/static" not in resolved
+
+    # Каталог данных запрашивается относительно оболочки и лежит внутри него.
+    assert "evidence_graph_data/" in shell_html
+    assert (evidence_graph_component.ASSET_DIR / evidence_graph_component.DATA_SUBDIR).is_dir()
