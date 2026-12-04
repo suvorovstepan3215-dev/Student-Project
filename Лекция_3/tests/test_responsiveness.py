@@ -39,15 +39,22 @@ COMPONENT = Path(evidence_graph_component.__file__)
 
 
 def test_iframe_shell_is_small_and_does_not_embed_the_bundle():
-    """В iframe уходит загрузчик, а не бандл d3: иначе 76 КБ на каждый клик."""
+    """В iframe уходит разметка и загрузчик, а бандл d3 — отдельным файлом.
+
+    Порог 24 КБ, а не 8 КБ: разметка интерфейса графа (15 КБ) обязана быть в
+    оболочке — бандл ищет её узлы и без неё падает молча. Внутрь не должен
+    попадать именно бандл (58 КБ): его тянут отдельным запросом и кешируют.
+    """
     evidence_graph_component.invalidate()
     try:
         shell_name = evidence_graph_component._prepare_assets()
         shell = (evidence_graph_component.ASSET_DIR / shell_name).read_text(encoding="utf-8")
         bundle_size = (evidence_graph_component.STATIC_DIR / "evidence_graph_bundle.js").stat().st_size
-        assert len(shell.encode("utf-8")) < 8_000, (
+        assert len(shell.encode("utf-8")) < 24_000, (
             f"оболочка {len(shell.encode('utf-8'))} байт — похоже, бандл снова вставлен внутрь"
         )
+        assert len(shell.encode("utf-8")) < bundle_size, "оболочка не должна быть больше бандла"
+        bundle_size = (evidence_graph_component.STATIC_DIR / "evidence_graph_bundle.js").stat().st_size
         assert bundle_size > 20_000, "бандл не найден — тест проверяет не то"
         assert "fetch(" in shell, "оболочка должна подгружать бандл сама"
     finally:

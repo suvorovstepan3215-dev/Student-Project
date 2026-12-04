@@ -95,65 +95,84 @@ def data_asset_name(graph_data: dict) -> str:
 
 
 def _shell_html(height: int, bundle_size: int = 0) -> str:
-    return f"""<!doctype html>
-<html lang="ru">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-  html, body {{ margin: 0; padding: 0; height: 100%; background: transparent; }}
-  #evidence-graph-root {{ height: {height}px; }}
-  #evidence-graph-fallback {{
-    font: 14px/1.5 system-ui, sans-serif; color: #3F3A33;
-    padding: 16px; }}
-</style>
-</head>
-<body>
-<div id="evidence-graph-root"></div>
-<div id="evidence-graph-fallback">Загружаем карту связей…</div>
+    """Собрать оболочку iframe из статического шаблона графа.
+
+    Почему не «свой маленький HTML» (так было раньше и это не работало).
+    Бандл — это не библиотека с функцией запуска, а готовый интерфейс: он
+    находит в документе `#graph`, `#graph-wrap`, `#graph-stats`, `#term-filters`,
+    `#type-filters`, `#node-search`, `#node-card`, `#details` и строит карту
+    внутри них. Та разметка целиком лежит в `evidence_graph_static/index.html`.
+    Оболочка же содержала только `#evidence-graph-root`, поэтому бандл падал на
+    первом же `replaceChildren` у несуществующего узла — молча, без текста на
+    экране, и окошко графа оставалось пустым.
+
+    Теперь разметка берётся из шаблона как есть, а меняется в ней только две
+    вещи: `<script src>` заменяется на загрузчик (бандл и данные тянутся
+    отдельными файлами и кешируются) и подставляется высота.
+    """
+    template = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    # Бандл грузим сами: нужен контроль над кешем и порядком «данные → бандл».
+    assert '<script src="./evidence_graph_bundle.js"></script>' in template
+    template = template.replace(
+        '<script src="./evidence_graph_bundle.js"></script>', _LOADER_SCRIPT
+    )
+    # Высота задаётся снаружи: iframe в Streamlit растягивается под неё.
+    template = template.replace(
+        "min-height: 690px;", f"min-height: {height}px;"
+    )
+    template = template.replace(
+        "__BUNDLE__", f"{SHELL_BUNDLE}?v={bundle_size}"
+    )
+    return template
+
+
+# Загрузчик вместо `<script src>`: сначала данные отдельным файлом, потом бандл.
+# Порядок важен: бандл читает `#evidence-graph-data` сразу при запуске.
+_LOADER_SCRIPT = """
 <script>
-(function () {{
-  var root = document.getElementById('evidence-graph-root');
-  var fallback = document.getElementById('evidence-graph-fallback');
+(function () {
+  var fallback = document.createElement('div');
+  fallback.id = 'evidence-graph-fallback';
+  fallback.style.font = '14px/1.5 system-ui, sans-serif';
+  fallback.style.padding = '16px';
+  fallback.textContent = 'Загружаем карту связей…';
+  document.body.appendChild(fallback);
+
   var params = new URLSearchParams(window.location.search);
   var dataName = params.get('data');
-  if (!dataName) {{
+  if (!dataName) {
     fallback.textContent = 'Данные графа не переданы.';
     return;
-  }}
-  // Адрес бандла — ОТНОСИТЕЛЬНЫЙ и считается от самой оболочки, а не от корня
-  // приложения. `app/static/evidence_graph/...` здесь давал 404: браузер
-  // склеивал его с адресом оболочки и получалось
-  // `/app/static/evidence_graph/app/static/evidence_graph/bundle.js`.
+  }
+  // Адреса относительные и считаются от самой оболочки: абсолютный путь
+  // `app/static/...` внутри оболочки давал 404 (браузер склеивал его с её
+  // адресом).
   Promise.all([
-    fetch('{SHELL_BUNDLE}?v={bundle_size}',  {{ cache: 'force-cache' }}).then(function (r) {{
+    fetch('__BUNDLE__', { cache: 'force-cache' }).then(function (r) {
       if (!r.ok) throw new Error('bundle ' + r.status);
       return r.text();
-    }}),
-    fetch('evidence_graph_data/' + encodeURIComponent(dataName), {{ cache: 'force-cache' }})
-      .then(function (r) {{
+    }),
+    fetch('evidence_graph_data/' + encodeURIComponent(dataName), { cache: 'force-cache' })
+      .then(function (r) {
         if (!r.ok) throw new Error('data ' + r.status);
         return r.json();
-      }})
-  ]).then(function (parts) {{
+      })
+  ]).then(function (parts) {
     var bundle = parts[0];
     var data = parts[1];
-    var payload = document.createElement('div');
-    payload.id = 'evidence-graph-data';
-    payload.hidden = true;
-    payload.textContent = JSON.stringify(data);
-    document.body.appendChild(payload);
-    fallback.remove();
+    var payload = document.getElementById('evidence-graph-data');
+    if (!payload) throw new Error('в шаблоне нет #evidence-graph-data');
+    // Бандл ждёт base64: так в данных не ломаются кавычки и переводы строк.
+    payload.textContent = btoa(unescape(encodeURIComponent(JSON.stringify(data))));
+    if (fallback.parentNode) fallback.parentNode.removeChild(fallback);
     var script = document.createElement('script');
     script.textContent = bundle;
     document.body.appendChild(script);
-  }}).catch(function (error) {{
+  }).catch(function (error) {
     fallback.textContent = 'Не удалось показать карту связей: ' + error.message;
-  }});
-}})();
+  });
+})();
 </script>
-</body>
-</html>
 """
 
 
