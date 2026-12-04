@@ -73,10 +73,11 @@
 
 Требуется Python 3.11 или новее и доступ в интернет для установки библиотек и живого поиска.
 
-Номер версии в командах (`py -3.11`) соответствует установленному Python. Если у
-вас другая версия, подставьте её: `py --list` печатает доступные. Если `py` не
-знает запрошенную версию, он ответит `Requested Python version (3.11) not
-installed` — это не поломка проекта, а несовпадение с вашей установкой.
+Номер версии в командах (`py -3.12`) — это установленная версия Python. Если у
+вас другая, подставьте её: `py --list` печатает доступные, `py -3.12 -m venv .venv`
+работает так же, как `py -3.12`. Если `py` не знает запрошенную версию, он
+ответит `Requested Python version (3.12) not installed` — это не поломка
+проекта, а несовпадение с вашей установкой.
 
 ### Если не помните, где лежит папка (Windows CMD)
 
@@ -148,13 +149,13 @@ git branch --show-current
 
 ### Windows CMD — с нуля
 
-Команды рассчитаны на установленный Git и Python 3.11. Они клонируют ветку main с текущей версией приложения, создают окружение, устанавливают зависимости и запускают сайт. Скопируйте блок целиком в `cmd.exe`:
+Команды рассчитаны на установленный Git и Python 3.12. Они клонируют ветку main с текущей версией приложения, создают окружение, устанавливают зависимости и запускают сайт. Скопируйте блок целиком в `cmd.exe`:
 
 ```bat
 cd /d "%USERPROFILE%\Desktop"
 git clone --branch main --single-branch https://github.com/suvorovstepan3215-dev/Student-Project.git Student-Project
 cd /d "%USERPROFILE%\Desktop\Student-Project"
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m streamlit run app.py
@@ -167,7 +168,7 @@ py -3.11 -m venv .venv
 ```bat
 cd /d "%USERPROFILE%\Desktop\Student-Project"
 git pull origin main
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install --upgrade pip setuptools
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m streamlit run app.py
@@ -184,8 +185,8 @@ py -3.11 -m venv .venv
 
 | Система | Окружение создаётся | Запуск Python из окружения |
 |---|---|---|
-| Windows `cmd` | `py -3.11 -m venv .venv` | `.venv\Scripts\python.exe` |
-| Windows PowerShell | `py -3.11 -m venv .venv` | `.\.venv\Scripts\python.exe` |
+| Windows `cmd` | `py -3.12 -m venv .venv` | `.venv\Scripts\python.exe` |
+| Windows PowerShell | `py -3.12 -m venv .venv` | `.\.venv\Scripts\python.exe` |
 | Linux / macOS | `python3 -m venv .venv` | `.venv/bin/python` |
 
 То же касается `python3`: в Windows пусковик называется `py`, а `python3`
@@ -200,7 +201,7 @@ py -3.11 -m venv .venv
 
 ```bat
 py --version
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 ```
 
 **`ModuleNotFoundError: No module named 'streamlit'`.** Окружение создано, но
@@ -209,7 +210,7 @@ py -3.11 -m venv .venv
 через голый `streamlit`:
 
 ```bat
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 .venv\Scripts\python.exe -m streamlit run app.py
 ```
@@ -225,7 +226,7 @@ py -3.11 -m venv .venv
 
 ```bat
 rmdir /s /q .venv
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 ```
 
 Проверить, что всё готово, можно одной командой — она печатает, что есть и чего
@@ -248,7 +249,7 @@ Python, и `.venv` там нет. Код возврата `0` — можно р�
 Из корня клонированного репозитория:
 
 ```powershell
-py -3.11 -m venv .venv
+py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip setuptools
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\.venv\Scripts\python.exe -m streamlit run app.py
