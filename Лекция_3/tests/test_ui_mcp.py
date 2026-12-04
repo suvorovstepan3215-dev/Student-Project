@@ -37,6 +37,10 @@ EXPECTED_TOOLS = {
     "read_skill",
     "run_skill",
     "check_package",
+    # Инструменты справочного чата: стадия по СКФ и поиск по базе фрагментов.
+    # Считаются на сервере, а не моделью, — поэтому торчат наружу по MCP.
+    "egfr_stage",
+    "search_reference",
 }
 
 
