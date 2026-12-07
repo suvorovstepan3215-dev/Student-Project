@@ -293,6 +293,8 @@ def build_index(
     documents = list(corpus if corpus is not None else load_corpus())
     rows: list[tuple[Any, ...]] = []
     kept: list[Fragment] = []
+    pending: list[str] = []
+    metas: list[tuple[Any, ...]] = []
     retired = 0
     for document in documents:
         for chunk in chunk_document(document):
@@ -308,11 +310,9 @@ def build_index(
             )
             if fragment.status != "active":
                 retired += 1
-            # Документ кодируется с префиксом `passage: ` — так обучена e5.
-            # Через аргумент `embed` можно передать свой энкодер (тесты, офлайн).
-            text_for_vector = f"{fragment.title} {fragment.text}"
-            vector = embed(text_for_vector) if embed else encoder.embed_passage(text_for_vector)
-            rows.append(
+            # Текст для вектора: заголовок + тело. Кодируется ниже одним батчем.
+            pending.append(f"{fragment.title} {fragment.text}")
+            metas.append(
                 (
                     fragment.id,
                     fragment.doc_id,
@@ -322,12 +322,17 @@ def build_index(
                     fragment.year,
                     fragment.version,
                     fragment.status,
-                    json.dumps(vector),
-                    len(vector),
                     _sha256(fragment.text),
                 )
             )
             kept.append(fragment)
+
+    # Один батч на весь корпус. Пятнадцать отдельных прогонов модели занимали бы
+    # десятки секунд на CPU, пакетный — доли секунды.
+    vectors = ([embed(text) for text in pending] if embed
+               else encoder.embed_passages(pending))
+    rows = [(*meta[:8], json.dumps(vec), len(vec), meta[8])
+            for meta, vec in zip(metas, vectors)]
 
     with connect(path) as connection:
         connection.execute("DELETE FROM semantic_index")
