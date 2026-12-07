@@ -308,6 +308,31 @@ class HybridIndex:
             )
         return results
 
+    def similarity(self, query: str, ids: Sequence[str] | None = None) -> float:
+        """Максимальный косинус запроса к указанным фрагментам.
+
+        Отдельно от `coverage`: покрытие считает совпадение слов, а это —
+        смысловую близость по энкодеру. Нужно, чтобы решение об отказе
+        опиралось не только на лексику: врач спрашивает «есть ли ответ по
+        смыслу», а не «совпали ли слова».
+        """
+        if not self._vec:
+            return 0.0
+        pool = ids if ids is not None else list(self._vec)
+        vector = self.query_embed(query)
+        best = 0.0
+        for cid in pool:
+            stored = self._vec.get(cid)
+            if not stored or len(stored) != len(vector):
+                continue
+            dot = sum(a * b for a, b in zip(vector, stored, strict=False))
+            # Векторы e5 нормированы, но деление оставлено как страховка:
+            # без него значение может выйти за 1 и порог станет бессмысленным.
+            na = math.sqrt(sum(a * a for a in vector)) or 1.0
+            nb = math.sqrt(sum(b * b for b in stored)) or 1.0
+            best = max(best, dot / (na * nb))
+        return round(best, 4)
+
     def coverage(self, query: str, ids: Sequence[str] | None = None) -> float:
         """Доля содержательных терминов запроса, найденных в указанных фрагментах.
 
