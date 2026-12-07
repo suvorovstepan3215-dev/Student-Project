@@ -80,7 +80,9 @@ def test_pdf_has_the_same_pages_as_pptx(built):
     pptx_path, pdf_path = built
     slides = len(Presentation(str(pptx_path)).slides)
     pages = pymupdf.open(str(pdf_path)).page_count
-    assert slides == 11, f"слайдов {slides}, ожидалось 11"
+    # 12 страниц: тема, цели, проблема, что выполнено, путь вопроса, RAG,
+    # отказ, контекст промпта, MCP, цифры, границы, слабые места.
+    assert slides == 12, f"слайдов {slides}, ожидалось 12"
     assert pages == slides, f"в PDF {pages} страниц, в pptx {slides} слайдов"
 
 
@@ -95,7 +97,7 @@ def test_pdf_keeps_russian_text(built):
     pymupdf = _require("pymupdf")
     doc = pymupdf.open(str(pdf_path))
     text = " ".join(page.get_text() for page in doc)
-    for word in ("Навигатор", "доказательств", "Суворов", "доказательств"):
+    for word in ("Справочный", "рекомендациям", "Суворов", "Цели"):
         assert word in text, f"в PDF нет слова «{word}» — вероятно, шрифт без кириллицы"
 
 
