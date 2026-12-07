@@ -17,4 +17,6 @@ filelock==4.2.10
 defusedxml==0.7.1
 urllib3==2.8.0
 # Смысловой поиск: multilingual-e5-small (384 измерения). Тянет torch.
-sentence-transformers==3.3.1
+# 6.3.0 требует torch>=2.2 и transformers>=5 — совпадает с torch 2.15+cpu.
+# Версия 3.3.1 тоже рабочая (transformers 4.x), но с новым torch лучше 6.3.0.
+sentence-transformers==6.3.0

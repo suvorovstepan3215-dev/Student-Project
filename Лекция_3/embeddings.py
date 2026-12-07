@@ -62,7 +62,11 @@ class E5Embedder:
     def __init__(self, model_name: str = MODEL_NAME, *, device: str | None = None):
         self.model_name = model_name
         self.dim = MODEL_DIM
-        self.device = device
+        # CPU по умолчанию — намеренно. `torch 2.15` + `sentence-transformers 3.x`
+        # падают с `Cannot copy out of meta tensor`, когда устройство не задано:
+        # модель грузится на meta-устройство, а потом переносится через `.to()`.
+        # Явный `device="cpu"` убирает этот путь. Переопределяется `E5_DEVICE`.
+        self.device = device or os.environ.get("E5_DEVICE") or "cpu"
         self._model: Any = None
 
     def _load(self) -> Any:
@@ -77,7 +81,16 @@ class E5Embedder:
                 "Либо переключитесь на триграммы: set REFERENCE_EMBEDDER=hashed"
             ) from exc
         try:
-            self._model = SentenceTransformer(self.model_name, device=self.device)
+            try:
+                self._model = SentenceTransformer(self.model_name, device=self.device)
+            except NotImplementedError:
+                # Вторая попытка: старые версии кладут веса на meta-устройство.
+                # `low_cpu_mem_usage=False` отключает этот путь загрузки.
+                self._model = SentenceTransformer(
+                    self.model_name,
+                    device=self.device,
+                    model_kwargs={"low_cpu_mem_usage": False},
+                )
         except Exception as exc:  # noqa: BLE001 - сеть, кэш, права
             raise EmbedderNotAvailable(
                 f"Не удалось загрузить модель {self.model_name}: {type(exc).__name__}: {exc}\n"
