@@ -17,10 +17,10 @@
    останавливают диалог: причина и шаг записываются в трассу, ответ с
    рекомендацией после остановки не показывается.
 
-Почему эмбеддинг остаётся `hashed_embed`. Настоящий энкодер требует скачивания
-модели при первом запуске: тесты и демонстрация перестали бы работать без сети.
-Вектор здесь — функция от текста, поэтому его можно хранить в базе и считать
-одинаково на любом прогоне. Замена — аргумент `embed` у `SemanticIndex`.
+Энкодер — `multilingual-e5-small` из `embeddings.py` (384 измерения). Вопрос
+кодируется с префиксом `query: `, документ — `passage: `, векторы нормированы.
+Триграммы (`hashed_embed`) остались как офлайн-режим: `REFERENCE_EMBEDDER=hashed`.
+Тихого отката нет — если выбрана модель и её нет, это ошибка с инструкцией.
 
 Данные вымышленные. Это учебный справочник, а не система для решений о
 диагностике и лечении.
@@ -35,7 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
-from evidence_index import chunk_document, hashed_embed
+import embeddings
+from evidence_index import chunk_document
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "evalsets" / "reference_corpus.json"
@@ -45,7 +46,8 @@ DEFAULT_DB = ROOT / "governance" / "reference" / "reference.db"
 # врач видел, как меняется выдача при 0.15 / 0.30 / 0.50, а не верил числу.
 SIMILARITY_THRESHOLD = 0.30
 TOP_K = 4
-VECTOR_DIM = 256
+# Размерность зависит от энкодера: e5-small — 384, триграммы — 256.
+VECTOR_DIM = embeddings.resolve().dim
 
 # --------------------------------------------------------------- остановки
 # Слова тревожных признаков. Список короткий и закрытый намеренно: он проверяется
@@ -275,7 +277,7 @@ def build_index(
     corpus: Iterable[dict[str, Any]] | None = None,
     *,
     path: Path | None = None,
-    embed: Callable[[str], list[float]] = hashed_embed,
+    embed: Callable[[str], list[float]] | None = None,
 ) -> dict[str, Any]:
     """Нарезать документы и сложить векторы в таблицу `semantic_index`.
 
@@ -287,6 +289,7 @@ def build_index(
     `status='retired'`: `search` её отбрасывает, `search(include_retired=True)`
     показывает — чтобы на демонстрации было видно разницу.
     """
+    encoder = embeddings.resolve()
     documents = list(corpus if corpus is not None else load_corpus())
     rows: list[tuple[Any, ...]] = []
     kept: list[Fragment] = []
@@ -305,7 +308,10 @@ def build_index(
             )
             if fragment.status != "active":
                 retired += 1
-            vector = embed(f"{fragment.title} {fragment.text}")
+            # Документ кодируется с префиксом `passage: ` — так обучена e5.
+            # Через аргумент `embed` можно передать свой энкодер (тесты, офлайн).
+            text_for_vector = f"{fragment.title} {fragment.text}"
+            vector = embed(text_for_vector) if embed else encoder.embed_passage(text_for_vector)
             rows.append(
                 (
                     fragment.id,
@@ -335,7 +341,8 @@ def build_index(
         "fragments": len(kept),
         "active": len(kept) - retired,
         "retired": retired,
-        "dim": VECTOR_DIM,
+        "dim": encoder.dim,
+        "encoder": encoder.name,
         "path": str(path or DEFAULT_DB),
     }
 
@@ -347,15 +354,18 @@ def search(
     threshold: float = SIMILARITY_THRESHOLD,
     include_retired: bool = False,
     path: Path | None = None,
-    embed: Callable[[str], list[float]] = hashed_embed,
+    embed: Callable[[str], list[float]] | None = None,
 ) -> dict[str, Any]:
     """Найти близкие фрагменты по косинусу и решить, есть ли опора.
 
     Возвращает и найденное, и `max_similarity`, и `has_support`. Решение об
     отказе принимает вызывающий код по `has_support`: так порог, который врач
     двигает ползунком, влияет на ответ, а не только на подсветку.
+
+    Вопрос кодируется с префиксом `query: ` — это требование e5, не стилистика.
     """
-    vector = embed(question)
+    encoder = embeddings.resolve()
+    vector = embed(question) if embed else encoder.embed_query(question)
     with connect(path) as connection:
         query = "SELECT * FROM semantic_index"
         if not include_retired:
@@ -363,8 +373,15 @@ def search(
         rows = connection.execute(query).fetchall()
 
     scored = []
+    mismatched = 0
     for row in rows:
-        similarity = cosine(vector, json.loads(row["vector"]))
+        stored = json.loads(row["vector"])
+        if len(stored) != len(vector):
+            # База собрана другим энкодером. Косинус между 384 и 256 даст мусор,
+            # поэтому это не «нет результатов», а явная ошибка сборки.
+            mismatched += 1
+            continue
+        similarity = cosine(vector, stored)
         if similarity < threshold:
             continue
         scored.append(
@@ -391,22 +408,28 @@ def search(
         "max_similarity": round(best, 4),
         "has_support": bool(hits),
         "indexed": len(rows),
+        "encoder": encoder.name,
+        "dim_mismatch": mismatched,
     }
 
 
-def find_retired(question: str, *, path: Path | None = None, embed: Callable[[str], list[float]] = hashed_embed) -> list[dict[str, Any]]:
+def find_retired(question: str, *, path: Path | None = None,
+                 embed: Callable[[str], list[float]] | None = None) -> list[dict[str, Any]]:
     """Что нашлось бы, если не отбрасывать отозванные редакции.
 
     Отдельная функция, потому что это проверка требования: поиск устаревшую
     редакцию находит, а в ответ она не попадает. Показать это можно только
     сравнив два вызова.
     """
-    vector = embed(question)
+    vector = embed(question) if embed else embeddings.resolve().embed_query(question)
     with connect(path) as connection:
         rows = connection.execute("SELECT * FROM semantic_index WHERE status != 'active'").fetchall()
     found = []
     for row in rows:
-        similarity = cosine(vector, json.loads(row["vector"]))
+        stored = json.loads(row["vector"])
+        if len(stored) != len(vector):
+            continue
+        similarity = cosine(vector, stored)
         found.append(
             {
                 "id": row["fragment_id"],

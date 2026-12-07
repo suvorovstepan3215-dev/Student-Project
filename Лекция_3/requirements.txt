@@ -16,3 +16,5 @@ filelock==4.2.10
 # Direct use: safe XML parsing and pinned DNS-aware HTTP pool implementation.
 defusedxml==0.7.1
 urllib3==2.8.0
+# Смысловой поиск: multilingual-e5-small (384 измерения). Тянет torch.
+sentence-transformers==3.3.1

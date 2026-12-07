@@ -227,13 +227,23 @@ class HybridIndex:
         self,
         chunks: Iterable[Chunk | dict[str, Any]],
         *,
-        embed: Callable[[str], list[float]] = hashed_embed,
+        embed: Callable[[str], list[float]] | None = None,
+        query_embed: Callable[[str], list[float]] | None = None,
     ):
         self.chunks: list[Chunk] = [
             c if isinstance(c, Chunk) else Chunk(**{k: v for k, v in c.items() if k in Chunk.__annotations__})
             for c in chunks
         ]
+        # Плотная часть — настоящая модель (`embeddings.resolve()`), а не триграммы.
+        # `embed`/`query_embed` остаются для тестов и офлайн-режима.
+        if embed is None or query_embed is None:
+            import embeddings as _embeddings
+
+            encoder = _embeddings.resolve()
+            embed = embed or encoder.embed_passage
+            query_embed = query_embed or encoder.embed_query
         self.embed = embed
+        self.query_embed = query_embed
         self.by_id = {c.id: c for c in self.chunks}
         self._tf = {c.id: Counter(tokens(f"{c.title} {c.text}")) for c in self.chunks}
         self._len = {cid: sum(tf.values()) for cid, tf in self._tf.items()}
@@ -257,7 +267,8 @@ class HybridIndex:
         return sorted(scores, key=lambda key: (-scores[key], key))[:top]
 
     def dense(self, query: str, top: int) -> list[str]:
-        q = self.embed(query)
+        # Вопрос — с префиксом `query: `, документы — с `passage: ` (требование e5).
+        q = self.query_embed(query)
         sims = {cid: sum(a * b for a, b in zip(q, vec, strict=False)) for cid, vec in self._vec.items()}
         return sorted(sims, key=lambda key: (-sims[key], key))[:top]
 
