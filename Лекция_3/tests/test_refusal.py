@@ -172,7 +172,8 @@ def test_price_question_is_refused_as_out_of_scope():
     result = R.answer_with_rag("стоимость эмпаглифлозина в аптеках москвы", date_from=date(2020, 1, 1), date_to=date(2025, 1, 1), use_llm=False, offline=True)
     assert result["refused"] is True
     assert result["out_of_scope"]["id"] == "price"
-    assert "нет ответа" in result["answer"]
+    assert "нет ответа" in result["answer"].lower()
+    assert result["records_found"] == 0
 
 
 def test_logistics_question_is_refused_as_out_of_scope():
@@ -195,4 +196,5 @@ def test_out_of_scope_answer_names_the_reason():
     result = R.answer_with_rag("сколько стоит метформин", date_from=date(2020, 1, 1), date_to=date(2025, 1, 1), use_llm=False, offline=True)
     assert result["is_refusal"] is True
     assert "цена и наличие" in result["answer"]
-    assert result["claim_check"]["problem_sentences"] == []
+    assert not result["llm_used"]
+    assert result["answer_trusted"] is False

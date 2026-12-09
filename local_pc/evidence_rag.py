@@ -28,7 +28,7 @@ from drug_entity import (
     resolve_drug_entity,
     resolve_term_class,
 )
-from evidence_index import _query_terms, build_index, check_citations, tokens
+from evidence_index import build_index, check_citations, tokens
 from evidence_navigator import not_checked_summary, search_evidence
 from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_completion
 from study_design import rerank as rerank_study_design
@@ -44,9 +44,8 @@ QUESTION_CHAR_LIMIT = 1000
 MAX_CITED_FRAGMENTS = 8
 MIN_FRAGMENT_CHARS = 40
 
-# Порог лексической опоры. Зафиксирован в governance/release.yaml и проверен
-# кривой в eval_retrieval.py: при 0.35 отклонено 100% неотвечаемых вопросов
-# ценой 5% ложных отказов. Менять «под результат» нельзя — только новым релизом.
+# Порог оставлен для совместимости с пресетом. После изменения лексики и
+# исправления смысловой проверки его нужно заново оценить на размеченных данных.
 REFUSAL_THRESHOLD = 0.35
 # Второй порог — по понятиям вопроса, а не по словам. Отказ срабатывает только
 # если не прошли ОБА сигнала: по отдельности каждый ошибается в свою сторону.
@@ -65,7 +64,7 @@ CONCEPT_THRESHOLD = 0.6
 OUT_OF_SCOPE_TOPICS: dict[str, dict[str, Any]] = {
     "price": {
         "label": "цена и наличие в аптеках",
-        "markers": ("стоимост", "стоит ли", "сколько стоит", "цена", "цены", "аптек", "закупк", "наличие в аптек"),
+        "markers": ("стоимост", "сколько стоит", "цена", "цены", "аптек", "закупк", "наличие в аптек"),
         "why": "система не знает цен и остатков — это данные аптек и закупок, а не научные источники",
     },
     "logistics": {
@@ -137,21 +136,66 @@ def resolve_preset(name: str | None = None) -> dict[str, Any]:
     return {"name": key, **PRESETS[key]}
 
 
-def support_score(fragments: Sequence[dict[str, Any]], query_terms: Sequence[str]) -> float:
-    """Есть ли в найденном вообще то, о чём спросили.
+def _lexical_terms(text: str) -> set[str]:
+    """Six-character stems, including short medical abbreviations such as СКФ."""
+    from evidence_index import QUESTION_STOPWORDS
 
-    Поиск всегда возвращает top-k. Если ответа в источниках нет, он вернёт
-    «лучшее из плохого», и врач получит уверенную выдачу по вопросу, которого
-    фрагмент не касается. Ложная уверенность хуже пустого экрана, поэтому
-    опора измеряется, а не предполагается.
+    abbreviations = {"скф", "gfr", "имт", "bmi", "hb", "egfr"}
+    stems = tokens(str(text or "").casefold().replace("ё", "е"))
+    stems = ["доз" if word.startswith("доз") else word for word in stems]
+    abbreviations.add("доз")
+    return {word for word in stems if (len(word) >= 4 or word in abbreviations)
+            and word not in QUESTION_STOPWORDS and not word.isdigit()}
+
+
+def lexical_groups(question: str) -> list[list[set[str]]]:
+    """Group explicitly curated RU/EN variants of concepts present in the question.
+
+    Each alternative is a set of stems: all of them must occur in the same
+    fragment. Unrecognised question terms remain independent groups. Search
+    expansion and model-generated queries do not alter the denominator.
     """
-    terms = set(_query_terms(" ".join(query_terms)))
-    if not terms or not fragments:
-        return 1.0 if fragments else 0.0
+    remaining = _lexical_terms(question)
+    groups: list[list[set[str]]] = []
+    dictionaries: list[list[str]] = []
+    for entity in detect_drug_entities(question):
+        dictionaries.append([entity.get("canonical_mnn", ""), entity.get("canonical_mnn_ru", "")])
+    for entry in resolve_term_class(question):
+        dictionaries.append([*entry.get("ru", []), *entry.get("en", [])])
+    for entry in CLINICAL_CONCEPTS:
+        dictionaries.append([*entry.get("ru", []), *entry.get("en", [])])
+    for variants in dictionaries:
+        alternatives: list[set[str]] = []
+        for variant in variants:
+            parts = _lexical_terms(variant)
+            if parts and parts not in alternatives:
+                alternatives.append(parts)
+        matches = [parts for parts in alternatives if parts <= remaining]
+        if not matches:
+            continue
+        # All explicitly matched synonyms belong to the same group, including
+        # a question that names the term in both languages.
+        groups.append(alternatives)
+        remaining.difference_update(*matches)
+    groups.extend([[{word}] for word in sorted(remaining)])
+    return groups
+
+
+def support_score(
+    fragments: Sequence[dict[str, Any]], query_terms: Sequence[str], *, question: str = ""
+) -> float:
+    """Best single-fragment coverage of question groups, not answer confidence."""
+    if not fragments:
+        return 0.0
+    groups = lexical_groups(question) if question else [[{term}] for term in sorted(_lexical_terms(" ".join(query_terms)))]
+    if not groups:
+        # No lexical signal is not evidence of support.
+        return 0.0
     best = 0.0
     for fragment in fragments:
-        haystack = set(tokens(f"{fragment.get('title', '')} {fragment.get('text', '')}"))
-        best = max(best, len(terms & haystack) / len(terms))
+        haystack = _lexical_terms(f"{fragment.get('title', '')} {fragment.get('text', '')}")
+        matched = sum(any(alternative <= haystack for alternative in group) for group in groups)
+        best = max(best, matched / len(groups))
     return round(best, 3)
 
 
@@ -297,7 +341,7 @@ def refusal_decision(
     записано дважды, оценка мерила одно, а врач получал другое — отчёт и
     поведение расходились, и это худший вид ошибки в метриках.
     """
-    lexical = support_score(fragments, query_terms)
+    lexical = support_score(fragments, query_terms, question=question)
     concepts = concept_support(fragments, question)
     # Решает потеря темы, а не совпадение слов.
     #
@@ -867,6 +911,27 @@ def retrieve_fragments(
     budget = int(settings["budget"])
     max_fragments = int(settings["max_fragments"])
 
+    # Safety checks precede every source request and optional query synthesis.
+    # This is a limited literal marker list, not medical triage.
+    from reference_chat import find_alarm
+    alarm = find_alarm(question)
+    scope = out_of_scope(question)
+    if alarm or scope:
+        reason = "alarm" if alarm else "out_of_scope"
+        detail = alarm or scope["label"]
+        return {
+            "question": question, "query_terms": [], "support": 0.0,
+            "semantic_similarity": None, "concept_support": {}, "refused": True,
+            "refusal_code": reason, "refusal_reason": f"Запрос остановлен: {detail}.",
+            "alarm": alarm, "out_of_scope": scope, "missing_topics": [],
+            "entities": [], "term_classes": [], "records_found": 0,
+            "records_dropped": 0, "filter_relaxed": False, "concepts": {},
+            "query_synth": {"terms": [], "ok": False, "kind": "off", "error": ""},
+            "chunks_indexed": 0, "fragments": [], "context": {},
+            "found_records": [], "warnings": [], "errors": [], "source_statuses": {},
+            "not_checked": ["Поиск и вызовы моделей не выполнялись."],
+        }
+
     entities = detect_drug_entities(question)
     term_classes = resolve_term_class(question)
     terms = build_query_terms(question, entities)
@@ -956,7 +1021,10 @@ def retrieve_fragments(
 
     # Смысловая близость по энкодеру. Раньше отказ смотрел только на слова и
     # понятия: вектор влиял на порядок выдачи, но не на решение отвечать.
-    similarity = _fragment_similarity(question, fragments)
+    # The selected hits do not contain vectors. Use the cosine scores already
+    # computed from the index, rather than silently returning a fictitious 1.0.
+    similarity = (round(max(scores[f["id"]] for f in fragments), 4)
+                  if fragments and scores else _fragment_similarity(question, fragments))
     # Отказ только когда не сработали ОБА сигнала. Раньше решала лексика, и на
     # английском корпусе русский вопрос отклонялся из-за языка, а не из-за
     # отсутствия ответа (на сложном наборе — 47% ложных отказов против 5%).
@@ -1227,6 +1295,20 @@ def answer_with_rag(
         "citations": [],
         "citation_check": {"unknown": [], "uncited": [], "ok": True, "coverage": 0.0},
     }
+
+    if result.get("refusal_code") in {"alarm", "out_of_scope"}:
+        result["is_refusal"] = True
+        if result.get("alarm"):
+            result["answer"] = ("Запрос остановлен: обнаружен тревожный признак «"
+                + result["alarm"] + "». Поиск и модель не вызывались. "
+                "Не используйте справочник для оценки состояния; срочно обратитесь за медицинской помощью, "
+                "при непосредственной опасности вызовите экстренную службу.")
+        else:
+            result["answer"] = ("Нет ответа: вопрос относится к категории «"
+                + result["out_of_scope"]["label"] + "» вне назначения системы. "
+                "Поиск и модель не вызывались.")
+        result["answer_trusted"] = False
+        return result
 
     if not fragments:
         result["answer"] = (

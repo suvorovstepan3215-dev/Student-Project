@@ -5,7 +5,8 @@
 другое поведение, и его нужно видеть отдельно:
 
 * база фиксированная — три документа, нарезанные на фрагменты с id и версией;
-* числа приходят из MCP-инструмента, а не от модели;
+* числовые вопросы показывают дословные фрагменты; учебный MCP-инструмент
+  вызывается отдельно с явно введённым значением;
 * вопрос за пределом системы и тревожный признак **останавливают** цикл, и ответ
   с рекомендацией после остановки не показывается;
 * вся трасса видна на экране: шаг, инструмент, аргументы, результат, причина
@@ -181,18 +182,17 @@ def main() -> None:
                     else:
                         st.caption("Модель не использовалась: показаны цитаты без пересказа.")
 
-                if turn.get("tools_needed"):
-                    st.info(
-                        "Числа в этом вопросе берутся из MCP-инструментов: "
-                        + ", ".join(turn["tools_needed"])
-                        + ". Модель их не вычисляет."
-                    )
+                if turn.get("verbatim_numbers"):
+                    st.info("В вопросах о дозах, СКФ и числовых показателях показан дословный "
+                            "текст источника, без пересказа модели. Автоматический расчёт не выполнялся.")
                 if turn.get("citations"):
                     cites = turn["citations"]
                     if cites["ok"]:
                         st.caption(f"check_citations: все ссылки среди найденных (покрытие {cites['coverage']:.0%}).")
-                    else:
+                    elif cites["unknown"]:
                         st.error(f"check_citations: ссылки на невыданные фрагменты — {', '.join(cites['unknown'])}")
+                    else:
+                        st.error("check_citations: ответ не содержит ссылки на источник.")
 
             # панель фрагментов: id, источник, год, версия
             if turn.get("hits"):
@@ -210,18 +210,12 @@ def main() -> None:
 
     # ввод
     question = st.chat_input("Вопрос по справочнику, например: какая доза метформина при снижении СКФ")
-    col_demo, col_tools, col_clear = st.columns([2, 2, 1])
+    col_demo, col_clear = st.columns([4, 1])
     with col_demo:
         demo = st.selectbox(
             "Демонстрационный вопрос",
             ["—"] + [item["question"] for item in reference.demo_scenario()],
             help="Сценарий, в котором видны обе остановки и отказ.",
-        )
-    with col_tools:
-        run_tools = st.checkbox(
-            "Вызвать MCP-инструмент и показать результат",
-            value=True,
-            help="СКФ считается на сервере по протоколу, а не моделью.",
         )
     with col_clear:
         if st.button("Очистить", width='stretch'):
@@ -242,21 +236,9 @@ def main() -> None:
         result = reference.answer(question, threshold=threshold, top_k=top_k,
                                   llm=generate if use_model and config else None)
 
-        # MCP: числа не из модели
-        mcp_result = None
-        if run_tools and result["status"] == "answered" and result.get("tools_needed"):
-            if "calculate_egfr_ckd_epi_2021" in result["tools_needed"]:
-                # Значения для демонстрации: СКФ из вопроса не вытаскивается
-                # регулярным выражением — это было бы угадывание. Вместо этого
-                # вызывается серверный расчёт по фиксированным учебным данным.
-                mcp_result = call_mcp("egfr_stage", {"egfr_ml_min": 38.5})
-            else:
-                mcp_result = call_mcp("search_reference", {"question": question, "threshold": threshold})
-
         turn = {
             **result,
             "question": question,
-            "mcp": mcp_result,
             "threshold": threshold,
             "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
@@ -273,21 +255,33 @@ def main() -> None:
                 "threshold": threshold,
                 "top_k": top_k,
                 "fragments": [hit["id"] for hit in turn.get("hits") or []],
-                "mcp": (mcp_result or {}).get("tool") if isinstance(mcp_result, dict) else None,
                 "steps": [
                     {"step": s["step"], "tool": s["tool"], "status": s["status"]} for s in turn["trace"]
                 ],
             }
         )
 
-        if mcp_result is not None:
-            with st.sidebar:
-                st.subheader("Ответ MCP-инструмента")
-                if isinstance(mcp_result, dict) and mcp_result.get("ok") is False:
-                    st.error(mcp_result.get("error"))
-                else:
-                    st.json(mcp_result)
         st.rerun()
+
+    # Отдельное учебное действие: значение задаёт пользователь, не модель и не чат.
+    with st.expander("Учебный MCP-инструмент: стадия по известной СКФ"):
+        st.caption("Это отдельный вызов, не часть ответа чата и не расчёт СКФ по креатинину. "
+                   "Укажите вымышленное значение; реальные данные пациентов не вводите.")
+        with st.form("reference_egfr_form"):
+            egfr_value = st.number_input("Известная СКФ, мл/мин/1,73 м²", min_value=0.0,
+                                         max_value=250.0, value=None, step=0.1,
+                                         placeholder="Введите учебное значение")
+            egfr_submit = st.form_submit_button("Вызвать egfr_stage через MCP")
+        if egfr_submit:
+            if egfr_value is None:
+                st.warning("Введите значение СКФ. Без него инструмент не вызывается.")
+            else:
+                response = call_mcp("egfr_stage", {"egfr_ml_min": egfr_value})
+                if not response.get("ok"):
+                    st.error("MCP-инструмент недоступен: " + str(response.get("error", "неизвестная ошибка")))
+                else:
+                    st.caption("Результат отдельного учебного вызова MCP; в текст ответа чата не подставляется.")
+                    st.json(response.get("result"))
 
     # нижние панели: что в базе и что отфильтровано
     with st.expander("Что лежит в базе и что отфильтровано"):

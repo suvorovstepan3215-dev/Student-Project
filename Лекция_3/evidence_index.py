@@ -308,7 +308,7 @@ class HybridIndex:
             if stored is None or len(stored) != len(vector):
                 raise ValueError("Размерности векторов запроса и фрагмента не совпадают.")
             other_norm = math.sqrt(sum(x * x for x in stored)) or 1.0
-            scores[cid] = sum(a * b for a, b in zip(vector, stored)) / (norm * other_norm)
+            scores[cid] = sum(a * b for a, b in zip(vector, stored, strict=True)) / (norm * other_norm)
         return scores
 
     def similarity(self, query: str, ids: Sequence[str] | None = None) -> float:

@@ -177,18 +177,18 @@ def test_extractive_answer_keeps_ids_and_numbers():
     assert "‹из инструмента›" not in result["answer"]
 
 
-def test_numbers_from_model_are_replaced():
-    """Числа в пересказе модели не остаются её числами: они приходят из инструмента."""
+def test_numeric_question_uses_verbatim_source_not_model():
+    """Числа и id не портятся, текст идёт из источника, а не от модели."""
     def fake_llm(messages):
-        return "Доза снижается вдвое при СКФ ниже 45 [kr:dm2-2024#1]. Ограничения: нет."
+        raise AssertionError("numeric questions must not call the model")
 
-    result = reference.answer(
-        "какая доза метформина при СКФ", path=DB, llm=fake_llm
-    )
-    assert result["model_used"] is True
-    assert "45" not in result["answer"], "число модели должно быть заменено"
-    assert "‹из инструмента›" in result["answer"]
-    assert result["tools_needed"], "должно быть определено, какой инструмент нужен"
+    result = reference.answer("какая доза метформина при СКФ", path=DB, llm=fake_llm)
+    assert result["model_used"] is False
+    assert result["verbatim_numbers"] is True
+    assert "45" in result["answer"]
+    assert "[kr:dm2-2024#1]" in result["answer"]
+    assert "‹из инструмента›" not in result["answer"]
+    assert result["citations"]["ok"]
 
 
 # ------------------------------------------------------------------ MCP и схема
