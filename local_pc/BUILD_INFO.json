@@ -1,6 +1,6 @@
 {
   "profile": "local_pc",
   "canonical_source": "Лекция_3 (maintained repository copy)",
-  "payload_sha256": "a59f4f1ae93f9dc63a44839f1a1419c2a994c9477a4b93d235d5ff643961d266",
+  "payload_sha256": "a49536fc470c0c9115c5f0e4aeeba8d17e729137d9ebba6c4a7b4b2e145fcd0d",
   "regenerate": "python tools/build_variants.py"
 }

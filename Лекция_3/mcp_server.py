@@ -111,6 +111,7 @@ mcp = MCPServer(
 from reference_chat import egfr_stage as _egfr_stage  # noqa: E402
 from reference_chat import search as _search_reference  # noqa: E402
 
+
 def _run(func, *args, **kwargs):
     """Вызвать сервисную функцию и перевести ValueError в ToolError."""
     try:
