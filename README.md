@@ -590,8 +590,8 @@ python run.py "метформин при снижении СКФ"           # в
 python run.py "..." --json                           # то же машинно-читаемо
 python run_eval.py                                   # поиск, отказ, обезличивание, сравнение с базой
 streamlit run ui/app.py                              # экран врача (или ./run_ui.sh)
-python -m pytest -q                                  # 1130 тестов без сети и без модели
-python tools/run_all_tests.py                        # 1132: оба набора, одним кодом возврата
+python -m pytest -q                                  # 1157 тестов при сборе; часть требует локальных весов E5
+python tools/run_all_tests.py                        # оба набора, одним кодом возврата
 ```
 
 Про `pytest` из корня. В репозитории два набора: `Лекция_3/tests` и
@@ -615,11 +615,11 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | `run_eval.py` | поиск, отказ, обезличивание, сравнение с базой без модели | `run_eval.py` |
 | `ui/app.py`, экран врача | пакет агента рядом с базовым пакетом, запись после подписи | `ui/app.py` |
 | `P0042_BASE_URL` / `P0042_MODEL` | поддерживаются наравне с `LLM_*`, адрес проверяется на локальность | `Лекция_3/llm_client.py` |
-| 1130 тестов без сети | сеть и модель не нужны | `Лекция_3/tests`, `tests` |
+| 1157 тестов при сборе | часть тестов требует локальных весов E5 | `Лекция_3/tests`, `tests` |
 
 **Модель по умолчанию локальная.** Адрес `http://localhost:11434/v1` (Ollama) или vLLM/llama.cpp;
 облачный адрес требует явного разрешения (`LLM_ALLOW_REMOTE=1`) и в политике стоит как `ask`.
-Для тестов модель не нужна: без неё система отдаёт фрагменты со ссылками и честно это называет.
+Для части тестов нужны локальные веса E5. Генеративная модель для офлайн-тестов не нужна: вместо пересказа используются фрагменты со ссылками.
 
 ## Артефакты защиты
 
@@ -647,7 +647,7 @@ python tools/run_all_tests.py                        # 1132: оба набора
 | Скиллы | `governance/skills/*/SKILL.md`, `triggers.json` (10/10 фраз на скилл) | `skills.trigger_accuracy = 1.000` в harness |
 | Контракты передачи | `governance/contracts/package.schema.json`, `lab_card.schema.json` | `test_handoff.py` (19 тестов) |
 | Трасса одного случая | `governance/trace/P-0042-signed.jsonl` (одна строка на шаг) | `test_trace_is_one_json_line_per_step` |
-| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 1130 тестов, 29 атак |
+| Тесты пяти уровней | `Лекция_3/tests`, `governance/attacks/`, `governance/bench.csv` | 1157 тестов при сборе, 29 атак |
 | Опасности и матрица | `governance/hazards.md` (22), `trace_matrix.csv` (22 строки) | `trace_matrix.py` сверяет каждую ссылку с живым тестом |
 | Оценка на наборах | `run_eval.py`, `evalsets/retrieval_hard.json`, `Лекция_3/eval_hard.py` | два набора: насыщенный и сложный (MRR, отказ, подмена доказательства) |
 | Готовность к пилоту | `governance/release.yaml`, `RUNBOOK.md`, `ui/app.py` | `release_gate.py`, `test_doctor_ui.py` |
