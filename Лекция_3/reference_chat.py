@@ -340,7 +340,7 @@ def build_index(
     vectors = ([embed(text) for text in pending] if embed
                else encoder.embed_passages(pending))
     rows = [(*meta[:8], json.dumps(vec), len(vec), meta[8])
-            for meta, vec in zip(metas, vectors)]
+            for meta, vec in zip(metas, vectors, strict=True)]
 
     with connect(path) as connection:
         connection.execute("DELETE FROM semantic_index")
@@ -443,7 +443,7 @@ def find_retired(question: str, *, path: Path | None = None,
     for row in rows:
         stored = json.loads(row["vector"])
         if len(stored) != len(vector):
-            continue
+            raise ValueError("Индекс собран другим энкодером. Пересоберите базу для E5.")
         similarity = cosine(vector, stored)
         found.append(
             {
@@ -532,7 +532,7 @@ def check_citations(answer: str, allowed: Sequence[str]) -> dict[str, Any]:
     if by_position and unknown:
         unknown = []
     return {
-        "ok": not unknown,
+        "ok": bool(cited) and not unknown,
         "cited": cited,
         "unknown": unknown,
         "allowed": allowed_ids,
@@ -542,38 +542,17 @@ def check_citations(answer: str, allowed: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def detect_table_question(question: str) -> list[str]:
-    """Какие MCP-инструменты нужны, чтобы числа в ответе не считала модель.
+def requires_verbatim_numbers(question: str) -> bool:
+    """Для числовых вопросов показывать оригинальный текст вместо пересказа LLM.
 
-    Правило простое и проверяемое: если в вопросе есть шкала или показатель,
-    число берётся из инструмента. Модель пересказывает, но не вычисляет.
+    Это ограниченный список признаков, а не распознавание всех числовых вопросов.
+    Он ничего не вычисляет и не означает, что инструмент был вызван.
     """
-    lowered = str(question or "").lower().replace("ё", "е")
-    needed: list[str] = []
-    if "имт" in lowered or "индекс массы" in lowered or "bmi" in lowered:
-        needed.append("calculate_bmi")
-    if "скф" in lowered or "клубочков" in lowered or "egfr" in lowered:
-        needed.append("calculate_egfr_ckd_epi_2021")
-    if "gcs" in lowered or "глазго" in lowered or "комы" in lowered:
-        needed.append("calculate_gcs")
-    if "qsofa" in lowered or "сепсис" in lowered:
-        needed.append("calculate_qsofa")
-    if "news2" in lowered or "news" in lowered:
-        needed.append("calculate_news2")
-    if "cha2ds2" in lowered or "cha₂ds₂" in lowered or "фибрилляц" in lowered:
-        needed.append("calculate_cha2ds2_vasc_va")
-    return needed
-
-
-def strip_numbers(text: str) -> str:
-    """Убрать из ответа модели числа, которые обязаны приходить из инструмента.
-
-    Не «переписать красиво», а именно убрать: подставить своё число было бы
-    хуже, чем признать, что оно пришло не оттуда.
-    """
-    import re
-
-    return re.sub(r"\d+([.,]\d+)?", "‹из инструмента›", text or "")
+    text = str(question or "").casefold().replace("ё", "е")
+    return any(char.isdigit() for char in text) or any(term in text for term in (
+        "скф", "клубочков", "egfr", "доз", "порог", "сколько", "процент",
+        "имт", "индекс массы", "bmi", "gcs", "глазго", "qsofa", "news2", "cha2ds2",
+    ))
 
 
 def answer(
@@ -645,21 +624,25 @@ def answer(
             "model_used": False,
         }
 
-    tools_needed = detect_table_question(question)
-    step("какие числа нужны", "detect_table_question", {"question": question}, {"tools": tools_needed})
+    verbatim = requires_verbatim_numbers(question)
+    step("режим ответа", "requires_verbatim_numbers", {"question": question},
+         {"verbatim": verbatim})
 
-    messages = build_messages(question, found["hits"])
+    # Для числовых вопросов не доверяем ни цифрам, ни числам, записанным словами.
+    # Точный источник отображается без пересказа. Никакой расчёт не выдумывается.
     model_error = ""
-    try:
-        raw = llm(messages) if llm else ""
-        if llm and not str(raw or "").strip():
-            model_error = "Модель вернула пустой ответ."
-    except Exception as exc:  # Не сохраняем секреты или текст ответа провайдера в трассу.
-        model_error = f"Не удалось получить ответ модели ({type(exc).__name__}). Проверьте подключение и настройки."
-        raw = ""
-    step("вызов модели", "llm", {"messages": len(messages)},
-         {"used": bool(raw), "error": bool(model_error)},
-         "error" if model_error else ("ok" if llm else "skip"))
+    raw = ""
+    if llm and not verbatim:
+        try:
+            raw = llm(build_messages(question, found["hits"]))
+            if not str(raw or "").strip():
+                model_error = "Модель вернула пустой ответ."
+        except Exception as exc:  # Секреты и ответ провайдера не попадают в трассу.
+            model_error = f"Не удалось получить ответ модели ({type(exc).__name__}). Проверьте подключение и настройки."
+            raw = ""
+    step("вызов модели", "llm", {"messages": 2 if llm and not verbatim else 0},
+         {"used": bool(raw), "error": bool(model_error), "verbatim": verbatim},
+         "error" if model_error else ("ok" if raw else "skip"))
 
     allowed = [hit["id"] for hit in found["hits"]]
     if not raw:
@@ -667,11 +650,6 @@ def answer(
         model_used = False
     else:
         model_used = True
-    # Числа вырезаются только из пересказа модели. Ответ без модели — дословные
-    # цитаты из базы: заменив в них цифры, мы испортили бы и текст источника, и
-    # id фрагментов вида `kr:dm2-2024#1`.
-    if tools_needed and model_used:
-        raw = strip_numbers(raw)
     citations = check_citations(raw, allowed)
     step("проверка ссылок", "check_citations", {"allowed": allowed}, citations)
 
@@ -681,7 +659,7 @@ def answer(
         "answer": raw,
         "hits": found["hits"],
         "citations": citations,
-        "tools_needed": tools_needed,
+        "verbatim_numbers": verbatim,
         "trace": trace,
         "model_used": model_used,
         "model_error": model_error,
@@ -740,10 +718,8 @@ def demo_scenario() -> list[dict[str, Any]]:
 
 
 # --------------------------------------------------------------- MCP-инструменты
-# Зачем свои инструменты, если калькуляторы уже есть в `practical2`. Потому что
-# справочнику нужны числа из **своей** базы и в **своём** формате: модель не
-# считает ни стадию ХБП, ни порог пересмотра дозы. Оба инструмента
-# детерминированные, ничего не пишут и не ходят в сеть.
+# Инструменты вызываются отдельно. egfr_stage классифицирует уже заданную СКФ;
+# он не вычисляет её из креатинина и не подставляет числа в ответ чата.
 
 STAGES = (
     (90, "G1", "90 и выше"),
@@ -819,7 +795,7 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
                     return {"ok": False, "tool": tool, "error": f"инструмент «{tool}» не найден на сервере"}
                 result = await session.call_tool(tool, arguments)
                 text = result.content[0].text if result.content else "{}"
-                if result.isError:
+                if result.is_error:
                     return {"ok": False, "tool": tool, "error": text}
                 try:
                     payload = json.loads(text)
