@@ -29,7 +29,7 @@ COMMON_MODULES = (
     "utils.py", "validation.py", "validator.py",
     "drug_entity.py", "evidence_labels.py", "evidence_relevance.py",
     "evidence_radar.py", "evidence_graph.py", "evidence_navigator.py",
-    "evidence_index.py", "evidence_rag.py", "llm_client.py", "eval_retrieval.py",
+    "evidence_index.py", "evidence_rag.py", "embeddings.py", "study_design.py", "llm_client.py", "eval_retrieval.py",
     # Справочный чат: mcp_server импортирует отсюда egfr_stage и search, поэтому
     # без этого модуля комплект падал на старте с ModuleNotFoundError.
     "reference_chat.py",
@@ -38,6 +38,7 @@ COMMON_MODULES = (
 )
 COMMON_REQUIREMENTS = (
     "requests", "beautifulsoup4", "pyyaml", "sumy", "nltk", "numpy", "filelock", "defusedxml", "urllib3",
+    "sentence-transformers",
 )
 PROFILES = {
     "streamlit_web": {

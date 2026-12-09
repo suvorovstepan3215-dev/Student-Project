@@ -1,20 +1,16 @@
-"""Замер порога для смыслового поиска (e5) или триграмм.
+"""Замер порога для смыслового поиска e5.
 
 Одна команда вместо длинной строки в cmd:
 
     .venv\\Scripts\\python.exe tools\\check_threshold.py
-    .venv\\Scripts\\python.exe tools\\check_threshold.py --embedder hashed
 
-Зачем отдельный файл. Порог 0.30 откалиброван под триграммы, у e5 другая шкала
-косинуса: «свои» вопросы дают 0.85+, «чужие» — около 0.65-0.75. Если порог не
+У e5 шкала косинуса: «свои» вопросы дают 0.85+, «чужие» — около 0.65-0.75. Если порог не
 поправить, поиск будет отдавать всё подряд, и отказ перестанет работать.
 Скрипт печатает разрыв между своими и чужими вопросами и предлагает число.
 """
 
 from __future__ import annotations
 
-import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -46,13 +42,6 @@ IRRELEVANT = [
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Замер порога сходства")
-    parser.add_argument("--embedder", default=None,
-                        help="e5 (по умолчанию) или hashed для триграмм")
-    args = parser.parse_args()
-    if args.embedder:
-        os.environ["REFERENCE_EMBEDDER"] = args.embedder
-
     import embeddings
     import reference_chat as rc
 
@@ -61,7 +50,7 @@ def main() -> int:
     print(f"Готов:   {ok} — {reason}\n")
     if not ok:
         print("Модель недоступна. Установите sentence-transformers и скачайте модель,")
-        print("либо запустите с --embedder hashed (триграммы, офлайн).")
+        print("Укажите путь к локальной модели через E5_MODEL_DIR, если нужно.")
         return 1
 
     def score(question: str) -> float:

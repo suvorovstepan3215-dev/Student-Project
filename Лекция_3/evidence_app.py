@@ -1072,11 +1072,24 @@ with rag_tab:
         "Сбалансированный — релизные значения, они же проверяются harness.",
     )
     chosen = RAG_PRESETS[rag_preset]
+    rag_threshold = st.slider(
+        "Порог лексической опоры для отказа", min_value=0.0, max_value=1.0,
+        value=float(chosen["refusal_threshold"]), step=0.01,
+        key=f"rag_refusal_threshold_{rag_preset}",
+        help="Доля терминов вопроса, найденных во фрагментах. Это не косинусное сходство: "
+             "дополнительно действуют проверки понятий, темы и смысловой близости.",
+    )
     st.caption(
-        f"Порог отказа {chosen['refusal_threshold']:.0%} · бюджет контекста "
+        f"Порог лексической опоры {rag_threshold:.0%} · бюджет контекста "
         f"{chosen['budget']} символов · не больше {chosen['max_fragments']} фрагментов. "
         "Меньше контекста — дешевле и осторожнее; больше — шире охват и выше риск, "
         "что частичное совпадение будет принято за ответ."
+    )
+    rag_min_similarity = st.slider(
+        "Минимальное сходство каждого фрагмента с вопросом", 0.0, 1.0, 0.0, 0.01,
+        key="rag_min_similarity",
+        help="Косинусное сходство E5 с исходным вопросом: фрагменты ниже порога исключаются. "
+             "0 отключает дополнительную фильтрацию. Другие проверки отказа остаются включёнными.",
     )
     rag_use_model_queries = st.checkbox(
         "Второй поиск: английские запросы формулирует модель",
@@ -1100,6 +1113,8 @@ with rag_tab:
                     offline=rag_offline,
                     use_model_queries=rag_use_model_queries,
                     preset=rag_preset,
+                    refusal_threshold=rag_threshold,
+                    min_similarity=rag_min_similarity,
                 )
                 latency_ms = round((evidence_store.timing() - started_at) * 1000)
                 result["latency_ms"] = latency_ms
@@ -1142,7 +1157,9 @@ with rag_tab:
                 f"{used} из {budget} символов ({share:.0%} бюджета) · "
                 f"пресет «{context.get('preset')}», порог отказа "
                 f"{float(context.get('refusal_threshold') or 0):.0%} · "
-                f"опора {float(rag.get('support') or 0):.0%}"
+                f"опора {float(rag.get('support') or 0):.0%} · "
+                f"порог сходства {float(context.get('min_similarity') or 0):.2f}, "
+                f"отсеяно по сходству {context.get('dropped_similarity', 0)}"
                 + (
                     f" · отброшено коротких: {context.get('dropped_short')}"
                     if context.get("dropped_short")
@@ -1153,7 +1170,7 @@ with rag_tab:
             if context.get("selected_before_filter"):
                 with st.expander("Как считался контекст"):
                     st.write(
-                        f"Отобрано поиском до фильтра по длине: {context['selected_before_filter']}. "
+                        f"Отобрано поиском до фильтров: {context['selected_before_filter']}. "
                         f"После фильтра (не короче {40} символов): {context['fragments']}. "
                         f"Бюджет символов: {budget}; занято {used}. "
                         "Бюджет — это верхняя граница того, что уйдёт модели: фрагменты "
