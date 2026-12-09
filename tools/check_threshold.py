@@ -54,7 +54,10 @@ def main() -> int:
         return 1
 
     def score(question: str) -> float:
-        return rc.search(question)["max_similarity"]
+        value = rc.search(question)["max_similarity"]
+        if value is None:
+            raise ValueError("В индексе нет активных фрагментов. Сначала выполните python tools/build_reference.py.")
+        return value
 
     print(f"{'СВОИ ВОПРОСЫ (ответ есть)':<44} {'max':>7}")
     own = []

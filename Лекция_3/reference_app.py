@@ -109,8 +109,8 @@ def render_trace(trace: list[dict], stop_reason: str, stop_step: int | None) -> 
 def main() -> None:
     st.title("Справочный чат по клиническим рекомендациям")
     st.caption(
-        "Учебный справочник: ответы только из трёх документов, сокращённых до фрагментов. "
-        "Данные вымышленные либо взяты из открытых клинических рекомендаций. "
+        "Учебный справочник с искусственными записями и отдельными реальными публикациями. "
+        "Учебные редакции не являются официальными клиническими рекомендациями. "
         "Это не система для решений о диагностике и лечении."
     )
 
@@ -159,6 +159,10 @@ def main() -> None:
         else:
             st.info("Провайдер ещё не настроен в этой сессии: будут показаны цитаты без пересказа.")
 
+    corpus_by_id = {doc.get("identifier"): doc for doc in reference.load_corpus()}
+    st.warning("Учебные документы и записи example.invalid — не официальные рекомендации и не реальные публикации. "
+               "Отдельные статьи обозначены как реальные в корпусе; их содержание и актуальность "
+               "в этом приложении автоматически не проверяются.")
     history: list[dict] = st.session_state.setdefault("reference_chat", [])
 
     # история диалога
@@ -177,7 +181,10 @@ def main() -> None:
                 if turn.get("model_used"):
                     st.caption("Ответ модели. Ниже — фрагменты, на которые он ссылается.")
                 else:
-                    if turn.get("model_error"):
+                    if turn.get("guard_reason"):
+                        st.warning("Пересказ модели скрыт: " + turn["guard_reason"] +
+                                   " Показан исходный текст. Модель была вызвана; это не подтверждение достоверности источника.")
+                    elif turn.get("model_error"):
                         st.warning(turn["model_error"] + " Показаны цитаты без пересказа.")
                     else:
                         st.caption("Модель не использовалась: показаны цитаты без пересказа.")
@@ -188,7 +195,9 @@ def main() -> None:
                 if turn.get("citations"):
                     cites = turn["citations"]
                     if cites["ok"]:
-                        st.caption(f"check_citations: все ссылки среди найденных (покрытие {cites['coverage']:.0%}).")
+                        st.caption(f"Все указанные ссылки ведут к найденным фрагментам; "
+                                   f"использовано {cites['coverage']:.0%} найденных фрагментов. "
+                                   "Это не проверка правильности утверждений и не покрытие предложений.")
                     elif cites["unknown"]:
                         st.error(f"check_citations: ссылки на невыданные фрагменты — {', '.join(cites['unknown'])}")
                     else:
@@ -203,7 +212,18 @@ def main() -> None:
                             f"источник: {hit['source']} · год: {hit['year']} · версия: {hit['version']} "
                             f"· сходство: {hit['similarity']:.3f}"
                         )
-                        st.caption(hit["text"][:420] + ("…" if len(hit["text"]) > 420 else ""))
+                        doc = corpus_by_id.get(hit.get("doc_id"), {})
+                        url = str(doc.get("url") or "")
+                        if "example.invalid" in url or "учебн" in str(doc.get("source") or "").lower():
+                            st.warning("Учебная запись: не официальный первоисточник; ссылка example.invalid недействительна.")
+                        elif url.startswith("https://pubmed.ncbi.nlm.nih.gov/"):
+                            st.caption("Статья отмечена в корпусе как реальная; проверьте первоисточник и актуальность.")
+                            st.link_button("Открыть запись PubMed", url)
+                        else:
+                            st.caption("Происхождение и актуальность этой записи необходимо проверить самостоятельно.")
+                        if doc.get("provenance"):
+                            st.caption("Происхождение по данным корпуса: " + str(doc["provenance"]))
+                        st.caption(hit["text"])
 
             with st.expander("Трасса шагов", expanded=False):
                 render_trace(turn["trace"], turn["stop_reason"], turn.get("stop_step"))
@@ -296,6 +316,8 @@ def main() -> None:
                     "год": doc.get("year"),
                     "версия": doc.get("version"),
                     "статус": doc.get("status"),
+                    "происхождение": doc.get("provenance"),
+                    "адрес": doc.get("url"),
                 }
                 for doc in corpus
             ],

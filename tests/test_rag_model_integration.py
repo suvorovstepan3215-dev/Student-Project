@@ -226,3 +226,72 @@ def test_alarm_ui_shows_stop_without_trying_retrieval(monkeypatch):
     result = app.session_state['rag_result']
     assert result['refusal_code'] == 'alarm' and not result['llm_used']
     assert any('обнаружен тревожный признак' in m.value for m in app.markdown)
+
+
+def test_similarity_reported_before_filter_and_empty_index(tmp_path):
+    db = tmp_path / 'reference.db'
+    corpus = [{'identifier': 'a', 'title': 'A', 'source': 'demo', 'status': 'active',
+               'abstract': 'A sufficiently long text about metformin that makes an active searchable fragment. ' * 2}]
+    reference_chat.build_index(corpus, path=db, embed=lambda text: [1.0, 0.0])
+    result = reference_chat.search('q', path=db, threshold=0.87, embed=lambda text: [0.6, 0.8])
+    assert result['hits'] == [] and result['max_similarity'] == pytest.approx(0.6)
+    negative = reference_chat.search('q', path=db, threshold=0.87, embed=lambda text: [-1.0, 0.0])
+    assert negative['max_similarity'] == -1.0
+    empty = reference_chat.search('q', path=tmp_path / 'empty.db', embed=lambda text: [1.0, 0.0])
+    assert empty['max_similarity'] is None and not empty['has_support']
+
+
+def test_citation_metric_counts_sources_not_claims():
+    allowed = ['a#1', 'b#1']
+    value = reference_chat.check_citations('Первое [1]. Второе [a#1].', allowed)
+    assert value['ok'] and value['coverage'] == .5
+    assert value['metric'] == 'fraction_of_retrieved_fragments_cited'
+    bad = reference_chat.check_citations('Первое [1]. Другое [3].', allowed)
+    assert not bad['ok'] and bad['unknown'] == ['3']
+
+
+@pytest.mark.parametrize('model_text', [
+    'Пациента необходимо предупредить о необходимости прекратить приём [a#1].',
+    'Принимайте лекарство [a#1].',
+    'Доза составляет 999 мг [a#1].',
+    'Доза составляет две таблетки [a#1].',
+    'Без ссылки.',
+    'Утверждение с известной ссылкой [a#1]. Другое без ссылки.',
+    'Неверная ссылка [fake#1].',
+])
+def test_unsafe_or_uncited_model_reply_falls_back(monkeypatch, model_text):
+    hit = {'id': 'a#1', 'title': 'Учебный фрагмент', 'text': 'Содержимое источника.',
+           'source': 'учебный', 'year': '2024', 'version': '2024'}
+    monkeypatch.setattr(reference_chat, 'search', lambda *a, **kw: {
+        'hits': [hit], 'has_support': True, 'max_similarity': .9})
+    monkeypatch.setattr(reference_chat, 'find_missing_topic', lambda *a: None)
+    result = reference_chat.answer('метформин', llm=lambda messages: model_text)
+    assert result['model_attempted'] and not result['model_used']
+    assert result['guard_reason'] and hit['text'] in result['answer']
+    assert model_text not in result['answer']
+
+
+def test_exact_numeric_excerpt_keeps_adjacent_conditions_and_full_source_available():
+    from evidence_index import chunk_document
+    documents = reference_chat.load_corpus()
+    doc = next(item for item in documents if item['identifier'] == 'kr:dm2-2024')
+    chunks = chunk_document(doc)
+    hits = [{'id': c.id, 'doc_id': c.doc_id, 'title': c.title, 'text': c.text,
+             'source': c.source, 'year': '2024'} for c in chunks]
+    selected = reference_chat.select_verbatim_passages('какая доза метформина при снижении СКФ', hits)
+    assert len(selected) == 1 and selected[0]['id'] == 'kr:dm2-2024#1'
+    assert 'ниже 45' in selected[0]['text'] and 'ниже 30' in selected[0]['text']
+    assert selected[0]['text'] in hits[0]['text']
+    assert len(selected[0]['text']) < len(hits[0]['text'])
+    assert hits[1]['text'] != selected[0]['text']
+
+
+def test_smoke_evaluator_reports_mismatches_and_hits():
+    from tools.eval_reference_smoke import run_cases
+    cases = [
+        {'id': 'a', 'category': 'answerable', 'question': 'a', 'expected_status': 'answered', 'expected_hit': 'a#1'},
+        {'id': 'b', 'category': 'missing', 'question': 'b', 'expected_status': 'refused'},
+    ]
+    result = run_cases(cases, lambda q: {'status': 'answered', 'hits': [{'id': 'a#1'}], 'max_similarity': .89})
+    assert result[0]['passed'] and not result[1]['passed']
+    assert result[0]['best_similarity'] == .89
