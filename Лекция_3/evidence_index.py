@@ -6,16 +6,14 @@ supported the sentence. Here each fragment becomes a citable unit with its own
 id, source, version/date and provenance, and retrieval is measured (recall@k)
 instead of assumed.
 
-No external services, no downloads: the dense part is a deterministic hashed
-character-trigram embedding, so tests and demos run offline. It can be replaced
-by a real encoder via the `embed` argument without touching the rest.
+Dense retrieval uses the local multilingual E5 encoder. Its model weights
+must be available locally, or downloaded on first use.
 """
 
 from __future__ import annotations
 
 import math
 import re
-import zlib
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, Sequence
@@ -77,16 +75,6 @@ def tokens(text: str) -> list[str]:
     ("метформина"/"метформином") without a morphological dictionary.
     """
     return [w[:6] for w in WORD.findall(str(text or "").lower())][:400]
-
-
-def hashed_embed(text: str, dim: int = 256) -> list[float]:
-    """Deterministic trigram bag, L2-normalized. Stand-in for a real encoder."""
-    vector = [0.0] * dim
-    padded = " " + str(text or "").lower() + " "
-    for i in range(len(padded) - 2):
-        vector[zlib.crc32(padded[i : i + 3].encode("utf-8")) % dim] += 1.0
-    norm = math.sqrt(sum(v * v for v in vector)) or 1.0
-    return [v / norm for v in vector]
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -234,7 +222,7 @@ class HybridIndex:
             c if isinstance(c, Chunk) else Chunk(**{k: v for k, v in c.items() if k in Chunk.__annotations__})
             for c in chunks
         ]
-        # Плотная часть — настоящая модель (`embeddings.resolve()`), а не триграммы.
+        # Плотная часть — настоящая модель (`embeddings.resolve()`), multilingual-e5-small.
         # `embed`/`query_embed` остаются для тестов и офлайн-режима.
         if embed is None or query_embed is None:
             import embeddings as _embeddings
@@ -307,6 +295,21 @@ class HybridIndex:
                 }
             )
         return results
+
+    def similarities(self, query: str, ids: Sequence[str]) -> dict[str, float]:
+        """Cosine similarity for each requested chunk, with one query encoding."""
+        if not ids:
+            return {}
+        vector = self.query_embed(query)
+        norm = math.sqrt(sum(x * x for x in vector)) or 1.0
+        scores = {}
+        for cid in ids:
+            stored = self._vec.get(cid)
+            if stored is None or len(stored) != len(vector):
+                raise ValueError("Размерности векторов запроса и фрагмента не совпадают.")
+            other_norm = math.sqrt(sum(x * x for x in stored)) or 1.0
+            scores[cid] = sum(a * b for a, b in zip(vector, stored)) / (norm * other_norm)
+        return scores
 
     def similarity(self, query: str, ids: Sequence[str] | None = None) -> float:
         """Максимальный косинус запроса к указанным фрагментам.

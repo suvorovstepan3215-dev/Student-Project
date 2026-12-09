@@ -833,6 +833,8 @@ def retrieve_fragments(
     session_llm_config: dict[str, Any] | None = None,
     use_model_queries: bool = True,
     preset: str = DEFAULT_PRESET,
+    refusal_threshold: float | None = None,
+    min_similarity: float = 0.0,
 ) -> dict[str, Any]:
     """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments.
 
@@ -856,7 +858,12 @@ def retrieve_fragments(
     if not 1 <= int(rows) <= 30:
         raise ValueError("Число результатов на источник должно быть от 1 до 30.")
     settings = resolve_preset(preset)
-    threshold = float(settings["refusal_threshold"])
+    threshold = float(settings["refusal_threshold"] if refusal_threshold is None else refusal_threshold)
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("Порог лексической опоры должен быть от 0 до 1.")
+    min_similarity = float(min_similarity)
+    if not 0.0 <= min_similarity <= 1.0:
+        raise ValueError("Порог сходства должен быть от 0 до 1.")
     budget = int(settings["budget"])
     max_fragments = int(settings["max_fragments"])
 
@@ -901,6 +908,16 @@ def retrieve_fragments(
         [question, *expand_class_terms(question), *expand_clinical_concepts(question)]
     ).strip()
     selected = index.select(search_query, top=max_fragments * 2, budget=budget)
+    selected_before_filter = len(selected)
+    # Фильтр использует исходный вопрос (как справочный чат), не RRF-ранг.
+    # Индекс уже хранит векторы: кодируем вопрос только один раз.
+    scores = index.similarities(question, [f["id"] for f in selected]) if selected and hasattr(index, "similarities") else {}
+    if min_similarity and selected and not scores:
+        raise ValueError("Невозможно применить фильтр сходства: векторы недоступны.")
+    dropped_similarity = sum(1 for f in selected if min_similarity > 0 and scores and scores[f["id"]] < min_similarity)
+    if scores:
+        selected = [{**f, "similarity": round(scores[f["id"]], 4)} for f in selected
+                    if min_similarity == 0 or scores[f["id"]] >= min_similarity]
     fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:max_fragments]
     # Приоритет доказательства: на вопрос про эффект РКИ и метаанализ выше
     # наблюдательного исследования и протокола без результатов. Перестановка
@@ -981,8 +998,10 @@ def retrieve_fragments(
             "used_chars": sum(len(f["text"]) for f in fragments),
             "fragments": len(fragments),
             "max_fragments": max_fragments,
-            "selected_before_filter": len(selected),
+            "selected_before_filter": selected_before_filter,
             "dropped_short": dropped_short,
+            "min_similarity": min_similarity,
+            "dropped_similarity": dropped_similarity,
             "refusal_threshold": threshold,
             "support": support,
             "concept_threshold": concept_threshold,
@@ -1177,6 +1196,8 @@ def answer_with_rag(
     offline: bool = False,
     use_model_queries: bool = True,
     preset: str = DEFAULT_PRESET,
+    refusal_threshold: float | None = None,
+    min_similarity: float = 0.0,
 ) -> dict[str, Any]:
     """Retrieve, optionally generate, then verify citations — always return both.
 
@@ -1192,6 +1213,8 @@ def answer_with_rag(
         session_llm_config=session_llm_config,
         use_model_queries=use_model_queries,
         preset=preset,
+        refusal_threshold=refusal_threshold,
+        min_similarity=min_similarity,
     )
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {
@@ -1210,7 +1233,12 @@ def answer_with_rag(
             "Во фрагментах нет ответа: по этому запросу релевантные источники не найдены. "
             "Уточните формулировку, добавьте МНН или английский эквивалент, расширьте диапазон дат."
         )
-        if result.get("records_found"):
+        if result.get("context", {}).get("dropped_similarity"):
+            result["answer"] = (
+                "Отобранные фрагменты не прошли минимальный порог сходства с вопросом. "
+                "Попробуйте снизить порог или уточнить вопрос."
+            )
+        elif result.get("records_found"):
             # Записи есть, а цитируемых фрагментов нет — это другой диагноз, и его
             # нужно назвать, иначе всё выглядит как «ничего не нашлось».
             result["answer"] = (

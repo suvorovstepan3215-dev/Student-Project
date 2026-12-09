@@ -1,14 +1,7 @@
 """Энкодер для смыслового поиска: multilingual-e5-small.
 
-Один модуль на весь проект. Раньше каждый вызов тащил `hashed_embed` из
-`evidence_index` — триграммы, которые ловят форму слова, а не смысл. Здесь
-появляется настоящая модель, и все места, где нужен вектор, берут его отсюда.
-
-Почему e5, а не随便 какая модель:
-  * `intfloat/multilingual-e5-small` — 384 измерения, ~470 МБ, работает без GPU;
-  * обучена на парах «запрос — документ», поэтому понимает перефраз;
-  * многоязычная: русский вопрос и английский абстракт попадают в одно
-    пространство, а в медицинском корпусе половина источников англоязычная.
+Один модуль на весь проект: intfloat/multilingual-e5-small, 384 измерения.
+Модель работает на CPU, первый запуск может потребовать скачивания весов.
 
 Два правила e5, которые нарушать нельзя:
 
@@ -18,14 +11,8 @@
   2. **Нормировка.** Векторы приводятся к длине 1 (`normalize_embeddings=True`),
      поэтому косинус — это просто скалярное произведение.
 
-Выбор энкодера — переменная окружения `REFERENCE_EMBEDDER`:
-
-  * `e5` (по умолчанию) — настоящая модель;
-  * `hashed` — триграммы, только для машины без модели и для офлайн-тестов.
-
-Тихий откат на триграммы запрещён: если выбрана e5, а её нет, это ошибка с
-инструкцией, а не «поиск вроде работает». Молчаливая подмена энкодера — худший
-вид деградации: метрики выглядят нормально, а смысловой поиск не работает.
+Модель выбирается по умолчанию; локальный путь задаётся E5_MODEL_DIR.
+Если модель недоступна, возвращается ошибка, а не подмена алгоритма.
 """
 
 from __future__ import annotations
@@ -41,12 +28,6 @@ PASSAGE_PREFIX = "passage: "
 
 class EmbedderNotAvailable(RuntimeError):
     """Модель выбрана, но недоступна. Ошибка с инструкцией, не тихий откат."""
-
-
-def _hashed(text: str) -> list[float]:
-    from evidence_index import hashed_embed
-
-    return hashed_embed(text)
 
 
 class E5Embedder:
@@ -77,8 +58,7 @@ class E5Embedder:
         except ImportError as exc:  # pragma: no cover - зависит от окружения
             raise EmbedderNotAvailable(
                 "Не установлен sentence-transformers. Установите:\n"
-                "  .venv\\Scripts\\python.exe -m pip install -r requirements.txt\n"
-                "Либо переключитесь на триграммы: set REFERENCE_EMBEDDER=hashed"
+                "  .venv\\Scripts\\python.exe -m pip install -r requirements.txt"
             ) from exc
         try:
             try:
@@ -124,25 +104,6 @@ class E5Embedder:
         return [[float(x) for x in row] for row in vectors]
 
 
-class HashedEmbedder:
-    """Триграммы. Только для офлайн-тестов и машины без модели."""
-
-    name = "hashed-trigram"
-    dim = 256
-
-    def embed_query(self, text: str) -> list[float]:
-        return _hashed(text)
-
-    def embed_passage(self, text: str) -> list[float]:
-        return _hashed(text)
-
-    def embed_queries(self, texts: Sequence[str]) -> list[list[float]]:
-        return [_hashed(t) for t in texts]
-
-    def embed_passages(self, texts: Sequence[str]) -> list[list[float]]:
-        return [_hashed(t) for t in texts]
-
-
 _CACHE: dict[str, Any] = {}
 
 
@@ -151,15 +112,10 @@ def resolve(name: str | None = None) -> Any:
     key = (name or os.environ.get("REFERENCE_EMBEDDER") or "e5").strip().lower()
     if key in _CACHE:
         return _CACHE[key]
-    if key in {"hashed", "trigram", "trigrams"}:
-        encoder: Any = HashedEmbedder()
-    elif key in {"e5", "e5-small", "multilingual-e5-small"}:
-        model_dir = os.environ.get("E5_MODEL_DIR") or MODEL_NAME
-        encoder = E5Embedder(model_dir)
-    else:
-        raise EmbedderNotAvailable(
-            f"Неизвестный энкодер «{key}». Допустимо: e5, hashed."
-        )
+    if key not in {"e5", "e5-small", "multilingual-e5-small"}:
+        raise EmbedderNotAvailable(f"Неизвестный энкодер «{key}». Допустимо только e5.")
+    model_dir = os.environ.get("E5_MODEL_DIR") or MODEL_NAME
+    encoder: Any = E5Embedder(model_dir)
     _CACHE[key] = encoder
     return encoder
 
@@ -189,8 +145,6 @@ def is_available() -> tuple[bool, str]:
         encoder = resolve()
     except EmbedderNotAvailable as exc:
         return False, str(exc)
-    if isinstance(encoder, HashedEmbedder):
-        return True, "триграммы (осознанный офлайн-режим)"
     try:
         encoder.embed_query("проверка")
     except EmbedderNotAvailable as exc:

@@ -30,6 +30,7 @@ for path in (HERE, ROOT / "practical2"):
         sys.path.insert(0, str(path))
 
 import reference_chat as reference  # noqa: E402
+from llm_client import chat_completion, describe_config  # noqa: E402
 
 TRACE_DIR = ROOT / "governance" / "reference" / "traces"
 
@@ -39,9 +40,7 @@ TRACE_DIR = ROOT / "governance" / "reference" / "traces"
 def ensure_index() -> dict:
     """Собрать базу один раз за запуск процесса.
 
-    Раньше функция вызывалась при каждом рендере страницы: для триграмм это
-    было 19 мс, и комментарий «кэш не нужен» был верен. С настоящим энкодером
-    пересборка — это 15 прогонов модели, то есть секунды на каждое нажатие,
+    Пересборка с нейросетевым энкодером занимает время на CPU,
     и Streamlit успевает перезапустить скрипт раньше, чем индекс готов.
 
     Сбросить кэш после правки корпуса: кнопка «Пересобрать» в интерфейсе или
@@ -137,8 +136,27 @@ def main() -> None:
             f"(отозванных {info.get('retired', 0)}). Вектор: {info.get('dim', 256)} измерений."
         )
         if st.button("Пересобрать базу", width='stretch'):
+            ensure_index.clear()
             st.session_state["reference_index_info"] = ensure_index()
             st.success("База пересобрана из корпуса.")
+
+    config = st.session_state.get("rag_provider_config")
+    with st.expander("Модель для справочного чата", expanded=not bool(config)):
+        st.caption("Настройте провайдера и ключ на странице «Навигатор по доказательствам» "
+                   "во вкладке «ИИ-помощник (RAG)» → «Настройка модели». "
+                   "Настройки общие для текущей сессии; ключ не сохраняется в файлы. "
+                   "При облачном провайдере вопрос и найденные фрагменты отправляются в сервис: "
+                   "не вводите данные пациентов.")
+        use_model = st.checkbox("Использовать настроенную модель для ответа", value=True,
+                                key="reference_use_model")
+        if config:
+            status = describe_config(config)
+            if status.get("configured"):
+                st.success(f"Настроено: {status.get('provider', '')} · {status.get('model', '')}")
+            else:
+                st.warning(f"Модель не настроена: {status.get('reason', 'проверьте настройки')}")
+        else:
+            st.info("Провайдер ещё не настроен в этой сессии: будут показаны цитаты без пересказа.")
 
     history: list[dict] = st.session_state.setdefault("reference_chat", [])
 
@@ -158,7 +176,10 @@ def main() -> None:
                 if turn.get("model_used"):
                     st.caption("Ответ модели. Ниже — фрагменты, на которые он ссылается.")
                 else:
-                    st.caption("Модель не подключена: показаны цитаты без пересказа.")
+                    if turn.get("model_error"):
+                        st.warning(turn["model_error"] + " Показаны цитаты без пересказа.")
+                    else:
+                        st.caption("Модель не использовалась: показаны цитаты без пересказа.")
 
                 if turn.get("tools_needed"):
                     st.info(
@@ -214,7 +235,12 @@ def main() -> None:
         question = demo
 
     if question:
-        result = reference.answer(question, threshold=threshold, top_k=top_k)
+        def generate(messages):
+            return str(chat_completion(messages, session_config=config, temperature=0.1,
+                                       max_tokens=900).get("text") or "")
+
+        result = reference.answer(question, threshold=threshold, top_k=top_k,
+                                  llm=generate if use_model and config else None)
 
         # MCP: числа не из модели
         mcp_result = None

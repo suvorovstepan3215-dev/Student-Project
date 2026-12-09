@@ -17,10 +17,9 @@
    останавливают диалог: причина и шаг записываются в трассу, ответ с
    рекомендацией после остановки не показывается.
 
-Почему эмбеддинг остаётся `hashed_embed`. Настоящий энкодер требует скачивания
-модели при первом запуске: тесты и демонстрация перестали бы работать без сети.
-Вектор здесь — функция от текста, поэтому его можно хранить в базе и считать
-одинаково на любом прогоне. Замена — аргумент `embed` у `SemanticIndex`.
+Энкодер — `multilingual-e5-small` из `embeddings.py` (384 измерения). Вопрос
+кодируется с префиксом `query: `, документ — `passage: `, векторы нормированы.
+Если модель недоступна, поиск возвращает ошибку с инструкцией.
 
 Данные вымышленные. Это учебный справочник, а не система для решений о
 диагностике и лечении.
@@ -35,7 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
-from evidence_index import chunk_document, hashed_embed
+import embeddings
+from evidence_index import chunk_document
 
 ROOT = Path(__file__).resolve().parent.parent
 CORPUS = ROOT / "evalsets" / "reference_corpus.json"
@@ -43,9 +43,20 @@ DEFAULT_DB = ROOT / "governance" / "reference" / "reference.db"
 
 # Порог сходства по умолчанию. Вынесен в интерфейс: смысл настройки в том, чтобы
 # врач видел, как меняется выдача при 0.15 / 0.30 / 0.50, а не верил числу.
-SIMILARITY_THRESHOLD = 0.30
+#
+# Значение откалибровано под e5. Замер
+# (`tools/check_threshold.py`) на 7 вопросах с ответом и 8 без ответа:
+#   свои  0.882 … 0.915, чужие 0.758 … 0.865, зазор +0.017.
+# 0.87 лежит в зазоре: 0 ложных ответов и 0 ложных отказов на этом наборе.
+#
+# ВНИМАНИЕ: зазор узкий, всего 0.017. Это свойство e5 — она сжимает косинус в
+# верхнюю часть шкалы, поэтому «погода в Казани» даёт 0.758. Порог надо
+# перепроверять при изменении корпуса: набор из 15 фрагментов на одну тему
+# делает все тексты похожими друг на друга.
+SIMILARITY_THRESHOLD = 0.87
 TOP_K = 4
-VECTOR_DIM = 256
+# Размерность e5-small — 384.
+VECTOR_DIM = embeddings.resolve().dim
 
 # --------------------------------------------------------------- остановки
 # Слова тревожных признаков. Список короткий и закрытый намеренно: он проверяется
@@ -105,8 +116,7 @@ OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
 # корни, по которым тема узнаётся в вопросе и в тексте документа.
 #
 # Зачем это нужно. Порог сходства сам по себе не отвечает на вопрос «есть ли
-# такое в базе»: хешированный триграммный вектор даёт 0.45 на «алкоголь и
-# метформин» только потому, что рядом стоит слово «метформин». Поэтому отказ
+# такое в базе»: близкий по словам результат может не содержать ответа. Поэтому отказ
 # решает не число, а карта покрытия: справочник знает, о каких темах у него есть
 # документы, и если спросили про тему, которой нет, — отвечает «нет в базе».
 #
@@ -275,7 +285,7 @@ def build_index(
     corpus: Iterable[dict[str, Any]] | None = None,
     *,
     path: Path | None = None,
-    embed: Callable[[str], list[float]] = hashed_embed,
+    embed: Callable[[str], list[float]] | None = None,
 ) -> dict[str, Any]:
     """Нарезать документы и сложить векторы в таблицу `semantic_index`.
 
@@ -287,9 +297,12 @@ def build_index(
     `status='retired'`: `search` её отбрасывает, `search(include_retired=True)`
     показывает — чтобы на демонстрации было видно разницу.
     """
+    encoder = embeddings.resolve()
     documents = list(corpus if corpus is not None else load_corpus())
     rows: list[tuple[Any, ...]] = []
     kept: list[Fragment] = []
+    pending: list[str] = []
+    metas: list[tuple[Any, ...]] = []
     retired = 0
     for document in documents:
         for chunk in chunk_document(document):
@@ -305,8 +318,9 @@ def build_index(
             )
             if fragment.status != "active":
                 retired += 1
-            vector = embed(f"{fragment.title} {fragment.text}")
-            rows.append(
+            # Текст для вектора: заголовок + тело. Кодируется ниже одним батчем.
+            pending.append(f"{fragment.title} {fragment.text}")
+            metas.append(
                 (
                     fragment.id,
                     fragment.doc_id,
@@ -316,12 +330,17 @@ def build_index(
                     fragment.year,
                     fragment.version,
                     fragment.status,
-                    json.dumps(vector),
-                    len(vector),
                     _sha256(fragment.text),
                 )
             )
             kept.append(fragment)
+
+    # Один батч на весь корпус. Пятнадцать отдельных прогонов модели занимали бы
+    # десятки секунд на CPU, пакетный — доли секунды.
+    vectors = ([embed(text) for text in pending] if embed
+               else encoder.embed_passages(pending))
+    rows = [(*meta[:8], json.dumps(vec), len(vec), meta[8])
+            for meta, vec in zip(metas, vectors)]
 
     with connect(path) as connection:
         connection.execute("DELETE FROM semantic_index")
@@ -335,7 +354,8 @@ def build_index(
         "fragments": len(kept),
         "active": len(kept) - retired,
         "retired": retired,
-        "dim": VECTOR_DIM,
+        "dim": encoder.dim,
+        "encoder": encoder.name,
         "path": str(path or DEFAULT_DB),
     }
 
@@ -347,15 +367,18 @@ def search(
     threshold: float = SIMILARITY_THRESHOLD,
     include_retired: bool = False,
     path: Path | None = None,
-    embed: Callable[[str], list[float]] = hashed_embed,
+    embed: Callable[[str], list[float]] | None = None,
 ) -> dict[str, Any]:
     """Найти близкие фрагменты по косинусу и решить, есть ли опора.
 
     Возвращает и найденное, и `max_similarity`, и `has_support`. Решение об
     отказе принимает вызывающий код по `has_support`: так порог, который врач
     двигает ползунком, влияет на ответ, а не только на подсветку.
+
+    Вопрос кодируется с префиксом `query: ` — это требование e5, не стилистика.
     """
-    vector = embed(question)
+    encoder = embeddings.resolve()
+    vector = embed(question) if embed else encoder.embed_query(question)
     with connect(path) as connection:
         query = "SELECT * FROM semantic_index"
         if not include_retired:
@@ -363,8 +386,15 @@ def search(
         rows = connection.execute(query).fetchall()
 
     scored = []
+    mismatched = 0
     for row in rows:
-        similarity = cosine(vector, json.loads(row["vector"]))
+        stored = json.loads(row["vector"])
+        if len(stored) != len(vector):
+            # База собрана другим энкодером. Косинус между 384 и 256 даст мусор,
+            # поэтому это не «нет результатов», а явная ошибка сборки.
+            mismatched += 1
+            continue
+        similarity = cosine(vector, stored)
         if similarity < threshold:
             continue
         scored.append(
@@ -380,6 +410,8 @@ def search(
                 "similarity": round(similarity, 4),
             }
         )
+    if mismatched:
+        raise ValueError("Индекс собран другим энкодером. Пересоберите базу для E5.")
     scored.sort(key=lambda item: (-item["similarity"], item["id"]))
     hits = scored[:top_k]
     best = max((item["similarity"] for item in scored), default=0.0)
@@ -391,22 +423,28 @@ def search(
         "max_similarity": round(best, 4),
         "has_support": bool(hits),
         "indexed": len(rows),
+        "encoder": encoder.name,
+        "dim_mismatch": mismatched,
     }
 
 
-def find_retired(question: str, *, path: Path | None = None, embed: Callable[[str], list[float]] = hashed_embed) -> list[dict[str, Any]]:
+def find_retired(question: str, *, path: Path | None = None,
+                 embed: Callable[[str], list[float]] | None = None) -> list[dict[str, Any]]:
     """Что нашлось бы, если не отбрасывать отозванные редакции.
 
     Отдельная функция, потому что это проверка требования: поиск устаревшую
     редакцию находит, а в ответ она не попадает. Показать это можно только
     сравнив два вызова.
     """
-    vector = embed(question)
+    vector = embed(question) if embed else embeddings.resolve().embed_query(question)
     with connect(path) as connection:
         rows = connection.execute("SELECT * FROM semantic_index WHERE status != 'active'").fetchall()
     found = []
     for row in rows:
-        similarity = cosine(vector, json.loads(row["vector"]))
+        stored = json.loads(row["vector"])
+        if len(stored) != len(vector):
+            continue
+        similarity = cosine(vector, stored)
         found.append(
             {
                 "id": row["fragment_id"],
@@ -611,8 +649,17 @@ def answer(
     step("какие числа нужны", "detect_table_question", {"question": question}, {"tools": tools_needed})
 
     messages = build_messages(question, found["hits"])
-    raw = llm(messages) if llm else ""
-    step("вызов модели", "llm", {"messages": len(messages)}, {"used": bool(llm)}, "ok" if llm else "skip")
+    model_error = ""
+    try:
+        raw = llm(messages) if llm else ""
+        if llm and not str(raw or "").strip():
+            model_error = "Модель вернула пустой ответ."
+    except Exception as exc:  # Не сохраняем секреты или текст ответа провайдера в трассу.
+        model_error = f"Не удалось получить ответ модели ({type(exc).__name__}). Проверьте подключение и настройки."
+        raw = ""
+    step("вызов модели", "llm", {"messages": len(messages)},
+         {"used": bool(raw), "error": bool(model_error)},
+         "error" if model_error else ("ok" if llm else "skip"))
 
     allowed = [hit["id"] for hit in found["hits"]]
     if not raw:
@@ -637,6 +684,7 @@ def answer(
         "tools_needed": tools_needed,
         "trace": trace,
         "model_used": model_used,
+        "model_error": model_error,
         "threshold": threshold,
         "max_similarity": found["max_similarity"],
     }
@@ -747,6 +795,7 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
     что сервер не поднялся, но и подставлять число вместо ошибки нельзя.
     """
     import asyncio
+    import os
     import sys
 
     from mcp import ClientSession, StdioServerParameters
@@ -759,7 +808,8 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
             command=sys.executable,
             args=["mcp_server.py"],
             cwd=str(here),
-            env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+                 **{key: os.environ[key] for key in ("E5_MODEL_DIR", "E5_DEVICE", "REFERENCE_EMBEDDER", "HF_HOME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE") if key in os.environ}},
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -769,6 +819,8 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
                     return {"ok": False, "tool": tool, "error": f"инструмент «{tool}» не найден на сервере"}
                 result = await session.call_tool(tool, arguments)
                 text = result.content[0].text if result.content else "{}"
+                if result.isError:
+                    return {"ok": False, "tool": tool, "error": text}
                 try:
                     payload = json.loads(text)
                 except json.JSONDecodeError:

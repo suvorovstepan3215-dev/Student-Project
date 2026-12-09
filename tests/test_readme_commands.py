@@ -299,7 +299,7 @@ def test_tech_document_paths_and_functions_exist():
 
     found = ROOT / "Лекция_3" / "evidence_index.py"
     found_text = found.read_text(encoding="utf-8") + (ROOT / "Лекция_3" / "evidence_rag.py").read_text(encoding="utf-8")
-    for function in ("hashed_embed", "rrf", "chunk_document", "refusal_decision"):
+    for function in ("rrf", "chunk_document", "refusal_decision"):
         assert f"def {function}" in found_text, function
 
 
@@ -308,8 +308,8 @@ def test_tech_document_numbers_match_code():
     text = TECH.read_text(encoding="utf-8")
     index = (ROOT / "Лекция_3" / "evidence_index.py").read_text(encoding="utf-8")
 
-    assert "dim: int = 256" in index, "изменился размер эмбеддинга — обновите документ"
-    assert "hashed_char_trigram@256" not in text or "256" in text
+    assert "MODEL_DIM = 384" in (ROOT / "Лекция_3" / "embeddings.py").read_text(encoding="utf-8")
+    assert "384" in text
     assert "def rrf(" in index and "k: int = 60" in index, "изменилось k в RRF — обновите документ"
     assert "k = 60" in text or "k=60" in text
 

@@ -31,7 +31,7 @@ components:
   index:
     chunker: "evidence_index.chunk_document@v1 (по границам предложений)"
     search_query: "вопрос + классы + клинические понятия (раньше искали по сырой фразе)"
-    embedding: "hashed_char_trigram@256 (детерминированный, офлайн)"
+    embedding: "intfloat/multilingual-e5-small@384 (локальная модель)"
     fusion: "rrf@k60"
     budget_chars: 6000
     max_fragments: 8

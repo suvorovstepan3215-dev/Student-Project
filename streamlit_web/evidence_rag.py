@@ -13,6 +13,7 @@ fragments under the same citation contract, so the UI never shows a fake answer.
 
 from __future__ import annotations
 
+import math
 import re
 from datetime import date
 from typing import Any, Sequence
@@ -33,6 +34,11 @@ from llm_client import LLMNotConfigured, LLMPolicyError, LLMUnavailable, chat_co
 from study_design import rerank as rerank_study_design
 
 MAX_CONTEXT_CHARS = 6000
+# Порог смысловой близости для отказа. Откалиброван под e5 там же, где
+# справочный чат: свои вопросы дают 0.882-0.915, чужие 0.758-0.865.
+# Значение ниже 0.87 остаётся запасом: отказ по смыслу не должен срабатывать
+# раньше, чем отказ по понятиям, иначе он начнёт рубить верные ответы.
+SEMANTIC_THRESHOLD = 0.80
 # Предел длины вопроса для второго поиска: тот же, что у поля ввода.
 QUESTION_CHAR_LIMIT = 1000
 MAX_CITED_FRAGMENTS = 8
@@ -283,6 +289,7 @@ def refusal_decision(
     query_terms: Sequence[str],
     lexical_threshold: float = REFUSAL_THRESHOLD,
     concept_threshold: float = CONCEPT_THRESHOLD,
+    scope_reason: bool = False,
 ) -> dict[str, Any]:
     """Одно правило отказа, вызываемое и боевым путём, и оценкой.
 
@@ -317,12 +324,91 @@ def refusal_decision(
         refused = bool(concepts["missing_required"]) or (
             lexical < lexical_threshold and concepts["score"] < concept_threshold
         )
+    # Причина называется явно. Раньше интерфейс всегда писал «низкая лексическая
+    # опора», даже когда лексика была 100%, а отказало потерянное понятие.
+    # Врач видел противоречие: «опора 100%» и рядом «низкая опора».
+    if concepts.get("missing_required"):
+        reason = "topic_missing"
+    elif scope_reason:
+        reason = "out_of_scope"
+    elif lexical < lexical_threshold:
+        reason = "weak_lexical"
+    elif concepts["score"] < concept_threshold:
+        reason = "weak_concepts"
+    else:
+        reason = ""
     return {
         "lexical": lexical,
         "concepts": concepts["score"],
         "concept_detail": concepts,
         "refused": refused,
+        "reason": reason if refused else "",
+        "missing_required": list(concepts.get("missing_required") or []),
     }
+
+
+def _fragment_similarity(question: str, fragments: Sequence[dict[str, Any]]) -> float:
+    """Максимальная смысловая близость вопроса к отобранным фрагментам.
+
+    Считается тем же энкодером, что и поиск, поэтому не требует индекса заново:
+    векторы фрагментов приходят из выдачи (`HybridIndex` их уже посчитал).
+    Если векторов в выдаче нет — возвращается 1.0, то есть «сигнал молчит»:
+    отказ не должен срабатывать из-за отсутствия данных.
+    """
+    import embeddings
+
+    stored = [f.get("vector") for f in fragments if f.get("vector")]
+    if not stored:
+        return 1.0
+    vector = embeddings.embed_query(question)
+    best = 0.0
+    for vec in stored:
+        if len(vec) != len(vector):
+            continue
+        dot = sum(a * b for a, b in zip(vector, vec, strict=False))
+        na = math.sqrt(sum(a * a for a in vector)) or 1.0
+        nb = math.sqrt(sum(b * b for b in vec)) or 1.0
+        best = max(best, dot / (na * nb))
+    return round(best, 4)
+
+
+def _refusal_reason(
+    decision: dict[str, Any],
+    support: float,
+    concepts_support: dict[str, Any],
+    lexical_threshold: float,
+    concept_threshold: float,
+    scope: dict[str, Any] | None,
+) -> str:
+    """Почему отказали — одной фразой, без противоречий с числами на экране.
+
+    Правило одно: причина называется та, которая сработала. Раньше текст был
+    всегда про проценты терминов, и при опоре 100% он противоречил сам себе:
+    «отражено 100% терминов», «касаются лишь частично».
+    """
+    if scope is not None:
+        return f"Вопрос относится к категории «{scope['label']}»: {scope['why']}"
+    code = decision.get("reason") or ""
+    missing = decision.get("missing_required") or []
+    if code == "topic_missing" and missing:
+        topics = ", ".join(f"«{t}»" for t in missing[:3])
+        return (
+            f"Тема {topics} не найдена ни в одном из найденных фрагментов. "
+            f"Слова вопроса при этом совпали на {support:.0%}, но совпадение слов "
+            "не означает, что тема раскрыта: ответа по этой теме в источниках нет."
+        )
+    if code == "weak_lexical":
+        return (
+            f"В найденных фрагментах отражено только {support:.0%} терминов запроса "
+            f"при пороге {lexical_threshold:.0%}. Похоже, источники отвечают на другой вопрос."
+        )
+    if code == "weak_concepts":
+        return (
+            f"Понятия вопроса раскрыты на {concepts_support['score']:.0%} "
+            f"при пороге {concept_threshold:.0%}: найденное касается темы частично, "
+            "но не отвечает на заданный вопрос."
+        )
+    return ""
 
 
 def detect_drug_entities(question: str, limit: int = 3) -> list[dict[str, Any]]:
@@ -747,6 +833,8 @@ def retrieve_fragments(
     session_llm_config: dict[str, Any] | None = None,
     use_model_queries: bool = True,
     preset: str = DEFAULT_PRESET,
+    refusal_threshold: float | None = None,
+    min_similarity: float = 0.0,
 ) -> dict[str, Any]:
     """Full retrieval stage: records -> chunks -> hybrid index -> selected fragments.
 
@@ -770,7 +858,12 @@ def retrieve_fragments(
     if not 1 <= int(rows) <= 30:
         raise ValueError("Число результатов на источник должно быть от 1 до 30.")
     settings = resolve_preset(preset)
-    threshold = float(settings["refusal_threshold"])
+    threshold = float(settings["refusal_threshold"] if refusal_threshold is None else refusal_threshold)
+    if not 0.0 <= threshold <= 1.0:
+        raise ValueError("Порог лексической опоры должен быть от 0 до 1.")
+    min_similarity = float(min_similarity)
+    if not 0.0 <= min_similarity <= 1.0:
+        raise ValueError("Порог сходства должен быть от 0 до 1.")
     budget = int(settings["budget"])
     max_fragments = int(settings["max_fragments"])
 
@@ -815,6 +908,16 @@ def retrieve_fragments(
         [question, *expand_class_terms(question), *expand_clinical_concepts(question)]
     ).strip()
     selected = index.select(search_query, top=max_fragments * 2, budget=budget)
+    selected_before_filter = len(selected)
+    # Фильтр использует исходный вопрос (как справочный чат), не RRF-ранг.
+    # Индекс уже хранит векторы: кодируем вопрос только один раз.
+    scores = index.similarities(question, [f["id"] for f in selected]) if selected and hasattr(index, "similarities") else {}
+    if min_similarity and selected and not scores:
+        raise ValueError("Невозможно применить фильтр сходства: векторы недоступны.")
+    dropped_similarity = sum(1 for f in selected if min_similarity > 0 and scores and scores[f["id"]] < min_similarity)
+    if scores:
+        selected = [{**f, "similarity": round(scores[f["id"]], 4)} for f in selected
+                    if min_similarity == 0 or scores[f["id"]] >= min_similarity]
     fragments = [f for f in selected if len(f["text"]) >= MIN_FRAGMENT_CHARS][:max_fragments]
     # Приоритет доказательства: на вопрос про эффект РКИ и метаанализ выше
     # наблюдательного исследования и протокола без результатов. Перестановка
@@ -839,40 +942,44 @@ def retrieve_fragments(
     # ухудшать его из-за терминов, которых в источнике нет.
     support_terms = [*terms, *(synth["terms"] if synth.get("ok") else [])]
     concept_threshold = float(settings["concept_threshold"])
+    scope = out_of_scope(question)
     decision = refusal_decision(
         fragments,
         question,
         query_terms=support_terms,
         lexical_threshold=threshold,
         concept_threshold=concept_threshold,
+        scope_reason=scope is not None,
     )
     support = decision["lexical"]
     concepts_support = decision["concept_detail"]
-    scope = out_of_scope(question)
+
+    # Смысловая близость по энкодеру. Раньше отказ смотрел только на слова и
+    # понятия: вектор влиял на порядок выдачи, но не на решение отвечать.
+    similarity = _fragment_similarity(question, fragments)
     # Отказ только когда не сработали ОБА сигнала. Раньше решала лексика, и на
     # английском корпусе русский вопрос отклонялся из-за языка, а не из-за
     # отсутствия ответа (на сложном наборе — 47% ложных отказов против 5%).
     # Отказ «вне назначения» (цена, логистика) не зависит от опоры вовсе.
-    refused = decision["refused"] or scope is not None
+    semantic_weak = bool(fragments) and similarity < SEMANTIC_THRESHOLD
+    refused = decision["refused"] or scope is not None or semantic_weak
+    if semantic_weak and not decision["refused"] and scope is None:
+        # Причина перебивает лексическую: слова совпали, а смысл — нет.
+        decision["reason"] = "weak_semantic"
 
     return {
         "question": question,
         "query_terms": terms,
         "support": support,
+        "semantic_similarity": similarity,
         # Опора по понятиям и чего именно не хватило — для экрана врача.
         "concept_support": concepts_support,
         "refused": refused,
-        "refusal_reason": (
-            f"Вопрос относится к категории «{scope['label']}»: {scope['why']}"
-            if scope is not None
-            else (
-                f"В найденных фрагментах отражено {support:.0%} терминов запроса "
-                f"(порог {threshold:.0%}) и {concepts_support['score']:.0%} понятий вопроса "
-                f"(порог {concept_threshold:.0%}). Скорее всего, в этих источниках ответа нет."
-                if refused
-                else ""
-            )
+        "refusal_reason": _refusal_reason(
+            decision, support, concepts_support, threshold, concept_threshold, scope
         ),
+        "refusal_code": decision.get("reason", ""),
+        "missing_topics": decision.get("missing_required", []),
         "out_of_scope": scope,
         "entities": entities,
         "term_classes": [{"id": c["id"], "label": c["label"]} for c in term_classes],
@@ -891,8 +998,10 @@ def retrieve_fragments(
             "used_chars": sum(len(f["text"]) for f in fragments),
             "fragments": len(fragments),
             "max_fragments": max_fragments,
-            "selected_before_filter": len(selected),
+            "selected_before_filter": selected_before_filter,
             "dropped_short": dropped_short,
+            "min_similarity": min_similarity,
+            "dropped_similarity": dropped_similarity,
             "refusal_threshold": threshold,
             "support": support,
             "concept_threshold": concept_threshold,
@@ -1087,6 +1196,8 @@ def answer_with_rag(
     offline: bool = False,
     use_model_queries: bool = True,
     preset: str = DEFAULT_PRESET,
+    refusal_threshold: float | None = None,
+    min_similarity: float = 0.0,
 ) -> dict[str, Any]:
     """Retrieve, optionally generate, then verify citations — always return both.
 
@@ -1102,6 +1213,8 @@ def answer_with_rag(
         session_llm_config=session_llm_config,
         use_model_queries=use_model_queries,
         preset=preset,
+        refusal_threshold=refusal_threshold,
+        min_similarity=min_similarity,
     )
     fragments = retrieved["fragments"]
     result: dict[str, Any] = {
@@ -1120,7 +1233,12 @@ def answer_with_rag(
             "Во фрагментах нет ответа: по этому запросу релевантные источники не найдены. "
             "Уточните формулировку, добавьте МНН или английский эквивалент, расширьте диапазон дат."
         )
-        if result.get("records_found"):
+        if result.get("context", {}).get("dropped_similarity"):
+            result["answer"] = (
+                "Отобранные фрагменты не прошли минимальный порог сходства с вопросом. "
+                "Попробуйте снизить порог или уточнить вопрос."
+            )
+        elif result.get("records_found"):
             # Записи есть, а цитируемых фрагментов нет — это другой диагноз, и его
             # нужно назвать, иначе всё выглядит как «ничего не нашлось».
             result["answer"] = (
@@ -1156,15 +1274,23 @@ def answer_with_rag(
             result["llm_used"] = False
             result["llm_error"] = f"отказ: вопрос вне назначения ({scope['id']})"
         else:
+            # Текст собирается из настоящей причины. Раньше он всегда говорил
+            # про проценты терминов и при опоре 100% противоречил сам себе.
             result["answer"] = (
-                "Во фрагментах нет ответа на этот вопрос. Найденные записи касаются темы лишь частично: "
-                f"в них отражено {result['support']:.0%} терминов запроса. Пересказ не выполняется намеренно, "
-                "чтобы не выдать частичное совпадение за ответ. "
-                "Что можно сделать: уточнить формулировку, указать МНН или класс препарата, "
-                "расширить диапазон дат или проверить другой источник."
+                "Во фрагментах нет ответа на этот вопрос. "
+                + (result.get("refusal_reason") or "")
+                + " Пересказ не выполняется намеренно, чтобы не выдать частичное "
+                "совпадение за ответ. Что можно сделать: уточнить формулировку, "
+                "указать МНН или класс препарата, расширить диапазон дат или "
+                "проверить другой источник."
             )
             result["llm_used"] = False
-            result["llm_error"] = "отказ: низкая лексическая опора найденных фрагментов"
+            code = result.get("refusal_code") or ""
+            result["llm_error"] = {
+                "topic_missing": "отказ: тема вопроса не найдена в источниках",
+                "weak_lexical": "отказ: низкая лексическая опора найденных фрагментов",
+                "weak_concepts": "отказ: понятия вопроса раскрыты частично",
+            }.get(code, "отказ: нет опоры в найденных фрагментах")
         result["is_refusal"] = True
         result["citations"] = [
             {

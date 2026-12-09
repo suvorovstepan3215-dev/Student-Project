@@ -16,3 +16,6 @@ filelock==4.2.10
 # Direct use: safe XML parsing and pinned DNS-aware HTTP pool implementation.
 defusedxml==0.7.1
 urllib3==2.8.0
+
+# Локальный нейросетевой энкодер для поиска.
+sentence-transformers==6.3.0

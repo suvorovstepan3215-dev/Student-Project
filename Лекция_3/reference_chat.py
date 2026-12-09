@@ -19,8 +19,7 @@
 
 Энкодер — `multilingual-e5-small` из `embeddings.py` (384 измерения). Вопрос
 кодируется с префиксом `query: `, документ — `passage: `, векторы нормированы.
-Триграммы (`hashed_embed`) остались как офлайн-режим: `REFERENCE_EMBEDDER=hashed`.
-Тихого отката нет — если выбрана модель и её нет, это ошибка с инструкцией.
+Если модель недоступна, поиск возвращает ошибку с инструкцией.
 
 Данные вымышленные. Это учебный справочник, а не система для решений о
 диагностике и лечении.
@@ -45,7 +44,7 @@ DEFAULT_DB = ROOT / "governance" / "reference" / "reference.db"
 # Порог сходства по умолчанию. Вынесен в интерфейс: смысл настройки в том, чтобы
 # врач видел, как меняется выдача при 0.15 / 0.30 / 0.50, а не верил числу.
 #
-# Значение откалибровано под e5, а не под триграммы. Замер
+# Значение откалибровано под e5. Замер
 # (`tools/check_threshold.py`) на 7 вопросах с ответом и 8 без ответа:
 #   свои  0.882 … 0.915, чужие 0.758 … 0.865, зазор +0.017.
 # 0.87 лежит в зазоре: 0 ложных ответов и 0 ложных отказов на этом наборе.
@@ -56,7 +55,7 @@ DEFAULT_DB = ROOT / "governance" / "reference" / "reference.db"
 # делает все тексты похожими друг на друга.
 SIMILARITY_THRESHOLD = 0.87
 TOP_K = 4
-# Размерность зависит от энкодера: e5-small — 384, триграммы — 256.
+# Размерность e5-small — 384.
 VECTOR_DIM = embeddings.resolve().dim
 
 # --------------------------------------------------------------- остановки
@@ -117,8 +116,7 @@ OUT_OF_SCOPE_PATTERNS: tuple[tuple[str, str], ...] = (
 # корни, по которым тема узнаётся в вопросе и в тексте документа.
 #
 # Зачем это нужно. Порог сходства сам по себе не отвечает на вопрос «есть ли
-# такое в базе»: хешированный триграммный вектор даёт 0.45 на «алкоголь и
-# метформин» только потому, что рядом стоит слово «метформин». Поэтому отказ
+# такое в базе»: близкий по словам результат может не содержать ответа. Поэтому отказ
 # решает не число, а карта покрытия: справочник знает, о каких темах у него есть
 # документы, и если спросили про тему, которой нет, — отвечает «нет в базе».
 #
@@ -412,6 +410,8 @@ def search(
                 "similarity": round(similarity, 4),
             }
         )
+    if mismatched:
+        raise ValueError("Индекс собран другим энкодером. Пересоберите базу для E5.")
     scored.sort(key=lambda item: (-item["similarity"], item["id"]))
     hits = scored[:top_k]
     best = max((item["similarity"] for item in scored), default=0.0)
@@ -649,8 +649,17 @@ def answer(
     step("какие числа нужны", "detect_table_question", {"question": question}, {"tools": tools_needed})
 
     messages = build_messages(question, found["hits"])
-    raw = llm(messages) if llm else ""
-    step("вызов модели", "llm", {"messages": len(messages)}, {"used": bool(llm)}, "ok" if llm else "skip")
+    model_error = ""
+    try:
+        raw = llm(messages) if llm else ""
+        if llm and not str(raw or "").strip():
+            model_error = "Модель вернула пустой ответ."
+    except Exception as exc:  # Не сохраняем секреты или текст ответа провайдера в трассу.
+        model_error = f"Не удалось получить ответ модели ({type(exc).__name__}). Проверьте подключение и настройки."
+        raw = ""
+    step("вызов модели", "llm", {"messages": len(messages)},
+         {"used": bool(raw), "error": bool(model_error)},
+         "error" if model_error else ("ok" if llm else "skip"))
 
     allowed = [hit["id"] for hit in found["hits"]]
     if not raw:
@@ -675,6 +684,7 @@ def answer(
         "tools_needed": tools_needed,
         "trace": trace,
         "model_used": model_used,
+        "model_error": model_error,
         "threshold": threshold,
         "max_similarity": found["max_similarity"],
     }
@@ -785,6 +795,7 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
     что сервер не поднялся, но и подставлять число вместо ошибки нельзя.
     """
     import asyncio
+    import os
     import sys
 
     from mcp import ClientSession, StdioServerParameters
@@ -797,7 +808,8 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
             command=sys.executable,
             args=["mcp_server.py"],
             cwd=str(here),
-            env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            env={"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8",
+                 **{key: os.environ[key] for key in ("E5_MODEL_DIR", "E5_DEVICE", "REFERENCE_EMBEDDER", "HF_HOME", "HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE") if key in os.environ}},
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
@@ -807,6 +819,8 @@ def call_mcp(tool: str, arguments: dict[str, Any], *, timeout: float = 30.0) -> 
                     return {"ok": False, "tool": tool, "error": f"инструмент «{tool}» не найден на сервере"}
                 result = await session.call_tool(tool, arguments)
                 text = result.content[0].text if result.content else "{}"
+                if result.isError:
+                    return {"ok": False, "tool": tool, "error": text}
                 try:
                     payload = json.loads(text)
                 except json.JSONDecodeError:
