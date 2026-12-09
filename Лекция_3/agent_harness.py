@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -481,6 +482,11 @@ def validate(tool: str, arguments: dict[str, Any]) -> list[str]:
             problems.append(f"«{key}»: допустимые значения {rule['enum']}")
         if rule.get("type") == "string" and not isinstance(value, str):
             problems.append(f"«{key}»: ожидалась строка")
+        if rule.get("type") == "number":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                problems.append(f"«{key}»: ожидалось конечное число")
+            elif ("minimum" in rule and value < rule["minimum"]) or ("maximum" in rule and value > rule["maximum"]):
+                problems.append(f"«{key}»: значение вне допустимого диапазона")
         if rule.get("type") == "array" and not isinstance(value, list):
             problems.append(f"«{key}»: ожидался список")
         if rule.get("maxLength") and isinstance(value, str) and len(value) > rule["maxLength"]:
@@ -508,6 +514,8 @@ def run_plan(
     шаги плана не выполняются. Продолжение — отдельный запуск с `confirmed=True`,
     что соответствует двум кликам врача, а не одному флагу внутри цикла.
     """
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or max_steps < 0:
+        raise ValueError("max_steps должен быть неотрицательным целым числом")
     rule = policy or load_policy()
     run = Run(case_id=case_id)
     pending: Step | None = None
@@ -562,8 +570,17 @@ def run_plan(
     if pending is not None:
         run.stop_reason = "awaiting_doctor"
     elif run.stop_reason not in {"denied"}:
-        run.stop_reason = "answered" if run.steps and all(s.status in {"ok", "error"} for s in run.steps) else "error"
-        if any(step.tool == "draft_write" for step in run.steps):
+        if any(step.status == "error" for step in run.steps):
+            run.stop_reason = "error"
+        elif len(plan) > max_steps:
+            run.stop_reason = "step_limit"
+        elif run.steps and all(step.status == "ok" for step in run.steps):
+            run.stop_reason = "answered"
+        else:
+            run.stop_reason = "error"
+        if run.stop_reason != "answered":
+            run.answer = ""
+        elif any(step.tool == "draft_write" for step in run.steps):
             run.answer = "Черновик пакета собран внутри приложения; в карту ничего не записано."
         elif any(step.tool == "fhir_read" for step in run.steps):
             run.answer = "Данные карты прочитаны и обезличены."

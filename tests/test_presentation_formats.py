@@ -99,6 +99,8 @@ def test_pdf_keeps_russian_text(built):
     text = " ".join(page.get_text() for page in doc)
     for word in ("Справочный", "рекомендациям", "Суворов", "Цели"):
         assert word in text, f"в PDF нет слова «{word}» — вероятно, шрифт без кириллицы"
+    assert "multilingual-e5-small" in text
+    assert "триграм" not in text.casefold()
 
 
 def test_speaker_notes_stay_in_pptx(built):
