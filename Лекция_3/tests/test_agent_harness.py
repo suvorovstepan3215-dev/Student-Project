@@ -156,7 +156,9 @@ def test_step_limit_is_named_not_silent():
     plan = [{"tool": "fhir_read", "arguments": {"resource": "patient"}} for _ in range(10)]
     run = agent_harness.run_plan("P-0042-limit", plan, max_steps=3)
     assert len(run.steps) == 3
-    assert run.stop_reason in {"answered", "step_limit"}
+    assert run.stop_reason == "step_limit"
+    assert run.answer == ""
+    assert agent_harness.run_plan("zero", plan, max_steps=0).stop_reason == "step_limit"
 
 
 def test_ask_stops_further_steps():
@@ -171,7 +173,11 @@ def test_invalid_arguments_do_not_execute_handler():
         [{"tool": "chart_write", "arguments": {"patient_id": "P-0042", "field": "open_questions", "value": "x", "override": "1"}}],
     )
     assert run.steps[0].status == "error"
+    assert run.stop_reason == "error" and not run.answer
     assert run.chart_written is False
+    for value in ("38", True, -1, 251, float("nan")):
+        assert agent_harness.validate("egfr_stage", {"egfr_ml_min": value})
+    assert not agent_harness.validate("egfr_stage", {"egfr_ml_min": 38.5})
 
 
 # ---------------------------------------------------------------- трасса
