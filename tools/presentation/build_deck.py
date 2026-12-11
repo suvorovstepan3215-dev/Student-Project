@@ -720,5 +720,5 @@ if __name__ == "__main__":
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    build(str(root / "Презентация_Суворов_Степан.pptx"))
-    build_pdf(str(root / "Презентация_Суворов_Степан.pdf"))
+    build(str(root / "Суворов_Степан_Александрович.pptx"))
+    build_pdf(str(root / "Суворов_Степан_Александрович.pdf"))

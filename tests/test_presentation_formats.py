@@ -19,8 +19,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PPTX = ROOT / "Презентация_Суворов_Степан.pptx"
-PDF = ROOT / "Презентация_Суворов_Степан.pdf"
+PPTX = ROOT / "Суворов_Степан_Александрович.pptx"
+PDF = ROOT / "Суворов_Степан_Александрович.pdf"
 BUILDER = ROOT / "tools" / "presentation" / "build_deck.py"
 
 def _require(*modules: str):
